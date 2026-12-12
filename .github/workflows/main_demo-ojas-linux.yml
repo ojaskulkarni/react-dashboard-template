@@ -27,7 +27,7 @@ jobs:
       - name: Build the React front end into wwwroot
         working-directory: demo-host/ClientApp
         run: |
-          bun install --frozen-lockfile
+          bun install
           bun run build
 
 
