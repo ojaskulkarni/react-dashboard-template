@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!--
+    MVC template for the dashboard library — a standalone .NET Core MVC
+    host copied from demo-host, meant to be hosted as its own app and
+    compared side by side with the dashboard application. The library's .NET side is included as
+    SOURCE (a project reference, not a DLL/NuGet package): it builds
+    with this app. Demo copy configuration: no login, demo tables only
+    (see INTEGRATION.md and the deployment switch in the dashboard's
+    Settings). The login copy is this same project with the deployment
+    setting flipped — one codebase, one API.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>MvcTemplate</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\library\dotnet\OjasKulkarni.Dashboard\OjasKulkarni.Dashboard.csproj" />
+  </ItemGroup>
+
+</Project>
