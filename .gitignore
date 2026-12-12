@@ -7,6 +7,11 @@ node_modules/
 
 # Build output
 dist/
+bin/
+obj/
+
+# Demo host runtime state (regenerated from the seed)
+demo-host/App_Data/
 
 # TypeScript build info
 *.tsbuildinfo
