@@ -21,6 +21,14 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Build the React front end into wwwroot
+        working-directory: demo-host/ClientApp
+        run: |
+          bun install --frozen-lockfile
+          bun run build
 
 
       - name: Set up .NET Core
