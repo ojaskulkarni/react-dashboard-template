@@ -33,6 +33,19 @@
   --on-accent: #ffffff;
   --radius: 14px;
   --grid-line: rgba(20, 24, 33, 0.055);
+  /* Window-panel scheme: Settings, sheets, the Query window, and the MDI
+     workspace windows are real windows floating above the dashboard —
+     never the page showing through. The panel body is a solid elevated
+     surface (a step brighter than the page), its title bar is a tinted
+     strip in the active scheme's accent, its border is stronger than a
+     card's, and the backdrop behind it dims and blurs the dashboard so
+     the two never read as one overlapping layer. The accent follows the
+     dashboard's chosen color scheme (set inline on the app root). */
+  --window-bg: #ffffff;
+  --window-header-bg: color-mix(in srgb, var(--accent) 10%, #ffffff);
+  --window-border: #c9cdd8;
+  --window-shadow: 0 24px 64px rgba(16, 19, 30, 0.3), 0 4px 18px rgba(16, 19, 30, 0.14);
+  --backdrop: rgba(13, 16, 26, 0.56);
   --space-surface: var(--surface);
   --space-surface-alt: var(--surface-alt);
   --space-muted: var(--dim);
@@ -51,7 +64,54 @@
     --accent: #8b8bf0;
     --on-accent: #14142e;
     --grid-line: rgba(238, 240, 245, 0.05);
+    --window-bg: #202634;
+    --window-header-bg: color-mix(in srgb, var(--accent) 16%, #202634);
+    --window-border: #454e66;
+    --window-shadow: 0 24px 64px rgba(0, 0, 0, 0.62), 0 4px 18px rgba(0, 0, 0, 0.4);
+    --backdrop: rgba(4, 6, 12, 0.66);
   }
+}
+
+/* Background choice (Settings → Background), independent of the accent
+   color scheme. The app root carries data-background: "light" or "dark"
+   force the full palette — page background, panel surfaces, window-panel
+   backgrounds, form fields, text — regardless of the device setting, so
+   the background visibly switches the moment the choice is made.
+   "system" sets no attribute and the palettes above apply. The accent
+   itself still comes from the chosen color scheme (set inline on the
+   root), so a forced palette only re-bases the neutral colors around it.
+   These blocks repeat the :root values on purpose: they must win over
+   the media query above at equal specificity, so they come after it. */
+[data-background="light"] {
+  color-scheme: light;
+  --bg: #f4f5f7;
+  --surface: #ffffff;
+  --surface-alt: #eceef3;
+  --text: #141821;
+  --dim: #646b7a;
+  --border: #e2e4e9;
+  --grid-line: rgba(20, 24, 33, 0.055);
+  --window-bg: #ffffff;
+  --window-header-bg: color-mix(in srgb, var(--accent) 10%, #ffffff);
+  --window-border: #c9cdd8;
+  --window-shadow: 0 24px 64px rgba(16, 19, 30, 0.3), 0 4px 18px rgba(16, 19, 30, 0.14);
+  --backdrop: rgba(13, 16, 26, 0.56);
+}
+
+[data-background="dark"] {
+  color-scheme: dark;
+  --bg: #10131a;
+  --surface: #1a1e28;
+  --surface-alt: #232836;
+  --text: #eef0f5;
+  --dim: #9aa1b1;
+  --border: #2c3242;
+  --grid-line: rgba(238, 240, 245, 0.05);
+  --window-bg: #202634;
+  --window-header-bg: color-mix(in srgb, var(--accent) 16%, #202634);
+  --window-border: #454e66;
+  --window-shadow: 0 24px 64px rgba(0, 0, 0, 0.62), 0 4px 18px rgba(0, 0, 0, 0.4);
+  --backdrop: rgba(4, 6, 12, 0.66);
 }
 
 .canvas-grid {
@@ -81,5 +141,25 @@
   .bs-card-header {
     background: color-mix(in srgb, var(--text) 4%, var(--surface));
     border-bottom: 1px solid var(--border);
+  }
+
+  /* Window panels — Settings, sheets, the Query window, and MDI
+     workspace windows. A solid elevated body, a tinted title bar, a
+     strong border and a deep shadow: the window reads as one object
+     above the dashboard, not as the dashboard showing through. */
+  .window-panel {
+    background: var(--window-bg);
+    border: 1px solid var(--window-border);
+    border-radius: 0.875rem;
+    box-shadow: var(--window-shadow);
+  }
+  .window-titlebar {
+    background: var(--window-header-bg);
+    border-bottom: 1px solid var(--window-border);
+  }
+  .window-backdrop {
+    background: var(--backdrop);
+    backdrop-filter: blur(3px);
+    -webkit-backdrop-filter: blur(3px);
   }
 }

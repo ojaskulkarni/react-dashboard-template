@@ -196,6 +196,12 @@ const activityPanel = (id: string, title = "Activity Log") =>
 const colorSchemeSchema = z.enum(["indigo", "teal", "amber", "rose", "slate"]);
 export type ColorScheme = z.infer<typeof colorSchemeSchema>;
 
+// The page background, independent of the accent color scheme: "light"
+// forces the white / light palette, "dark" forces the dark palette, and
+// "system" follows the device's light/dark setting.
+const backgroundSchema = z.enum(["light", "dark", "system"]);
+export type Background = z.infer<typeof backgroundSchema>;
+
 const layoutModeSchema = z.enum(["docked", "stacked"]);
 export type LayoutMode = z.infer<typeof layoutModeSchema>;
 
@@ -242,7 +248,9 @@ const workspaceScreenSchema = z.object({
   form: z
     .object({
       action: z.enum(["create", "edit"]),
-      entity: z.enum(["master", "linked", "transaction", "activity"]),
+      // "example" is the standalone example form (interface showcase +
+      // form builder) — it renders locally and posts nothing.
+      entity: z.enum(["master", "linked", "transaction", "activity", "example"]),
     })
     .optional(),
   // For query screens opened by an Ask command: the search to run on
@@ -472,6 +480,7 @@ async function writeState(
     lastOpenedKey: string;
     serviceBase: string;
     colorScheme: string;
+    background: "light" | "dark" | "system";
     layoutMode: string;
     entityClickTarget: "form" | "layout";
     dataTreeOpen: boolean;
@@ -744,6 +753,7 @@ const dashboardResponse = z.object({
   lastOpenedKey: z.string(),
   serviceBase: z.string(),
   colorScheme: z.string(),
+  background: z.string(),
   layoutMode: z.string(),
   entityClickTarget: z.string(),
   dataTreeOpen: z.boolean(),
@@ -829,6 +839,7 @@ async function loadDashboard(ctx: Ctx): Promise<DashboardResponse> {
     lastOpenedKey: state.lastOpenedKey,
     serviceBase: state.serviceBase,
     colorScheme: state.colorScheme,
+    background: state.background,
     layoutMode: state.layoutMode,
     entityClickTarget: state.entityClickTarget === "form" ? "form" : "layout",
     dataTreeOpen: state.dataTreeOpen,
@@ -925,7 +936,7 @@ export const Actions = {
 
   saveLayout: defineAction({
     description:
-      "Saves the current panel layout and display settings (density, how many panels to show), marking the layout as customized if a name is given.",
+      "Saves the current panel layout and display settings (density, how many panels to show, accent color scheme, and the page background — light, dark, or system), marking the layout as customized if a name is given.",
     request: z.object({
       panels: panelListSchema,
       density: z.enum(["comfortable", "compact"]),
@@ -933,6 +944,7 @@ export const Actions = {
       markCustomized: z.boolean().default(false),
       serviceBase: z.string().trim().max(300).optional(),
       colorScheme: colorSchemeSchema.optional(),
+      background: backgroundSchema.optional(),
       layoutMode: layoutModeSchema.optional(),
       entityClickTarget: entityClickTargetSchema.optional(),
       dataTreeOpen: z.boolean().optional(),
@@ -951,6 +963,7 @@ export const Actions = {
         panelCount: args.panelCount,
         ...(args.serviceBase !== undefined ? { serviceBase: args.serviceBase } : {}),
         ...(args.colorScheme !== undefined ? { colorScheme: args.colorScheme } : {}),
+        ...(args.background !== undefined ? { background: args.background } : {}),
         ...(args.layoutMode !== undefined ? { layoutMode: args.layoutMode } : {}),
         ...(args.entityClickTarget !== undefined ? { entityClickTarget: args.entityClickTarget } : {}),
         ...(args.dataTreeOpen !== undefined ? { dataTreeOpen: args.dataTreeOpen } : {}),

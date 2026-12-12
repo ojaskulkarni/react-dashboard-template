@@ -85,6 +85,7 @@ export const fixture: DashboardData = {
   lastOpenedKey: "",
   serviceBase: "http://localhost:5000",
   colorScheme: "indigo",
+  background: "light",
   layoutMode: "docked",
   entityClickTarget: "layout",
   dataTreeOpen: true,

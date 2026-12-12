@@ -56,6 +56,18 @@ export type Density = "comfortable" | "compact";
 export type EntityClickTarget = "form" | "layout";
 
 /**
+ * The page background, chosen in Settings independently of the accent
+ * color scheme (which only recolors buttons, title bars, and accents).
+ * - "light": the white / light background everywhere — page, panels,
+ *   window panels, and forms — whatever the device setting is.
+ * - "dark": the dark background everywhere.
+ * - "system": follow the device's own light/dark setting.
+ * Saved with the layout; applied via the data-background attribute on
+ * the app root.
+ */
+export type Background = "light" | "dark" | "system";
+
+/**
  * One panel in the dashboard layout. The whole array is persisted as the
  * layout: array order is the panel position, and `visible`, `span`, and
  * `height` are the panel's open/closed and size state — a closed panel
@@ -159,8 +171,9 @@ export interface WorkspaceScreen {
   title: string;
   /** For query screens opened by an Ask command: the search to run on open. */
   query?: { entity: RecordKind; text: string; field: string };
-  /** For form screens (MVC form pages): the action and entity; the fields come from the declared form metadata. */
-  form?: { action: "create" | "edit"; entity: RecordKind };
+  /** For form screens (MVC form pages): the action and entity; the fields come from the declared form metadata.
+   * "example" is the standalone example form (interface showcase + form builder) — it renders locally and posts nothing. */
+  form?: { action: "create" | "edit"; entity: RecordKind | "example" };
 }
 
 /** One MDI window — its own layout of screens, with the same window
@@ -217,6 +230,8 @@ export interface DashboardData {
   lastOpenedKey: string;
   serviceBase: string;
   colorScheme: string;
+  /** The chosen page background ("light" | "dark" | "system"). */
+  background: string;
   layoutMode: LayoutMode | string;
   entityClickTarget: EntityClickTarget | string;
   dataTreeOpen: boolean;
@@ -241,6 +256,7 @@ export interface SaveLayoutArgs {
   markCustomized?: boolean;
   serviceBase?: string;
   colorScheme?: ColorScheme;
+  background?: Background;
   layoutMode?: LayoutMode;
   entityClickTarget?: EntityClickTarget;
   dataTreeOpen?: boolean;

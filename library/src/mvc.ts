@@ -62,6 +62,16 @@ export const SERVICE_MODEL: EntityServiceModel[] = [
       { name: "name", label: "Name (business name)", type: "text" },
       { name: "meta", label: "Meta", type: "text" },
       { name: "detail", label: "Detail", type: "text" },
+      // Extended profile fields — declared here so they are queryable
+      // and appear on the master forms. Adding a field to a portal is
+      // exactly this: one declaration line here, one on the form.
+      { name: "category", label: "Category", type: "text" },
+      { name: "status", label: "Status", type: "text" },
+      { name: "priority", label: "Priority", type: "text" },
+      { name: "email", label: "Email", type: "text" },
+      { name: "phone", label: "Phone", type: "text" },
+      { name: "website", label: "Website", type: "text" },
+      { name: "startDate", label: "Start date", type: "date" },
       createdField,
     ],
     routes: mvcRoutes("MasterRecords"),
@@ -75,6 +85,7 @@ export const SERVICE_MODEL: EntityServiceModel[] = [
       { name: "label", label: "Label", type: "text" },
       { name: "detail", label: "Detail", type: "text" },
       { name: "masterId", label: "Master record", type: "number" },
+      { name: "linkType", label: "Link type", type: "text" },
     ],
     routes: mvcRoutes("LinkedRecords"),
   },
@@ -89,6 +100,8 @@ export const SERVICE_MODEL: EntityServiceModel[] = [
       { name: "amount", label: "Amount", type: "text" },
       { name: "status", label: "Status", type: "text" },
       { name: "detail", label: "Detail", type: "text" },
+      { name: "category", label: "Category", type: "text" },
+      { name: "paymentMethod", label: "Payment method", type: "text" },
       createdField,
     ],
     routes: mvcRoutes("Transactions"),
@@ -102,6 +115,8 @@ export const SERVICE_MODEL: EntityServiceModel[] = [
       { name: "text", label: "Text", type: "text" },
       { name: "timeLabel", label: "When", type: "text" },
       { name: "detail", label: "Detail", type: "text" },
+      { name: "category", label: "Category", type: "text" },
+      { name: "priority", label: "Priority", type: "text" },
       createdField,
     ],
     routes: mvcRoutes("Activity"),
@@ -132,11 +147,44 @@ export interface AgentMethod {
  * and the view re-renders with the result applied. The agent never
  * fills a text box — there is no endpoint for that.
  */
+/**
+ * The field types a declared form can use. The form renderer has one
+ * control per type, so adding a feature to the portal's forms is a
+ * declaration change, not a code change: declare the field (name,
+ * label, the parameter it submits to, its type, and any of the
+ * optional presentation metadata below) and the form, the Ask agent,
+ * and the Query window all pick it up from the same declaration.
+ */
+export type ScreenFieldType =
+  | "text"
+  | "textarea"
+  | "email"
+  | "tel"
+  | "url"
+  | "date"
+  | "number"
+  | "select"
+  | "radio"
+  | "checkbox";
+
 export interface ScreenFormField {
   name: string;
   label: string;
   parameter: string;
-  type: "text" | "select" | "number";
+  type: ScreenFieldType;
+  /** Choices for select / radio fields. A saved value outside the list is still shown (added as its own option). */
+  options?: string[];
+  /** Required fields block the submit until filled, and are marked * in the form. */
+  required?: boolean;
+  placeholder?: string;
+  /** Small guidance line under the field. */
+  helpText?: string;
+  /** Section heading the field is grouped under in the rendered form. */
+  section?: string;
+  /** "half" fields sit two to a row on wider screens; "full" (the default) takes the whole row. */
+  span?: "full" | "half";
+  /** Textarea height in rows (textarea fields only). */
+  rows?: number;
 }
 
 export interface ScreenForm {
@@ -147,10 +195,52 @@ export interface ScreenForm {
   fields: ScreenFormField[];
 }
 
+/** A form screen's entity: the four record kinds, plus the standalone
+ * example form that exists purely to try out the form interface. */
+export type FormEntity = RecordKind | "example";
+
+// Shared field sets — Create and Edit forms for one entity declare the
+// same fields, so the sets live once here. The first fields are the
+// record's own columns; the rest are extended-profile fields the form
+// carries with the record's detail (see DemoFormScreen's save), which
+// is how a form gains fields ahead of any table change.
+const MASTER_FIELDS: ScreenFormField[] = [
+  { name: "name", label: "Name (business name)", parameter: "name", type: "text", required: true, placeholder: "e.g. Morgan Bakery LLC", section: "Basics", span: "half" },
+  { name: "meta", label: "Meta line", parameter: "meta", type: "text", placeholder: "Short line shown under the name", section: "Basics", span: "half" },
+  { name: "category", label: "Category", parameter: "category", type: "select", options: ["Client", "Product", "Project", "Vendor", "Partner", "Other"], section: "Classification", span: "half" },
+  { name: "status", label: "Status", parameter: "status", type: "select", options: ["Active", "Pending", "On hold", "Completed", "Archived"], section: "Classification", span: "half" },
+  { name: "priority", label: "Priority", parameter: "priority", type: "radio", options: ["Low", "Normal", "High", "Urgent"], section: "Classification" },
+  { name: "email", label: "Email", parameter: "email", type: "email", placeholder: "name@example.com", section: "Contact", span: "half" },
+  { name: "phone", label: "Phone", parameter: "phone", type: "tel", placeholder: "(555) 010-2030", section: "Contact", span: "half" },
+  { name: "website", label: "Website", parameter: "website", type: "url", placeholder: "https://example.com", section: "Contact" },
+  { name: "startDate", label: "Start date", parameter: "startDate", type: "date", section: "Classification", span: "half" },
+  { name: "isActive", label: "Active record", parameter: "isActive", type: "checkbox", section: "Classification" },
+  { name: "detail", label: "Detail", parameter: "detail", type: "textarea", rows: 4, placeholder: "Everything else worth keeping with this record…", section: "Notes" },
+];
+
+const TRANSACTION_FIELDS: ScreenFormField[] = [
+  { name: "label", label: "Label", parameter: "label", type: "text", required: true, placeholder: "e.g. Opening entry", section: "Basics", span: "half" },
+  { name: "dateLabel", label: "Date", parameter: "dateLabel", type: "text", placeholder: "e.g. Entry 01 · Jan 5", section: "Basics", span: "half" },
+  { name: "amount", label: "Amount", parameter: "amount", type: "text", placeholder: "0.00", section: "Basics", span: "half" },
+  { name: "status", label: "Status", parameter: "status", type: "select", options: ["Pending", "Posted", "Cleared", "Sample"], section: "Basics", span: "half" },
+  { name: "category", label: "Category", parameter: "category", type: "select", options: ["Income", "Expense", "Adjustment", "Transfer", "Other"], section: "Classification", span: "half" },
+  { name: "paymentMethod", label: "Payment method", parameter: "paymentMethod", type: "select", options: ["Card", "Cash", "Bank transfer", "Check", "Other"], section: "Classification", span: "half" },
+  { name: "isRecurring", label: "Recurring transaction", parameter: "isRecurring", type: "checkbox", section: "Classification" },
+  { name: "detail", label: "Detail", parameter: "detail", type: "textarea", rows: 3, section: "Notes" },
+];
+
+const ACTIVITY_FIELDS: ScreenFormField[] = [
+  { name: "text", label: "Entry text", parameter: "text", type: "text", required: true, section: "Basics" },
+  { name: "timeLabel", label: "When", parameter: "timeLabel", type: "text", placeholder: "e.g. Today · 9:00 AM", section: "Basics", span: "half" },
+  { name: "category", label: "Category", parameter: "category", type: "select", options: ["Update", "Milestone", "Alert", "Note"], section: "Basics", span: "half" },
+  { name: "priority", label: "Priority", parameter: "priority", type: "radio", options: ["Low", "Normal", "High"], section: "Basics" },
+  { name: "detail", label: "Detail", parameter: "detail", type: "textarea", rows: 3, section: "Notes" },
+];
+
 export const SCREEN_FORMS: ScreenForm[] = [
   {
     screen: "Query",
-    description: "The search screen: pick an entity, type a term, optionally name the field to search on, optionally add a created-date condition. Runs the entity's Lookup with the parameters filled in. Unlike the forms (backed by view-based MVC controllers), the Query window is backed by an API controller that returns JSON data for the query window; the dashboard still reaches it only through the controller layer.",
+    description: "The search screen: pick an entity, type a term, optionally name the field to search on, optionally add a created-date condition. Runs the entity's Lookup with the parameters filled in. Unlike the forms (backed by view-based MVC controllers), the Query window is backed by an API controller that returns JSON data for the query window; the dashboard still reaches it only through this controller layer. Anything declared in the contract — every table in the service model and every form declared here — is queryable through this screen.",
     action: "Lookup",
     route: "GET /api/{controller}/Lookup?query=&field=&createdDaysAgo= (JSON)",
     fields: [
@@ -162,25 +252,17 @@ export const SCREEN_FORMS: ScreenForm[] = [
   },
   {
     screen: "MasterForm",
-    description: "The master record edit form. Saving calls Edit; the dashboard then refreshes every related view.",
+    description: "The master record edit form — the full profile: basics, classification, contact, and notes sections. Saving calls Edit; the dashboard then refreshes every related view. Fields beyond the record's own columns (category, contact, dates) are stored with the record's detail, so a form can grow new fields without a table change.",
     action: "Edit",
     route: "GET /MasterRecords/Edit/{id} → POST /MasterRecords/Edit/{id}",
-    fields: [
-      { name: "name", label: "Name (business name)", parameter: "name", type: "text" },
-      { name: "meta", label: "Meta", parameter: "meta", type: "text" },
-      { name: "detail", label: "Detail", parameter: "detail", type: "text" },
-    ],
+    fields: MASTER_FIELDS,
   },
   {
     screen: "CreateMasterForm",
-    description: "The add-master-record form in the master panel. An agent fills it field by field against this declaration and posts one structured Create submit on “save”.",
+    description: "The add-master-record form. An agent fills it field by field against this declaration and posts one structured Create submit on “save”.",
     action: "Create",
     route: "GET /MasterRecords/Create → POST /MasterRecords/Create",
-    fields: [
-      { name: "name", label: "Name (business name)", parameter: "name", type: "text" },
-      { name: "meta", label: "Meta", parameter: "meta", type: "text" },
-      { name: "detail", label: "Detail", parameter: "detail", type: "text" },
-    ],
+    fields: MASTER_FIELDS,
   },
   {
     screen: "CreateLinkedForm",
@@ -188,34 +270,25 @@ export const SCREEN_FORMS: ScreenForm[] = [
     action: "Create",
     route: "GET /LinkedRecords/Create → POST /LinkedRecords/Create",
     fields: [
-      { name: "master", label: "Master record", parameter: "masterId", type: "text" },
-      { name: "label", label: "Label", parameter: "label", type: "text" },
-      { name: "detail", label: "Detail", parameter: "detail", type: "text" },
+      { name: "master", label: "Master record", parameter: "masterId", type: "text", section: "Basics" },
+      { name: "label", label: "Label", parameter: "label", type: "text", required: true, section: "Basics", span: "half" },
+      { name: "linkType", label: "Link type", parameter: "linkType", type: "select", options: ["Contact", "Address", "Tag", "File", "Member", "Other"], section: "Basics", span: "half" },
+      { name: "detail", label: "Detail", parameter: "detail", type: "textarea", rows: 3, section: "Notes" },
     ],
   },
   {
     screen: "CreateTransactionForm",
-    description: "The add-transaction form in the transactions panel.",
+    description: "The add-transaction form in the transactions panel, with category, payment method, and a recurring toggle alongside the ledger fields.",
     action: "Create",
     route: "GET /Transactions/Create → POST /Transactions/Create",
-    fields: [
-      { name: "label", label: "Label", parameter: "label", type: "text" },
-      { name: "dateLabel", label: "Date", parameter: "dateLabel", type: "text" },
-      { name: "amount", label: "Amount", parameter: "amount", type: "text" },
-      { name: "status", label: "Status", parameter: "status", type: "select" },
-      { name: "detail", label: "Detail", parameter: "detail", type: "text" },
-    ],
+    fields: TRANSACTION_FIELDS,
   },
   {
     screen: "CreateActivityForm",
     description: "The add-activity-entry form in the activity panel.",
     action: "Create",
     route: "GET /Activity/Create → POST /Activity/Create",
-    fields: [
-      { name: "text", label: "Text", parameter: "text", type: "text" },
-      { name: "timeLabel", label: "When", parameter: "timeLabel", type: "text" },
-      { name: "detail", label: "Detail", parameter: "detail", type: "text" },
-    ],
+    fields: ACTIVITY_FIELDS,
   },
   {
     screen: "LinkedForm",
@@ -223,8 +296,9 @@ export const SCREEN_FORMS: ScreenForm[] = [
     action: "Edit",
     route: "GET /LinkedRecords/Edit/{id} → POST /LinkedRecords/Edit/{id}",
     fields: [
-      { name: "label", label: "Label", parameter: "label", type: "text" },
-      { name: "detail", label: "Detail", parameter: "detail", type: "text" },
+      { name: "label", label: "Label", parameter: "label", type: "text", required: true, section: "Basics", span: "half" },
+      { name: "linkType", label: "Link type", parameter: "linkType", type: "select", options: ["Contact", "Address", "Tag", "File", "Member", "Other"], section: "Basics", span: "half" },
+      { name: "detail", label: "Detail", parameter: "detail", type: "textarea", rows: 3, section: "Notes" },
     ],
   },
   {
@@ -232,26 +306,42 @@ export const SCREEN_FORMS: ScreenForm[] = [
     description: "The transaction edit form.",
     action: "Edit",
     route: "GET /Transactions/Edit/{id} → POST /Transactions/Edit/{id}",
-    fields: [
-      { name: "label", label: "Label", parameter: "label", type: "text" },
-      { name: "status", label: "Status", parameter: "status", type: "text" },
-      { name: "amount", label: "Amount", parameter: "amount", type: "text" },
-      { name: "dateLabel", label: "Date", parameter: "dateLabel", type: "text" },
-      { name: "detail", label: "Detail", parameter: "detail", type: "text" },
-    ],
+    fields: TRANSACTION_FIELDS,
   },
   {
     screen: "ActivityForm",
     description: "The activity entry edit form.",
     action: "Edit",
     route: "GET /Activity/Edit/{id} → POST /Activity/Edit/{id}",
+    fields: ACTIVITY_FIELDS,
+  },
+  {
+    screen: "ExampleForm",
+    description:
+      "The example form — a showcase of every field type and feature the portal's declared-form system supports, there to try out the interface: grouped sections, two-column rows, required markers, help text, dropdowns, radio pills, toggles, date and number pickers, and a live summary of what was entered. It renders locally and posts nothing; adding a field to any real form is the same declaration this form is built from. It also carries a small form builder: name a field, pick its type, and it joins the form so you can try that too.",
+    action: "Preview",
+    route: "PREVIEW /MasterRecords/Example (renders locally — no POST)",
     fields: [
-      { name: "text", label: "Text", parameter: "text", type: "text" },
-      { name: "timeLabel", label: "When", parameter: "timeLabel", type: "text" },
-      { name: "detail", label: "Detail", parameter: "detail", type: "text" },
+      { name: "fullName", label: "Full name", parameter: "fullName", type: "text", required: true, placeholder: "e.g. Alex Morgan", section: "Basics", span: "half" },
+      { name: "businessName", label: "Business / organization", parameter: "businessName", type: "text", placeholder: "e.g. Morgan Bakery LLC", section: "Basics", span: "half" },
+      { name: "summary", label: "Short summary", parameter: "summary", type: "textarea", rows: 2, placeholder: "One or two lines about this record…", helpText: "Shown under the name in lists.", section: "Basics" },
+      { name: "email", label: "Email", parameter: "email", type: "email", required: true, placeholder: "name@example.com", section: "Contact", span: "half" },
+      { name: "phone", label: "Phone", parameter: "phone", type: "tel", placeholder: "(555) 010-2030", section: "Contact", span: "half" },
+      { name: "website", label: "Website", parameter: "website", type: "url", placeholder: "https://example.com", section: "Contact" },
+      { name: "category", label: "Category", parameter: "category", type: "select", options: ["Client", "Product", "Project", "Vendor", "Partner", "Other"], section: "Classification", span: "half" },
+      { name: "status", label: "Status", parameter: "status", type: "select", options: ["Active", "Pending", "On hold", "Completed", "Archived"], section: "Classification", span: "half" },
+      { name: "priority", label: "Priority", parameter: "priority", type: "radio", options: ["Low", "Normal", "High", "Urgent"], section: "Classification" },
+      { name: "startDate", label: "Start date", parameter: "startDate", type: "date", section: "Classification", span: "half" },
+      { name: "budget", label: "Budget (USD)", parameter: "budget", type: "number", placeholder: "0", helpText: "Numbers only — the control is a number picker.", section: "Classification", span: "half" },
+      { name: "emailUpdates", label: "Email me updates about this record", parameter: "emailUpdates", type: "checkbox", section: "Preferences" },
+      { name: "isPublic", label: "Visible to the whole team", parameter: "isPublic", type: "checkbox", section: "Preferences" },
+      { name: "notes", label: "Notes", parameter: "notes", type: "textarea", rows: 4, placeholder: "Anything else worth keeping with this record…", section: "Notes" },
     ],
   },
 ];
+
+/** The fields of one declared form, by screen name. */
+export const screenFormFor = (screen: string): ScreenForm | undefined => SCREEN_FORMS.find((f) => f.screen === screen);
 
 export const AGENT_METHODS: AgentMethod[] = [
   ...SERVICE_MODEL.flatMap((m): AgentMethod[] => [

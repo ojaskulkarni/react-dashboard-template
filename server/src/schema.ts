@@ -19,6 +19,15 @@ export const dashboardState = sqliteTable("dashboard_state", {
   // The dashboard's chosen color scheme; saved with the layout and with
   // any template saved from it, and restored when that template loads.
   colorScheme: text("color_scheme").notNull().default("indigo"),
+  // The page background, chosen in Settings independently of the accent
+  // color scheme: "light" — a white / light background everywhere (page,
+  // panels, window panels, forms); "dark" — the dark background; or
+  // "system" — follow the device's light/dark setting. Saved with the
+  // layout. Defaults to "light" so the light background is what shows
+  // unless the user picks otherwise.
+  background: text("background", { enum: ["light", "dark", "system"] })
+    .notNull()
+    .default("light"),
   // How the panels are arranged, chosen from the switch at the top of
   // the dashboard: "docked" (multi-column grid beside the data tree) or
   // "stacked" (one full-width column). Saved with the layout.

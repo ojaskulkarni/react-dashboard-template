@@ -85,6 +85,13 @@
       "when": 1797031957374,
       "tag": "0012_add_layout_filter_setting",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1797117427211,
+      "tag": "0013_add_background_setting",
+      "breakpoints": true
     }
   ]
 }

@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
-import { AGENT_METHODS, dashboardController, entityController, SCREEN_FORMS, SERVICE_MODEL, type DashboardData, type LookupHit, type ScreenForm } from "./controller";
+import { AGENT_METHODS, dashboardController, entityController, SCREEN_FORMS, SERVICE_MODEL, type DashboardData, type FormEntity, type LookupHit, type ScreenForm, type ScreenFormField } from "./controller";
 import {
 AppWindow,
 ArrowDown,
@@ -12,6 +12,7 @@ ArrowUp,
 Check,
 ChevronDown,
 ChevronRight,
+ClipboardList,
 Clock3,
 Copy,
 Download,
@@ -147,6 +148,21 @@ const COLOR_SCHEMES = [
 ] as const;
 type SchemeKey = (typeof COLOR_SCHEMES)[number]["key"];
 const schemeKeyOf = (value: string): SchemeKey => COLOR_SCHEMES.find((s) => s.key === value)?.key ?? "indigo";
+
+// Page backgrounds, chosen in Settings independently of the accent color
+// scheme above: the scheme only recolors buttons, title bars, and other
+// accents, while the background switches the actual page, panel, window,
+// and form backgrounds. "light" is a white / light background, "dark" is
+// the dark background, and "system" follows the device's own light/dark
+// setting. The choice is saved with the layout; the theme applies it via
+// the data-background attribute on the app root (see theme.css).
+const BACKGROUNDS = [
+  { key: "light", label: "Light", swatch: "#f4f5f7" },
+  { key: "dark", label: "Dark", swatch: "#10131a" },
+  { key: "system", label: "System", swatch: "linear-gradient(90deg, #f4f5f7 50%, #10131a 50%)" },
+] as const;
+type BackgroundMode = (typeof BACKGROUNDS)[number]["key"];
+const backgroundOf = (value: string): BackgroundMode => BACKGROUNDS.find((b) => b.key === value)?.key ?? "light";
 const PIE_COLORS = ["#5B5BD6", "#0E9594", "#D97706", "#E11D63", "#64748B", "#7C6BD9", "#2F9E6E"];
 const TYPE_LABEL: Record<PanelType, string> = {
   master: "Master + Linked",
@@ -538,6 +554,22 @@ search on the business name") to calling the declared action with the
 parameters filled in (Lookup with field=name, query="small
 businesses"); the view re-renders with the result applied.
 
+Forms are extensible by declaration: a field declares its type
+(text, textarea, email, tel, url, date, number, select, radio,
+checkbox), its section, whether it is required, its options, help
+text, and layout span, and one renderer draws every form from that
+declaration — so adding a feature or a field to the portal is a
+declaration change, picked up by the form, the agent, and the Query
+window at once. Fields beyond a record's own columns are
+extended-profile fields, carried with the record's detail. The
+contract's ExampleForm is a standalone showcase of every field type
+with a small form builder, there to try out the interface; it posts
+nothing. Settings, the Query window, and the MDI workspace windows
+are window panels — a solid window background (--window-bg) with a
+title bar tinted by the active color scheme (--window-header-bg),
+a strong border and shadow, over a dimmed, blurred backdrop — never
+the page showing through.
+
 ## Declared tables & forms are queryable
 
 The contract declares the client app's tables (contract.json:
@@ -864,7 +896,7 @@ export function App() {
   const [notice, setNotice] = useState("");
 
   const saveLayout = useMutation({
-    mutationFn: async (args: { panels: Panel[]; density: "comfortable" | "compact"; panelCount: number; markCustomized: boolean; serviceBase?: string; colorScheme?: SchemeKey; layoutMode?: "docked" | "stacked"; entityClickTarget?: EntityClickTarget; dataTreeOpen?: boolean; dataTreeState?: DataTreeState; maximizedPanelId?: string; workspaceState?: WorkspaceState; entityGroups?: EntityGroups; layoutFilter?: string }) =>
+    mutationFn: async (args: { panels: Panel[]; density: "comfortable" | "compact"; panelCount: number; markCustomized: boolean; serviceBase?: string; colorScheme?: SchemeKey; background?: BackgroundMode; layoutMode?: "docked" | "stacked"; entityClickTarget?: EntityClickTarget; dataTreeOpen?: boolean; dataTreeState?: DataTreeState; maximizedPanelId?: string; workspaceState?: WorkspaceState; entityGroups?: EntityGroups; layoutFilter?: string }) =>
       await dashboardController.saveLayout(args),
     onError: (e) => setNotice(`Couldn't save the layout: ${e.message}`),
     onSettled: invalidate,
@@ -945,6 +977,7 @@ export function App() {
   if (data.deploymentMode === "login" && data.loginConfigured && !signedIn) {
     return (
       <SignInScreen
+        background={backgroundOf(data.background)}
         onSignedIn={() => {
           try {
             sessionStorage.setItem("rdt-signed-in", "1");
@@ -1098,6 +1131,27 @@ export function App() {
   };
   const openWindows = ws.windows.filter((w) => w.open);
   const maximizedWindow = ws.maximizedWindowId ? openWindows.find((w) => w.id === ws.maximizedWindowId) ?? null : null;
+
+  // The example form: a standalone form screen (declared as ExampleForm
+  // in SCREEN_FORMS) opened in a workspace window so the form interface
+  // can be tried out — every field type, sections, and the form builder.
+  const openExampleForm = () => {
+    const screen: WorkspaceScreen = {
+      key: "form-example",
+      kind: "form",
+      title: "Example form — try the interface",
+      form: { action: "create", entity: "example" },
+    };
+    const existing = openWindows[0];
+    if (existing) {
+      openScreenIn(existing.id, screen);
+    } else {
+      const w = makeWindow();
+      persistWorkspace({ ...ws, windows: [...ws.windows, { ...w, title: screen.title.slice(0, 60), screens: [screen], activeKey: screen.key }] });
+    }
+    setWorkspaceShown(true);
+    requestAnimationFrame(() => document.getElementById("workspace")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  };
 
   // The Ask panel's agentic-interface actions: each one is one of the
   // AGENT_METHODS (controller.ts) carried out through the same state
@@ -1317,6 +1371,7 @@ export function App() {
   return (
     <div
       className="min-h-screen bg-[var(--bg)] text-[var(--text)]"
+      data-background={backgroundOf(data.background) === "system" ? undefined : backgroundOf(data.background)}
       style={{ "--accent": scheme.accent, "--on-accent": scheme.onAccent } as React.CSSProperties}
     >
       <SafeAreaTopScrim backgroundColor="var(--bg)" />
@@ -1363,10 +1418,14 @@ export function App() {
           onOpenQuery={() => setQueryOpen(true)}
           onLookupOpen={(kind, id) => openRecord(kind, id)}
         />
-        <div className="mx-auto flex max-w-[1560px] flex-wrap items-center gap-2 px-4 py-3 sm:px-6">
-          <div className="min-w-0 flex-1">
-            <p className="font-mono text-[11px] tracking-widest text-[var(--dim)] uppercase">Active template</p>
-            <h1 className="truncate font-display text-lg leading-tight font-semibold">{data.activeTemplateName}</h1>
+        <div className="mx-auto flex max-w-[1560px] flex-wrap items-center gap-2 px-4 py-2.5 sm:px-6 sm:py-3">
+          {/* On phones the title takes its own full-width row: sharing a
+              row with the toolbar buttons squeezed it until the label
+              wrapped mid-word and the name truncated to a few letters.
+              From sm up it goes back to sharing the row, truncated. */}
+          <div className="min-w-0 basis-full sm:flex-1 sm:basis-auto">
+            <p className="font-mono text-[11px] tracking-widest whitespace-nowrap text-[var(--dim)] uppercase">Active template</p>
+            <h1 className="font-display text-lg leading-tight font-semibold break-words sm:truncate">{data.activeTemplateName}</h1>
           </div>
           <button
             type="button"
@@ -1397,6 +1456,15 @@ export function App() {
             className="inline-flex items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-sm font-medium"
           >
             <Settings size={16} aria-hidden /> Settings
+          </button>
+          <button
+            type="button"
+            onClick={openExampleForm}
+            aria-label="Open the example form to try out the form interface"
+            title="Open the example form — every field type, sections, and a form builder to add your own fields"
+            className="inline-flex items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-sm font-medium"
+          >
+            <ClipboardList size={16} aria-hidden /> Try form
           </button>
           <button
             type="button"
@@ -1436,7 +1504,7 @@ export function App() {
         )}
       </header>
 
-      <main className="canvas-grid mx-auto max-w-[1560px] px-4 py-5 pb-safe sm:px-6">
+      <main className="canvas-grid mx-auto max-w-[1560px] px-3 py-4 pb-safe sm:px-6 sm:py-5">
         {notice && (
           <p role="status" className="mb-4 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm">
             {notice}
@@ -1682,6 +1750,7 @@ export function App() {
           onUnload={() => unloadTemplate.mutate()}
           onDensity={(density) => saveLayout.mutate({ panels, density, panelCount: data.panelCount, markCustomized: false })}
           onColorScheme={(colorScheme) => saveLayout.mutate({ panels, density: data.density, panelCount: data.panelCount, markCustomized: false, colorScheme })}
+          onBackground={(background) => saveLayout.mutate({ panels, density: data.density, panelCount: data.panelCount, markCustomized: false, background })}
           onEntityClickTarget={(target) => saveLayout.mutate({ panels, density: data.density, panelCount: data.panelCount, markCustomized: false, entityClickTarget: target })}
           onPanelEntity={(id, entity) => replacePanel(id, (pn) => ({ ...pn, entity }))}
           onToggleVisible={(id, visible) => replacePanel(id, (pn) => ({ ...pn, visible }))}
@@ -1689,6 +1758,10 @@ export function App() {
           onReset={() => resetLayout.mutate()}
           onWindowToggle={(id, open) => updateWindow(id, (w) => ({ ...w, open }))}
           onEntityGroups={(groups) => saveLayout.mutate({ panels, density: data.density, panelCount: data.panelCount, markCustomized: false, entityGroups: groups })}
+          onOpenExampleForm={() => {
+            setSettingsOpen(false);
+            openExampleForm();
+          }}
         />
       )}
 
@@ -2545,23 +2618,52 @@ function AddRecordForm({ kind }: { kind: "master" | "transaction" | "activity" }
   const queryClient = useQueryClient();
   const [value, setValue] = useState("");
   const [error, setError] = useState("");
+  // The quick add is one field; "More fields" opens the rest of the
+  // record's declared fields (the same fields its full form declares),
+  // so a record can be added completely from the panel.
+  const [expanded, setExpanded] = useState(false);
+  const [extra, setExtra] = useState<Record<string, string>>({});
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ["dashboard"] });
   const addMaster = useMutation({
-    mutationFn: async (name: string) => await entityController.add("master", { name }),
+    mutationFn: async () =>
+      await entityController.add("master", {
+        name: value.trim(),
+        meta: extra.meta ?? "",
+        // Category is an extended-profile field: it travels with the
+        // record's detail, the same way the full form carries it.
+        detail: [extra.detail ?? "", extra.category ? `Category: ${extra.category}` : ""].filter(Boolean).join("\n"),
+      }),
     onError: (e) => setError(e.message),
-    onSuccess: () => setValue(""),
+    onSuccess: () => {
+      setValue("");
+      setExtra({});
+    },
     onSettled: invalidate,
   });
   const addTxn = useMutation({
-    mutationFn: async (label: string) => await entityController.add("transaction", { label }),
+    mutationFn: async () =>
+      await entityController.add("transaction", {
+        label: value.trim(),
+        dateLabel: extra.dateLabel ?? "",
+        amount: extra.amount ?? "",
+        status: extra.status ?? "",
+        detail: extra.detail ?? "",
+      }),
     onError: (e) => setError(e.message),
-    onSuccess: () => setValue(""),
+    onSuccess: () => {
+      setValue("");
+      setExtra({});
+    },
     onSettled: invalidate,
   });
   const addAct = useMutation({
-    mutationFn: async (text: string) => await entityController.add("activity", { text }),
+    mutationFn: async () =>
+      await entityController.add("activity", { text: value.trim(), timeLabel: extra.timeLabel ?? "", detail: extra.detail ?? "" }),
     onError: (e) => setError(e.message),
-    onSuccess: () => setValue(""),
+    onSuccess: () => {
+      setValue("");
+      setExtra({});
+    },
     onSettled: invalidate,
   });
   const label = kind === "master" ? "New master record name" : kind === "transaction" ? "New transaction label" : "New activity entry";
@@ -2572,9 +2674,9 @@ function AddRecordForm({ kind }: { kind: "master" | "transaction" | "activity" }
       return;
     }
     setError("");
-    if (kind === "master") addMaster.mutate(value.trim());
-    else if (kind === "transaction") addTxn.mutate(value.trim());
-    else addAct.mutate(value.trim());
+    if (kind === "master") addMaster.mutate();
+    else if (kind === "transaction") addTxn.mutate();
+    else addAct.mutate();
   };
   const shared = {
     "aria-label": label,
@@ -2583,19 +2685,96 @@ function AddRecordForm({ kind }: { kind: "master" | "transaction" | "activity" }
     placeholder: label,
     className: "min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm",
   };
+  const extraCls = "w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm";
+  const extraLabelCls = "block font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase mb-1";
+  const set = (name: string) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
+    setExtra((prev) => ({ ...prev, [name]: e.target.value }));
   return (
-    <form onSubmit={submit} className="mt-3 flex items-center gap-2 border-t border-dashed border-[var(--border)] pt-3">
-      {kind === "master" ? (
-        <input {...FIELDS.addMasterRecord.name} {...shared} />
-      ) : kind === "transaction" ? (
-        <input {...FIELDS.addTransaction.label} {...shared} />
-      ) : (
-        <input {...FIELDS.addActivity.text} {...shared} />
+    <form onSubmit={submit} className="mt-3 border-t border-dashed border-[var(--border)] pt-3">
+      <div className="flex items-center gap-2">
+        {kind === "master" ? (
+          <input {...FIELDS.addMasterRecord.name} {...shared} />
+        ) : kind === "transaction" ? (
+          <input {...FIELDS.addTransaction.label} {...shared} />
+        ) : (
+          <input {...FIELDS.addActivity.text} {...shared} />
+        )}
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-label={expanded ? "Hide the extra fields" : "Show more fields for the new record"}
+          onClick={() => setExpanded((v) => !v)}
+          className="shrink-0 rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-medium"
+        >
+          {expanded ? "Fewer fields" : "More fields"}
+        </button>
+        <button type="submit" className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-2 text-sm font-medium text-[var(--on-accent)]">
+          <Plus size={14} aria-hidden /> Add
+        </button>
+      </div>
+      {expanded && (
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          {kind === "master" && (
+            <>
+              <div>
+                <label htmlFor="add-master-meta" className={extraLabelCls}>Meta line</label>
+                <input id="add-master-meta" {...FIELDS.addMasterRecord.meta} value={extra.meta ?? ""} onChange={set("meta")} className={extraCls} placeholder="Short line shown under the name" />
+              </div>
+              <div>
+                <label htmlFor="add-master-category" className={extraLabelCls}>Category</label>
+                <select id="add-master-category" aria-label="Category for the new master record" value={extra.category ?? ""} onChange={set("category")} className={extraCls}>
+                  <option value="">— Select —</option>
+                  {["Client", "Product", "Project", "Vendor", "Partner", "Other"].map((o) => (
+                    <option key={o} value={o}>{o}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <label htmlFor="add-master-detail" className={extraLabelCls}>Detail</label>
+                <textarea id="add-master-detail" {...FIELDS.addMasterRecord.detail} value={extra.detail ?? ""} onChange={set("detail")} rows={2} className={extraCls} />
+              </div>
+            </>
+          )}
+          {kind === "transaction" && (
+            <>
+              <div>
+                <label htmlFor="add-txn-date" className={extraLabelCls}>Date</label>
+                <input id="add-txn-date" {...FIELDS.addTransaction.dateLabel} value={extra.dateLabel ?? ""} onChange={set("dateLabel")} className={extraCls} />
+              </div>
+              <div>
+                <label htmlFor="add-txn-amount" className={extraLabelCls}>Amount</label>
+                <input id="add-txn-amount" {...FIELDS.addTransaction.amount} value={extra.amount ?? ""} onChange={set("amount")} className={extraCls} placeholder="0.00" />
+              </div>
+              <div>
+                <label htmlFor="add-txn-status" className={extraLabelCls}>Status</label>
+                <select id="add-txn-status" aria-label="Status for the new transaction" value={extra.status ?? ""} onChange={set("status")} className={extraCls}>
+                  <option value="">— Select —</option>
+                  {["Pending", "Posted", "Cleared", "Sample"].map((o) => (
+                    <option key={o} value={o}>{o}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="add-txn-detail" className={extraLabelCls}>Detail</label>
+                <input id="add-txn-detail" {...FIELDS.addTransaction.detail} value={extra.detail ?? ""} onChange={set("detail")} className={extraCls} />
+              </div>
+            </>
+          )}
+          {kind === "activity" && (
+            <>
+              <div>
+                <label htmlFor="add-act-when" className={extraLabelCls}>When</label>
+                <input id="add-act-when" {...FIELDS.addActivity.timeLabel} value={extra.timeLabel ?? ""} onChange={set("timeLabel")} className={extraCls} placeholder="e.g. Today · 9:00 AM" />
+              </div>
+              <div>
+                <label htmlFor="add-act-detail" className={extraLabelCls}>Detail</label>
+                <input id="add-act-detail" {...FIELDS.addActivity.detail} value={extra.detail ?? ""} onChange={set("detail")} className={extraCls} />
+              </div>
+            </>
+          )}
+        </div>
       )}
-      <button type="submit" className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-2 text-sm font-medium text-[var(--on-accent)]">
-        <Plus size={14} aria-hidden /> Add
-      </button>
-      {error && <span role="alert" className="text-xs text-red-600">{error}</span>}
+      {error && <p role="alert" className="mt-2 text-xs text-red-600">{error}</p>}
     </form>
   );
 }
@@ -2938,17 +3117,44 @@ function RecordEditForm({
 
 // ------------------------------------------------------------------ sheet
 
-function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+function Sheet({
+  title,
+  subtitle,
+  onClose,
+  wide = false,
+  children,
+}: {
+  title: string;
+  subtitle?: string;
+  onClose: () => void;
+  /** Wider window (Settings) — a window panel, not a narrow sheet. */
+  wide?: boolean;
+  children: React.ReactNode;
+}) {
+  // A window panel, not an overlay of the page: the backdrop dims and
+  // blurs the dashboard behind it, and the panel itself is a solid
+  // elevated surface (--window-bg) with its own tinted title bar
+  // (--window-header-bg, following the active color scheme), a strong
+  // border, and a deep shadow — so it reads as one window floating
+  // above the dashboard instead of the dashboard showing through it.
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 sm:items-center" role="dialog" aria-modal="true" aria-label={title}>
-      <div className="max-h-[88vh] w-full max-w-lg overflow-y-auto rounded-t-2xl bg-[var(--bg)] p-5 pb-safe sm:rounded-2xl">
-        <div className="mb-4 flex items-center justify-between">
-          <h2 className="font-display text-lg font-semibold">{title}</h2>
-          <button type="button" aria-label="Close" onClick={onClose} className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
+    <div className="window-backdrop fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label={title}>
+      <div className={`window-panel flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-b-none sm:rounded-b-[0.875rem] ${wide ? "max-w-2xl" : "max-w-lg"}`}>
+        <div className="window-titlebar flex items-center gap-2.5 px-4 py-3">
+          <span aria-hidden className="flex shrink-0 items-center gap-1.5">
+            <span className="h-3 w-3 rounded-full bg-[#e0655a]" />
+            <span className="h-3 w-3 rounded-full bg-[#e8b64c]" />
+            <span className="h-3 w-3 rounded-full bg-[#5cb85c]" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <h2 className="truncate font-display text-base leading-tight font-semibold">{title}</h2>
+            {subtitle && <span className="block truncate font-mono text-[11px] text-[var(--dim)]">{subtitle}</span>}
+          </span>
+          <button type="button" aria-label={`Close ${title}`} onClick={onClose} className="shrink-0 rounded-lg border border-[var(--window-border)] bg-[var(--window-bg)] p-2">
             <X size={16} aria-hidden />
           </button>
         </div>
-        {children}
+        <div className="overflow-y-auto p-5 pb-safe">{children}</div>
       </div>
     </div>
   );
@@ -2964,6 +3170,7 @@ function SettingsSheet({
   onUnload,
   onDensity,
   onColorScheme,
+  onBackground,
   onEntityClickTarget,
   onPanelEntity,
   onToggleVisible,
@@ -2971,6 +3178,7 @@ function SettingsSheet({
   onReset,
   onWindowToggle,
   onEntityGroups,
+  onOpenExampleForm,
 }: {
   data: Data;
   onClose: () => void;
@@ -2979,6 +3187,7 @@ function SettingsSheet({
   onUnload: () => void;
   onDensity: (d: "comfortable" | "compact") => void;
   onColorScheme: (scheme: SchemeKey) => void;
+  onBackground: (background: BackgroundMode) => void;
   onEntityClickTarget: (target: EntityClickTarget) => void;
   onPanelEntity: (id: string, entity: EntityKind) => void;
   onToggleVisible: (id: string, visible: boolean) => void;
@@ -2986,6 +3195,7 @@ function SettingsSheet({
   onReset: () => void;
   onWindowToggle: (id: string, open: boolean) => void;
   onEntityGroups: (groups: EntityGroups) => void;
+  onOpenExampleForm: () => void;
 }) {
   const queryClient = useQueryClient();
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ["dashboard"] });
@@ -3068,7 +3278,7 @@ function SettingsSheet({
   ];
 
   return (
-    <Sheet title="Settings" onClose={onClose}>
+    <Sheet title="Settings" subtitle="window panel · its background follows the color scheme below" onClose={onClose} wide>
       <div className="space-y-7">
         <section>
           <h3 className={sectionTitle}>Panels on dashboard</h3>
@@ -3123,9 +3333,33 @@ function SettingsSheet({
         </section>
 
         <section>
+          <h3 className={sectionTitle}>Background</h3>
+          <p className="mt-1 text-sm text-[var(--dim)]">
+            The actual background of the page, the panels, the window panels, and the forms — separate from the accent color below.{" "}
+            <span className="font-medium text-[var(--text)]">Light</span> is a white / light background, <span className="font-medium text-[var(--text)]">Dark</span> is
+            the dark background, and <span className="font-medium text-[var(--text)]">System</span> follows your device's own light/dark setting. The whole
+            dashboard switches the moment you pick one, and the choice saves with your layout.
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label="Background">
+            {BACKGROUNDS.map((b) => (
+              <button
+                key={b.key}
+                type="button"
+                aria-pressed={backgroundOf(data.background) === b.key}
+                onClick={() => onBackground(b.key)}
+                className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm ${backgroundOf(data.background) === b.key ? "bg-[var(--accent)] font-medium text-[var(--on-accent)]" : "border border-[var(--border)] bg-[var(--surface)]"}`}
+              >
+                <span aria-hidden className="h-3.5 w-3.5 rounded border border-black/20" style={{ background: b.swatch }} />
+                {b.label}
+              </button>
+            ))}
+          </div>
+        </section>
+
+        <section>
           <h3 className={sectionTitle}>Color scheme</h3>
           <p className="mt-1 text-sm text-[var(--dim)]">
-            Applies across the whole dashboard. The choice saves with your layout, and into any template you save from it — loading that template brings its scheme back with it.
+            The accent color — buttons, title bars, and highlights — across the whole dashboard, on whichever background you picked above. The choice saves with your layout, and into any template you save from it — loading that template brings its scheme back with it.
           </p>
           <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label="Color scheme">
             {COLOR_SCHEMES.map((s) => (
@@ -3141,6 +3375,32 @@ function SettingsSheet({
               </button>
             ))}
           </div>
+        </section>
+
+        <section>
+          <h3 className={sectionTitle}>Window panels & appearance</h3>
+          <p className="mt-1 text-sm text-[var(--dim)]">
+            Settings itself, the Query window, and every Screens window are window panels: a solid background of their own, a title bar tinted
+            with the active scheme's color, a strong border and shadow, over a dimmed, blurred dashboard — so a window never looks like the page
+            showing through it. This preview is live: it uses the same background scheme as the window you're reading.
+          </p>
+          <div className="window-panel mt-3 overflow-hidden" aria-hidden>
+            <div className="window-titlebar flex items-center gap-2 px-3 py-2">
+              <span className="flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-full bg-[#e0655a]" />
+                <span className="h-2.5 w-2.5 rounded-full bg-[#e8b64c]" />
+                <span className="h-2.5 w-2.5 rounded-full bg-[#5cb85c]" />
+              </span>
+              <span className="font-display text-xs font-semibold">Window preview — {COLOR_SCHEMES.find((s) => s.key === data.colorScheme)?.label ?? "Indigo"} scheme</span>
+            </div>
+            <div className="flex flex-wrap gap-x-4 gap-y-1.5 px-3 py-2.5 font-mono text-[11px] text-[var(--dim)]">
+              <span className="inline-flex items-center gap-1.5"><span className="h-3 w-3 rounded border border-[var(--window-border)] bg-[var(--window-bg)]" /> window background</span>
+              <span className="inline-flex items-center gap-1.5"><span className="h-3 w-3 rounded border border-[var(--window-border)] bg-[var(--window-header-bg)]" /> title bar</span>
+              <span className="inline-flex items-center gap-1.5"><span className="h-3 w-3 rounded border border-[var(--border)] bg-[var(--bg)]" /> page behind</span>
+              <span className="inline-flex items-center gap-1.5"><span className="h-3 w-3 rounded-full" style={{ background: COLOR_SCHEMES.find((s) => s.key === data.colorScheme)?.accent ?? "#5B5BD6" }} /> accent</span>
+            </div>
+          </div>
+          <p className="mt-2 text-xs text-[var(--dim)]">Pick a different background or color scheme above and the window background, title bars, accents, and this preview all follow it — the 3D window look (tinted title bar, strong border, deep shadow) stays in both backgrounds.</p>
         </section>
 
         <section>
@@ -3550,6 +3810,39 @@ function SettingsSheet({
               <Save size={15} aria-hidden /> Save template
             </button>
           </form>
+        </section>
+
+        <section>
+          <h3 className={sectionTitle}>Forms & fields — extensible by declaration</h3>
+          <p className="mt-1 text-sm text-[var(--dim)]">
+            Every form in the portal is rendered from a declaration — its fields, their types, sections, options, and which controller parameter
+            each submits to — not from hand-built markup. Adding a feature or a field is adding a line to that declaration (in the service
+            contract, <span className="font-mono text-[13px]">SCREEN_FORMS</span>): the form, the Ask agent, and the Query window all pick it up
+            from the same place. Field types: text, textarea, email, phone, website, date, number, dropdown, radio pills, and toggles.
+          </p>
+          <button
+            type="button"
+            onClick={onOpenExampleForm}
+            className="mt-3 inline-flex items-center gap-2 rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-medium text-[var(--on-accent)]"
+          >
+            <ClipboardList size={15} aria-hidden /> Open the example form — try the interface
+          </button>
+          <p className="mt-2 text-xs text-[var(--dim)]">
+            The example form shows every field type and feature, grouped in sections — and carries a small form builder, so you can add your own
+            fields to it and try them immediately. The record forms below are live: they save through their controllers.
+          </p>
+          <div className="mt-3 space-y-2">
+            {SCREEN_FORMS.filter((f) => f.screen !== "Query").map((f) => (
+              <div key={f.screen} className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5">
+                <p className="font-mono text-sm font-semibold">
+                  {f.screen} <span className="font-normal text-[var(--dim)]">· {f.action} · {f.fields.length} fields</span>
+                </p>
+                <p className="mt-0.5 font-mono text-[11px] text-[var(--dim)]">
+                  {f.fields.map((x) => `${x.label} (${x.type})`).join(" · ")}
+                </p>
+              </div>
+            ))}
+          </div>
         </section>
 
         <section>
@@ -4143,26 +4436,225 @@ function DashboardTree({
 // directly), so they lift directly into MVC controller views hosted by
 // the .NET MVC app at the repo step — same actions, same parameters.
 
+// ------------------------------------------------------------ form fields
+// One renderer for every declared field type. A form is its SCREEN_FORMS
+// declaration rendered by these controls — so a new field type or a new
+// field on any form is a declaration change, and every form (the record
+// forms and the example form alike) renders it the same way.
+
+const FORM_CORE_FIELDS: Record<string, string[]> = {
+  master: ["name", "meta", "detail"],
+  linked: ["label", "detail"],
+  transaction: ["label", "dateLabel", "amount", "status", "detail"],
+  activity: ["text", "timeLabel", "detail"],
+  example: [],
+};
+
+// Extended-profile fields (declared on the form, not columns of the
+// record) travel with the record's detail as "Label: value" lines, so a
+// form can gain fields ahead of any table change — and editing the
+// record reads them back out into their own controls.
+function foldExtrasIntoDetail(entity: string, values: Record<string, string>, fields: ScreenFormField[]): Record<string, string> {
+  const core = FORM_CORE_FIELDS[entity] ?? [];
+  const extras = fields.filter((f) => !core.includes(f.name) && f.name !== "master");
+  const lines = extras
+    .filter((f) => (values[f.name] ?? "") !== "")
+    .map((f) => `${f.label}: ${f.type === "checkbox" ? (values[f.name] === "true" ? "Yes" : "No") : values[f.name]}`);
+  if (lines.length === 0) return values;
+  const detail = [values.detail?.trim() ?? "", ...lines].filter(Boolean).join("\n");
+  return { ...values, detail };
+}
+
+function parseExtrasFromDetail(detail: string, fields: ScreenFormField[], entity: string): { extras: Record<string, string>; detail: string } {
+  const core = FORM_CORE_FIELDS[entity] ?? [];
+  const extras: Record<string, string> = {};
+  const kept: string[] = [];
+  for (const line of (detail ?? "").split("\n")) {
+    const hit = fields.find((f) => !core.includes(f.name) && line.startsWith(`${f.label}: `));
+    if (hit && extras[hit.name] === undefined) {
+      const raw = line.slice(hit.label.length + 2);
+      extras[hit.name] = hit.type === "checkbox" ? (raw === "Yes" ? "true" : "") : raw;
+    } else {
+      kept.push(line);
+    }
+  }
+  return { extras, detail: kept.join("\n").trim() };
+}
+
+function DeclaredFieldControl({
+  field,
+  value,
+  onChange,
+  idPrefix,
+  onRemove,
+}: {
+  field: ScreenFormField;
+  value: string;
+  onChange: (value: string) => void;
+  idPrefix: string;
+  onRemove?: () => void;
+}) {
+  const id = `${idPrefix}-${field.name}`;
+  const inputCls = "w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm";
+  const labelRow = (
+    <span className="mb-1 flex items-baseline gap-2">
+      <label htmlFor={id} className="block font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">
+        {field.label}
+        {field.required && <span aria-hidden className="text-red-600"> *</span>}
+      </label>
+      {field.required && <span className="sr-only">(required)</span>}
+      {onRemove && (
+        <button type="button" aria-label={`Remove field ${field.label}`} onClick={onRemove} className="ml-auto font-mono text-[11px] text-red-600 underline">
+          remove field
+        </button>
+      )}
+    </span>
+  );
+  const help = field.helpText ? <span className="mt-1 block text-xs text-[var(--dim)]">{field.helpText}</span> : null;
+
+  if (field.type === "checkbox") {
+    return (
+      <div>
+        <label htmlFor={id} className="flex cursor-pointer items-center gap-3 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5">
+          <input
+            id={id}
+            type="checkbox"
+            aria-label={field.label}
+            checked={value === "true"}
+            onChange={(e) => onChange(e.target.checked ? "true" : "")}
+            className="h-4 w-4 shrink-0 accent-[var(--accent)]"
+          />
+          <span className="flex-1 text-sm">{field.label}</span>
+          <span aria-hidden className={`font-mono text-[11px] ${value === "true" ? "text-[var(--accent)]" : "text-[var(--dim)]"}`}>{value === "true" ? "ON" : "OFF"}</span>
+          {onRemove && (
+            <button type="button" aria-label={`Remove field ${field.label}`} onClick={(e) => { e.preventDefault(); onRemove(); }} className="font-mono text-[11px] text-red-600 underline">
+              remove
+            </button>
+          )}
+        </label>
+        {help}
+      </div>
+    );
+  }
+  if (field.type === "radio") {
+    return (
+      <div>
+        {labelRow}
+        <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={field.label}>
+          {(field.options ?? []).map((opt) => (
+            <button
+              key={opt}
+              type="button"
+              role="radio"
+              aria-checked={value === opt}
+              onClick={() => onChange(value === opt ? "" : opt)}
+              className={`rounded-full px-3.5 py-1.5 text-sm ${value === opt ? "bg-[var(--accent)] font-medium text-[var(--on-accent)]" : "border border-[var(--border)] bg-[var(--surface)]"}`}
+            >
+              {opt}
+            </button>
+          ))}
+        </div>
+        {help}
+      </div>
+    );
+  }
+  if (field.type === "select") {
+    const options = field.options ?? [];
+    const withCurrent = value && !options.includes(value) ? [value, ...options] : options;
+    return (
+      <div>
+        {labelRow}
+        <select id={id} aria-label={field.label} className={inputCls} value={value} onChange={(e) => onChange(e.target.value)}>
+          <option value="">— Select —</option>
+          {withCurrent.map((opt) => (
+            <option key={opt} value={opt}>{opt}</option>
+          ))}
+        </select>
+        {help}
+      </div>
+    );
+  }
+  if (field.type === "textarea") {
+    return (
+      <div>
+        {labelRow}
+        <textarea
+          id={id}
+          aria-label={field.label}
+          className={inputCls}
+          rows={field.rows ?? 3}
+          placeholder={field.placeholder}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+        />
+        <span className="mt-1 flex items-baseline justify-between gap-2">
+          {field.helpText ? <span className="text-xs text-[var(--dim)]">{field.helpText}</span> : <span />}
+          <span className="font-mono text-[11px] text-[var(--dim)]">{value.length} characters</span>
+        </span>
+      </div>
+    );
+  }
+  return (
+    <div>
+      {labelRow}
+      <input
+        id={id}
+        aria-label={field.label}
+        type={field.type}
+        className={inputCls}
+        placeholder={field.placeholder}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+      />
+      {help}
+    </div>
+  );
+}
+
+// Group a form's fields by their declared section, in declaration order.
+function formSections(fields: ScreenFormField[]): { section: string; fields: ScreenFormField[] }[] {
+  const out: { section: string; fields: ScreenFormField[] }[] = [];
+  for (const f of fields) {
+    const name = f.section ?? "";
+    const group = out.find((g) => g.section === name);
+    if (group) group.fields.push(f);
+    else out.push({ section: name, fields: [f] });
+  }
+  return out;
+}
+
 function DemoFormScreen({
   data,
   form,
 }: {
   data: Data;
-  form: { action: "create" | "edit"; entity: RecordKind };
+  form: { action: "create" | "edit"; entity: FormEntity };
 }) {
   const queryClient = useQueryClient();
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ["dashboard"] });
   const { action, entity } = form;
+  const isExample = entity === "example";
   const meta = SCREEN_FORMS.find(
     (f) =>
       f.screen ===
-      (action === "create"
-        ? { master: "CreateMasterForm", linked: "CreateLinkedForm", transaction: "CreateTransactionForm", activity: "CreateActivityForm" }[entity]
-        : { master: "MasterForm", linked: "LinkedForm", transaction: "TransactionForm", activity: "ActivityForm" }[entity]),
+      (isExample
+        ? "ExampleForm"
+        : action === "create"
+          ? { master: "CreateMasterForm", linked: "CreateLinkedForm", transaction: "CreateTransactionForm", activity: "CreateActivityForm" }[entity as RecordKind]
+          : { master: "MasterForm", linked: "LinkedForm", transaction: "TransactionForm", activity: "ActivityForm" }[entity as RecordKind]),
   );
-  const fields = (meta?.fields ?? []).filter((f) => f.name !== "master");
-  const records: { id: number; title: string; values: Record<string, string> }[] =
-    entity === "master"
+  const declaredFields = (meta?.fields ?? []).filter((f) => f.name !== "master");
+  // The form builder (example form): fields the user adds while trying
+  // the interface. They are ordinary declared fields once added — same
+  // renderer, same values, same summary.
+  const [customFields, setCustomFields] = useState<ScreenFormField[]>([]);
+  const [newFieldLabel, setNewFieldLabel] = useState("");
+  const [newFieldType, setNewFieldType] = useState<ScreenFormField["type"]>("text");
+  const [builderError, setBuilderError] = useState("");
+  const fields = [...declaredFields, ...customFields];
+  const records: { id: number; title: string; values: Record<string, string> }[] = isExample
+    ? []
+    : entity === "master"
       ? data.masterRecords.map((r) => ({ id: r.id, title: r.name, values: { name: r.name, meta: r.meta, detail: r.detail } }))
       : entity === "transaction"
         ? data.transactions.map((r) => ({
@@ -4174,27 +4666,32 @@ function DemoFormScreen({
           ? data.activity.map((r) => ({ id: r.id, title: r.text, values: { text: r.text, timeLabel: r.timeLabel, detail: r.detail } }))
           : data.masterRecords.flatMap((mstr) => mstr.linked.map((r) => ({ id: r.id, title: r.label, values: { label: r.label, detail: r.detail } })));
   const [selectedId, setSelectedId] = useState<number | null>(null);
-  const selected = action === "edit" ? (records.find((r) => r.id === selectedId) ?? records[0]) : undefined;
+  const selected = action === "edit" && !isExample ? (records.find((r) => r.id === selectedId) ?? records[0]) : undefined;
   const [values, setValues] = useState<Record<string, string>>({});
   const [loadedFor, setLoadedFor] = useState<number | null>(null);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [submitted, setSubmitted] = useState<Record<string, string> | null>(null);
   // Load the picked record into the form (in-flight local state only;
-  // the record itself always renders from the dashboard query).
+  // the record itself always renders from the dashboard query). The
+  // extended-profile fields are read back out of the record's detail.
   if (action === "edit" && selected && loadedFor !== selected.id) {
+    const parsed = parseExtrasFromDetail(selected.values.detail ?? "", declaredFields, entity);
     setLoadedFor(selected.id);
-    setValues({ ...selected.values });
+    setValues({ ...selected.values, detail: parsed.detail, ...parsed.extras });
     setConfirmingDelete(false);
     setStatus("");
   }
-  const shown = action === "create" ? values : loadedFor === selected?.id ? values : (selected?.values ?? {});
+  const shown = isExample || action === "create" ? values : loadedFor === selected?.id ? values : (selected?.values ?? {});
+  const filledCount = fields.filter((f) => (shown[f.name] ?? "") !== "").length;
 
   const save = useMutation({
     mutationFn: async () => {
-      if (action === "create") return await entityController.add(entity, { ...shown });
+      const folded = foldExtrasIntoDetail(entity, { ...shown }, declaredFields);
+      if (action === "create") return await entityController.add(entity as RecordKind, { ...folded });
       if (!selected) throw new Error("Pick a record first.");
-      return await entityController.modify(entity, selected.id, { ...shown });
+      return await entityController.modify(entity as RecordKind, selected.id, { ...folded });
     },
     onError: (e) => setError(e.message),
     onSuccess: () => {
@@ -4207,7 +4704,7 @@ function DemoFormScreen({
   const remove = useMutation({
     mutationFn: async () => {
       if (!selected) throw new Error("Pick a record first.");
-      return await entityController.remove(entity, selected.id);
+      return await entityController.remove(entity as RecordKind, selected.id);
     },
     onError: (e) => setError(e.message),
     onSuccess: () => {
@@ -4221,35 +4718,91 @@ function DemoFormScreen({
   });
   const inputCls = "w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm";
   const labelCls = "block font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase mb-1";
+  const idPrefix = `demo-${entity}-${action}`;
+
+  const addCustomField = () => {
+    const label = newFieldLabel.trim();
+    if (!label) {
+      setBuilderError("Name the field first — e.g. “Delivery date”.");
+      return;
+    }
+    setBuilderError("");
+    const name = `custom-${Date.now().toString(36)}`;
+    setCustomFields((prev) => [
+      ...prev,
+      {
+        name,
+        label,
+        parameter: name,
+        type: newFieldType,
+        section: "Your added fields",
+        options: newFieldType === "select" || newFieldType === "radio" ? ["Option 1", "Option 2", "Option 3"] : undefined,
+        rows: newFieldType === "textarea" ? 3 : undefined,
+        span: newFieldType === "textarea" || newFieldType === "checkbox" || newFieldType === "radio" ? "full" : "half",
+      },
+    ]);
+    setNewFieldLabel("");
+  };
 
   return (
     <form
-      aria-label={`${action === "create" ? "Add" : "Modify"} ${entity} form`}
+      aria-label={isExample ? "Example form" : `${action === "create" ? "Add" : "Modify"} ${entity} form`}
       onSubmit={(e) => {
         e.preventDefault();
-        const first = fields[0];
-        if (first && !(shown[first.name] ?? "").trim()) {
-          setError(`Enter the ${first.label.toLowerCase()} first.`);
+        const missing = fields.find((f) => f.required && !(shown[f.name] ?? "").trim());
+        if (missing) {
+          setError(`Enter the ${missing.label.toLowerCase()} first — it's a required field.`);
+          document.getElementById(`${idPrefix}-${missing.name}`)?.focus();
           return;
         }
         setError("");
+        if (isExample) {
+          setSubmitted({ ...shown });
+          setStatus("Preview submitted — nothing was posted. The summary below is exactly what a real submit would send, field by field.");
+          return;
+        }
         save.mutate();
       }}
     >
       <div className="mb-1 flex flex-wrap items-baseline gap-x-3">
         <h3 className="font-display text-base font-semibold">
-          {action === "create" ? "Add" : "Modify"} {entity === "master" ? "master record" : entity}
+          {isExample ? "Example form — try the interface" : <>{action === "create" ? "Add" : "Modify"} {entity === "master" ? "master record" : entity}</>}
         </h3>
         <span className="font-mono text-[11px] text-[var(--dim)]">
-          {meta?.screen} · submits to {meta?.action} — {meta?.route}
+          {meta?.screen} · {isExample ? "preview only" : `submits to ${meta?.action}`} — {meta?.route}
         </span>
       </div>
       <p className="mb-3 text-sm text-[var(--dim)]">
-        An MVC form page hosted in the layout, wired through the controller layer
-        {entity === "transaction" ? " — the transaction table, related to the master table." : " — the demo table."}
-        {action === "edit" ? " Edit and save here, or delete the record from this same form." : ""}
+        {isExample
+          ? "Every field type and feature the portal's forms support, in one form: sections, two-column rows, required fields, dropdowns, radio pills, toggles, date and number pickers. Fill it in and submit — you'll see a summary of exactly what was entered. Nothing is saved. Add your own fields with the builder below the form."
+          : `An MVC form page hosted in the layout, wired through the controller layer${entity === "transaction" ? " — the transaction table, related to the master table." : " — the demo table."} Its fields come from its declaration: the record's own columns first, then the extended-profile fields, which are stored with the record's detail.${action === "edit" ? " Edit and save here, or delete the record from this same form." : ""}`}
       </p>
-      {action === "edit" && (
+
+      <div className="mb-4" role="group" aria-label="Form progress">
+        <div className="flex items-baseline justify-between gap-2">
+          <span className="font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">
+            {filledCount} of {fields.length} fields filled
+          </span>
+          <button
+            type="button"
+            aria-label="Clear the form"
+            onClick={() => {
+              setValues({});
+              setSubmitted(null);
+              setStatus("");
+              setError("");
+            }}
+            className="font-mono text-[11px] text-[var(--accent)] underline"
+          >
+            Clear form
+          </button>
+        </div>
+        <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-[var(--surface-alt)]">
+          <div className="h-full rounded-full bg-[var(--accent)] transition-all" style={{ width: `${fields.length ? Math.round((filledCount / fields.length) * 100) : 0}%` }} />
+        </div>
+      </div>
+
+      {action === "edit" && !isExample && (
         <div className="mb-3">
           <label className={labelCls} htmlFor={`demo-pick-${entity}`}>Record to modify</label>
           <select
@@ -4268,27 +4821,112 @@ function DemoFormScreen({
           {records.length === 0 && <p className="mt-1 text-sm text-[var(--dim)]">No records to modify yet — add one with the Add form.</p>}
         </div>
       )}
-      <div className="space-y-3">
-        {fields.map((f) => (
-          <div key={f.name}>
-            <label className={labelCls} htmlFor={`demo-${entity}-${action}-${f.name}`}>{f.label}</label>
-            <input
-              id={`demo-${entity}-${action}-${f.name}`}
-              aria-label={f.label}
-              className={inputCls}
-              value={shown[f.name] ?? ""}
-              onChange={(e) => setValues((v) => ({ ...v, [f.name]: e.target.value }))}
-            />
+
+      {formSections(fields).map((group) => (
+        <fieldset key={group.section || "fields"} className="mb-5">
+          {group.section && (
+            <legend className="mb-2 w-full border-b border-[var(--border)] pb-1 font-mono text-[11px] tracking-widest text-[var(--dim)] uppercase">
+              {group.section}
+            </legend>
+          )}
+          <div className="grid gap-4 sm:grid-cols-2">
+            {group.fields.map((f) => (
+              <div key={f.name} className={f.span === "half" ? "" : "sm:col-span-2"}>
+                <DeclaredFieldControl
+                  field={f}
+                  idPrefix={idPrefix}
+                  value={shown[f.name] ?? ""}
+                  onChange={(v) => {
+                    setValues((prev) => ({ ...prev, [f.name]: v }));
+                    setSubmitted(null);
+                  }}
+                  onRemove={f.name.startsWith("custom-") ? () => setCustomFields((prev) => prev.filter((x) => x.name !== f.name)) : undefined}
+                />
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
+        </fieldset>
+      ))}
+
+      {isExample && (
+        <div className="mb-4 rounded-xl border border-dashed border-[var(--border)] bg-[var(--surface-alt)] p-3.5">
+          <h4 className="font-display text-sm font-semibold">Form builder — add a field and try it</h4>
+          <p className="mt-0.5 text-sm text-[var(--dim)]">
+            This is how the portal grows: a field is a name plus a type. Add one here and it joins the form above immediately, under “Your added
+            fields” — the same declaration step a developer makes in the contract to add a field to any real form.
+          </p>
+          <div className="mt-2.5 flex flex-wrap items-end gap-2">
+            <span className="min-w-44 flex-1">
+              <label htmlFor="builder-label" className={labelCls}>Field label</label>
+              <input
+                id="builder-label"
+                aria-label="New field label"
+                value={newFieldLabel}
+                onChange={(e) => setNewFieldLabel(e.target.value)}
+                placeholder="e.g. Delivery date"
+                className={inputCls}
+              />
+            </span>
+            <span className="w-40">
+              <label htmlFor="builder-type" className={labelCls}>Field type</label>
+              <select
+                id="builder-type"
+                aria-label="New field type"
+                value={newFieldType}
+                onChange={(e) => setNewFieldType(e.target.value as ScreenFormField["type"])}
+                className={inputCls}
+              >
+                <option value="text">Text</option>
+                <option value="textarea">Long text</option>
+                <option value="email">Email</option>
+                <option value="tel">Phone</option>
+                <option value="url">Website</option>
+                <option value="date">Date</option>
+                <option value="number">Number</option>
+                <option value="select">Dropdown</option>
+                <option value="radio">Radio pills</option>
+                <option value="checkbox">Toggle</option>
+              </select>
+            </span>
+            <button type="button" onClick={addCustomField} className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-2 text-sm font-medium text-[var(--on-accent)]">
+              <Plus size={14} aria-hidden /> Add field
+            </button>
+          </div>
+          {builderError && <p role="alert" className="mt-2 text-xs text-red-600">{builderError}</p>}
+          {customFields.length > 0 && (
+            <p className="mt-2 text-xs text-[var(--dim)]">
+              {customFields.length} field{customFields.length === 1 ? "" : "s"} added this session — remove one from its label row in the form.
+            </p>
+          )}
+        </div>
+      )}
+
       {error && <p role="alert" className="mt-3 text-sm text-red-600">{error}</p>}
       {status && <p role="status" className="mt-3 text-sm text-[var(--dim)]">{status}</p>}
+
+      {isExample && submitted && (
+        <div className="mt-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4" role="status" aria-label="Submitted values summary">
+          <h4 className="font-display text-sm font-semibold">What the submit carried</h4>
+          <dl className="mt-2 grid gap-x-6 gap-y-1.5 sm:grid-cols-2">
+            {fields.map((f) => (
+              <div key={f.name} className="flex items-baseline gap-2 text-sm">
+                <dt className="shrink-0 font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">{f.label}</dt>
+                <dd className="min-w-0 flex-1 truncate font-medium">
+                  {(submitted[f.name] ?? "") === "" ? <span className="font-normal text-[var(--dim)]">(empty)</span> : f.type === "checkbox" ? (submitted[f.name] === "true" ? "Yes" : "No") : submitted[f.name]}
+                </dd>
+              </div>
+            ))}
+          </dl>
+          <p className="mt-2 text-xs text-[var(--dim)]">Preview only — these values stayed in this window. On a real form, the same values post to its controller action.</p>
+        </div>
+      )}
+
       <div className="mt-4 flex flex-wrap items-center gap-2">
-        <button type="submit" disabled={save.isPending || (action === "edit" && !selected)} className="inline-flex items-center gap-2 rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-medium text-[var(--on-accent)] disabled:opacity-50">
-          <Check size={15} aria-hidden /> {action === "create" ? "Add record" : "Save changes"}
+        <button type="submit" disabled={!isExample && (save.isPending || (action === "edit" && !selected))} className="inline-flex items-center gap-2 rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-medium text-[var(--on-accent)] disabled:opacity-50">
+          <Check size={15} aria-hidden /> {isExample ? "Submit preview" : action === "create" ? "Add record" : "Save changes"}
         </button>
-        {action === "edit" &&
+        {!isExample &&
+          action === "edit" &&
           (confirmingDelete ? (
             <>
               <button
@@ -4352,8 +4990,8 @@ function ViewFrame({
 }) {
   const zoomStyle: React.CSSProperties & { zoom?: number } = { zoom };
   return (
-    <div className="bs-card flex flex-col overflow-hidden">
-      <div className="flex items-center gap-1.5 border-b border-[var(--border)] px-3 py-1.5">
+    <div className="window-panel flex flex-col overflow-hidden">
+      <div className="window-titlebar flex items-center gap-1.5 px-3 py-1.5">
         <span className="min-w-0 flex-1 truncate font-display text-sm font-semibold">{title}</span>
         <button
           type="button"
@@ -4556,7 +5194,7 @@ function WorkspaceWindow({ win, data, actions, maximized = false }: { win: Works
     <section
       id={`window-${win.id}`}
       aria-label={`Window: ${win.title}`}
-      className="scroll-mt-32 rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-sm"
+      className="window-panel scroll-mt-32 overflow-hidden"
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault();
@@ -4564,7 +5202,7 @@ function WorkspaceWindow({ win, data, actions, maximized = false }: { win: Works
         if (draggedId) actions.dockWindow(draggedId, win.id);
       }}
     >
-      <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--border)] px-3 py-2">
+      <div className="window-titlebar flex flex-wrap items-center gap-1.5 px-3 py-2">
         <span
           draggable
           onDragStart={(e) => {
@@ -4576,6 +5214,11 @@ function WorkspaceWindow({ win, data, actions, maximized = false }: { win: Works
           aria-hidden
         >
           <GripVertical size={15} />
+        </span>
+        <span aria-hidden className="hidden items-center gap-1.5 sm:flex">
+          <span className="h-2.5 w-2.5 rounded-full bg-[#e0655a]" />
+          <span className="h-2.5 w-2.5 rounded-full bg-[#e8b64c]" />
+          <span className="h-2.5 w-2.5 rounded-full bg-[#5cb85c]" />
         </span>
         <span className="min-w-0">
           <span className="block truncate font-display text-sm leading-tight font-semibold">{win.title}</span>
@@ -4647,13 +5290,18 @@ function WorkspaceWindow({ win, data, actions, maximized = false }: { win: Works
                       </button>
                     ))}
                     <span className="my-1 block border-t border-[var(--border)]" />
-                    <span className="block px-3 pt-1 pb-0.5 font-mono text-[10px] tracking-wider text-[var(--dim)] uppercase">Demo MVC forms</span>
+                    <span className="block px-3 pt-1 pb-0.5 font-mono text-[10px] tracking-wider text-[var(--dim)] uppercase">Forms — try the interface</span>
                     {(
                       [
+                        { key: "form-example", title: "Example form — all field types + builder", form: { action: "create" as const, entity: "example" as const } },
                         { key: "form-create-master", title: "Add master record — form", form: { action: "create" as const, entity: "master" as const } },
+                        { key: "form-create-linked", title: "Add linked record — form", form: { action: "create" as const, entity: "linked" as const } },
                         { key: "form-create-transaction", title: "Add transaction — form", form: { action: "create" as const, entity: "transaction" as const } },
+                        { key: "form-create-activity", title: "Add activity entry — form", form: { action: "create" as const, entity: "activity" as const } },
                         { key: "form-edit-master", title: "Modify master record — form", form: { action: "edit" as const, entity: "master" as const } },
+                        { key: "form-edit-linked", title: "Modify linked record — form", form: { action: "edit" as const, entity: "linked" as const } },
                         { key: "form-edit-transaction", title: "Modify transaction — form", form: { action: "edit" as const, entity: "transaction" as const } },
+                        { key: "form-edit-activity", title: "Modify activity entry — form", form: { action: "edit" as const, entity: "activity" as const } },
                       ]
                     ).map((s) => (
                       <button
@@ -4940,21 +5588,40 @@ function QueryWindow({
 
   return (
     <div
-      className={embedded ? "flex h-full min-h-0 w-full flex-col bg-[var(--bg)]" : "fixed inset-0 z-50 flex items-end justify-center bg-black/45 sm:items-center"}
+      className={embedded ? "flex h-full min-h-0 w-full flex-col" : "window-backdrop fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4"}
       role="dialog"
       aria-modal={embedded ? undefined : true}
       aria-label="Query window"
     >
-      <div className={embedded ? "flex min-h-0 w-full flex-1 flex-col p-4" : "flex max-h-[88vh] w-full max-w-3xl flex-col rounded-t-2xl bg-[var(--bg)] p-5 pb-safe sm:rounded-2xl"}>
-        <div className="mb-4 flex items-center justify-between">
-          <div>
-            <h2 className="font-display text-lg font-semibold">Query</h2>
-            <p className="font-mono text-[11px] text-[var(--dim)]">runs through the controller layer · results open as records</p>
+      <div className={embedded ? "flex min-h-0 w-full flex-1 flex-col" : "window-panel flex max-h-[92dvh] w-full max-w-3xl flex-col overflow-hidden rounded-b-none sm:rounded-b-[0.875rem]"}>
+        {!embedded && (
+          <div className="window-titlebar flex items-center gap-2.5 px-4 py-3">
+            <span aria-hidden className="flex shrink-0 items-center gap-1.5">
+              <span className="h-3 w-3 rounded-full bg-[#e0655a]" />
+              <span className="h-3 w-3 rounded-full bg-[#e8b64c]" />
+              <span className="h-3 w-3 rounded-full bg-[#5cb85c]" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <h2 className="truncate font-display text-base leading-tight font-semibold">Query</h2>
+              <span className="block truncate font-mono text-[11px] text-[var(--dim)]">window panel · runs through the controller layer · results open as records</span>
+            </span>
+            <button type="button" aria-label="Close Query window" onClick={onClose} className="shrink-0 rounded-lg border border-[var(--window-border)] bg-[var(--window-bg)] p-2">
+              <X size={16} aria-hidden />
+            </button>
           </div>
-          <button type="button" aria-label="Close Query window" onClick={onClose} className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
-            <X size={16} aria-hidden />
-          </button>
-        </div>
+        )}
+        <div className={embedded ? "flex min-h-0 w-full flex-1 flex-col p-4" : "flex min-h-0 flex-1 flex-col overflow-y-auto p-4 pb-safe sm:p-5"}>
+        {embedded && (
+          <div className="mb-4 flex items-center justify-between">
+            <div>
+              <h2 className="font-display text-lg font-semibold">Query</h2>
+              <p className="font-mono text-[11px] text-[var(--dim)]">runs through the controller layer · results open as records</p>
+            </div>
+            <button type="button" aria-label="Close Query window" onClick={onClose} className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
+              <X size={16} aria-hidden />
+            </button>
+          </div>
+        )}
 
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Entity to query">
           {SERVICE_MODEL.map((m) => (
@@ -5083,6 +5750,7 @@ function QueryWindow({
           )}
         </div>
         <p className="mt-2 text-xs text-[var(--dim)]">Results are from when the query ran — change the entity or text and Run again to refresh.</p>
+        </div>
       </div>
     </div>
   );
@@ -5255,13 +5923,17 @@ function AskPanel(props: AskPanelProps) {
   const submitDraft = useMutation({
     mutationFn: async (d: FormDraft) => {
       const v = d.values;
+      // Extended-profile fields declared on the form travel with the
+      // record's detail — the same rule the form's own save follows.
+      const formFields = SCREEN_FORMS.find((f) => f.screen === d.screen)?.fields ?? [];
+      const folded = foldExtrasIntoDetail(d.kind, { ...v }, formFields);
       if (d.kind === "linked") {
         const masterName = (v.master ?? "").trim();
         const master = data.masterRecords.find((x) => x.name.toLowerCase().includes(masterName.toLowerCase()));
         if (!master) throw new Error(`no master record matches “${masterName || "(blank)"}” — set the Master record field first`);
-        return await entityController.add("linked", { masterId: master.id, label: v.label ?? "", detail: v.detail ?? "" });
+        return await entityController.add("linked", { masterId: master.id, label: folded.label ?? "", detail: folded.detail ?? "" });
       }
-      return await entityController.add(d.kind, { ...v });
+      return await entityController.add(d.kind, { ...folded });
     },
     onSettled: invalidate,
   });
@@ -6103,7 +6775,7 @@ function MenuBar(props: MenuBarProps) {
       aria-haspopup="menu"
       aria-expanded={openMenu === key}
       onClick={() => toggle(key)}
-      className={`inline-flex items-center gap-1 rounded-md px-3 py-1.5 text-sm ${openMenu === key ? "bg-[var(--surface-alt)] font-medium" : "hover:bg-[var(--surface-alt)]"}`}
+      className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-sm sm:px-3 ${openMenu === key ? "bg-[var(--surface-alt)] font-medium" : "hover:bg-[var(--surface-alt)]"}`}
     >
       {label} <ChevronDown size={13} aria-hidden className="text-[var(--dim)]" />
     </button>
@@ -6153,7 +6825,7 @@ function MenuBar(props: MenuBarProps) {
             close();
             props.onDashboardHome();
           }}
-          className="inline-flex items-center gap-1 rounded-md px-3 py-1.5 text-sm font-medium hover:bg-[var(--surface-alt)]"
+          className="inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-sm font-medium hover:bg-[var(--surface-alt)] sm:px-3"
         >
           Dashboard
         </button>
@@ -6413,7 +7085,7 @@ function EntityRecordList({
 
 // --------------------------------------------------------------- sign-in
 
-function SignInScreen({ onSignedIn }: { onSignedIn: () => void }) {
+function SignInScreen({ onSignedIn, background }: { onSignedIn: () => void; background: BackgroundMode }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -6425,7 +7097,7 @@ function SignInScreen({ onSignedIn }: { onSignedIn: () => void }) {
   const inputCls = "w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm";
   const labelCls = "block font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase mb-1";
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[var(--bg)] px-4 text-[var(--text)]">
+    <div className="flex min-h-screen items-center justify-center bg-[var(--bg)] px-4 text-[var(--text)]" data-background={background === "system" ? undefined : background}>
       <SafeAreaTopScrim backgroundColor="var(--bg)" />
       <form
         className="bs-card w-full max-w-sm p-6"
