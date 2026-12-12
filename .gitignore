@@ -1,0 +1,12 @@
+# macOS
+.DS_Store
+
+# Dependencies and Bun cache
+node_modules/
+.bun-cache/
+
+# Build output
+dist/
+
+# TypeScript build info
+*.tsbuildinfo
