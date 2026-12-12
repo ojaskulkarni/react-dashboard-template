@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
@@ -25,6 +25,8 @@ Link2,
 ListTree,
 Maximize2,
 MessageCircle,
+Mic,
+MicOff,
 Minimize,
 Minimize2,
 Pencil,
@@ -35,6 +37,7 @@ Send,
 Settings,
 Trash2,
 Volume2,
+VolumeX,
 X,
 ZoomIn,
 ZoomOut,
@@ -2032,7 +2035,7 @@ export function App() {
           type="button"
           aria-label="Open Ask panel"
           onClick={() => setAskOpen(true)}
-          className="fixed right-4 bottom-safe-offset-4 z-40 inline-flex items-center gap-2 rounded-full bg-[var(--accent)] px-4 py-3 text-sm font-medium text-[var(--on-accent)] shadow-lg"
+          className="fixed right-4 bottom-safe-offset-4 z-[90] inline-flex items-center gap-2 rounded-full bg-[var(--accent)] px-4 py-3 text-sm font-medium text-[var(--on-accent)] shadow-lg"
         >
           <MessageCircle size={17} aria-hidden /> Ask
         </button>
@@ -3165,6 +3168,105 @@ function RecordEditForm({
     onSuccess: onSaved,
     onSettled: invalidate,
   });
+
+  // Ask bridge: while this form is open it registers itself, so the
+  // Ask panel stays usable alongside it and can fill and save its
+  // controls ("set name to …", "save the form") — through this form's
+  // own mutations, exactly as its Save button does. The api ref is
+  // refreshed every render so the bridge always reads live values.
+  const formUid = useId();
+  const formApiRef = useRef<{
+    fields: OpenFormFieldInfo[];
+    getValues: () => Record<string, string>;
+    setValue: (name: string, value: string) => void;
+    save: () => Promise<string>;
+  } | null>(null);
+  formApiRef.current = {
+    fields:
+      selected.kind === "master"
+        ? [
+            { name: "name", label: "Name" },
+            { name: "meta", label: "Meta line" },
+            { name: "detail", label: "Detail" },
+          ]
+        : selected.kind === "linked"
+          ? [
+              { name: "label", label: "Label" },
+              { name: "detail", label: "Detail" },
+            ]
+          : selected.kind === "transaction"
+            ? [
+                { name: "label", label: "Name" },
+                { name: "dateLabel", label: "When" },
+                { name: "amount", label: "Amount" },
+                { name: "status", label: "Status" },
+                { name: "detail", label: "Detail" },
+              ]
+            : [
+                { name: "text", label: "Entry text" },
+                { name: "timeLabel", label: "When" },
+                { name: "detail", label: "Detail" },
+              ],
+    getValues: () => {
+      const v: Record<string, string> = { detail };
+      if (selected.kind === "master") {
+        v.name = f1;
+        v.meta = f2;
+      } else if (selected.kind === "linked") {
+        v.label = f1;
+      } else if (selected.kind === "transaction") {
+        v.label = f1;
+        v.dateLabel = f2;
+        v.amount = f3;
+        v.status = f4;
+      } else {
+        v.text = f1;
+        v.timeLabel = f2;
+      }
+      return v;
+    },
+    setValue: (name, value) => {
+      const focusId =
+        name === "detail"
+          ? "rec-detail"
+          : name === "meta" || name === "dateLabel" || name === "timeLabel"
+            ? "rec-meta"
+            : name === "amount"
+              ? "rec-amount"
+              : name === "status"
+                ? "rec-status"
+                : "rec-name";
+      if (name === "detail") setDetail(value);
+      else if (name === "meta" || name === "dateLabel" || name === "timeLabel") setF2(value);
+      else if (name === "amount") setF3(value);
+      else if (name === "status") setF4(value);
+      else setF1(value);
+      requestAnimationFrame(() => document.getElementById(focusId)?.focus({ preventScroll: true }));
+    },
+    save: async () => {
+      if (!f1.trim()) throw new Error("The name can't be empty.");
+      if (selected.kind === "master") await updMaster.mutateAsync();
+      else if (selected.kind === "linked") await updLinked.mutateAsync();
+      else if (selected.kind === "transaction") await updTxn.mutateAsync();
+      else await updAct.mutateAsync();
+      return `the ${selected.kind} record was updated through the form's own Edit submit, and every related view refreshed.`;
+    },
+  };
+  useEffect(
+    () =>
+      registerOpenForm({
+        id: `record-form-${formUid}`,
+        title: `Edit ${selected.kind} record — form`,
+        getFields: () => formApiRef.current?.fields ?? [],
+        getValues: () => formApiRef.current?.getValues() ?? {},
+        setValue: (name, value) => formApiRef.current?.setValue(name, value),
+        save: async () => (formApiRef.current ? await formApiRef.current.save() : "the form is no longer open."),
+      }),
+    // The form's identity is fixed for its mounted life (the record
+    // page remounts the form per record), so registering once is right.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -4879,6 +4981,60 @@ function DemoFormScreen({
   const labelCls = "block font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase mb-1";
   const idPrefix = `demo-${entity}-${action}`;
 
+  // Ask bridge: while this form screen is open it registers itself, so
+  // Ask stays usable alongside it and can fill and save its controls
+  // ("set <field> to …", "save the form") through this form's own
+  // submit path — required-field validation included. The api ref is
+  // refreshed every render so the bridge always reads live values
+  // (including fields the builder adds while the form is open).
+  const formUid = useId();
+  const formApiRef = useRef<{
+    fields: OpenFormFieldInfo[];
+    getValues: () => Record<string, string>;
+    setValue: (name: string, value: string) => void;
+    save: () => Promise<string>;
+  } | null>(null);
+  formApiRef.current = {
+    fields: fields.map((f) => ({ name: f.name, label: f.label, type: f.type })),
+    getValues: () => ({ ...shown }),
+    setValue: (name, value) => {
+      setValues((prev) => ({ ...prev, [name]: value }));
+      setSubmitted(null);
+      requestAnimationFrame(() => document.getElementById(`${idPrefix}-${name}`)?.focus({ preventScroll: true }));
+    },
+    save: async () => {
+      const missing = fields.find((f) => f.required && !(shown[f.name] ?? "").trim());
+      if (missing) {
+        document.getElementById(`${idPrefix}-${missing.name}`)?.focus();
+        throw new Error(`Enter the ${missing.label.toLowerCase()} first — it's a required field.`);
+      }
+      if (isExample) {
+        setSubmitted({ ...shown });
+        setStatus("Preview submitted — nothing was posted. The summary below is exactly what a real submit would send, field by field.");
+        return "the example form's preview submit ran — nothing was posted, and the summary of the entered values is showing in the form.";
+      }
+      await save.mutateAsync();
+      return action === "create"
+        ? "the new record was added through the form's own Create submit, and every related view refreshed."
+        : "the record was saved through the form's own Edit submit, and every related view refreshed.";
+    },
+  };
+  useEffect(
+    () =>
+      registerOpenForm({
+        id: `screen-form-${formUid}`,
+        title: isExample ? "Example form" : `${action === "create" ? "Add" : "Modify"} ${entity} form (${meta?.screen ?? "form"})`,
+        getFields: () => formApiRef.current?.fields ?? [],
+        getValues: () => formApiRef.current?.getValues() ?? {},
+        setValue: (name, value) => formApiRef.current?.setValue(name, value),
+        save: async () => (formApiRef.current ? await formApiRef.current.save() : "the form is no longer open."),
+      }),
+    // One registration per mounted form screen; the api ref keeps the
+    // bridge current without re-registering on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+
   const addCustomField = () => {
     const label = newFieldLabel.trim();
     if (!label) {
@@ -6004,7 +6160,7 @@ interface AskMessage {
 }
 
 const ASK_INTRO =
-  "Ask me about this dashboard's data — master records and their linked (related) records, transactions, activity, panels, templates, groups, and workspace windows. I work through the agentic interface: the same MVC controller methods the UI uses, exposed for agent use (Index, Lookup, Details, Create, Edit, Delete per entity, plus the Dashboard methods) — say “methods” to see the full catalog. Ask: “how many …”, “find …”, “transactions for …”, “groups”, or just name a record. Tell me to act: “add master record …”, “add transaction …”, “add activity …”, “add linked … to …”, “open …”, “open … in a window”, “open query in a window”, “rename … to …”, “set status of … to …”, “set amount of … to …”, “delete transaction …”, “export all data”, “load template …”, “unload template”, “close / reopen / maximize panel …”, “open / close the data tree”, “set entity click to form / layout”, “create group …”, “assign … to group …”, “filter …”, “clear filter”, and searches like “open the master list of … and search on the business name” — I run those through the screen's declared form metadata, calling its Lookup action with the parameters filled in. I can also fill a form by dictation: “start new master form”, then “set … to …”, “type … in the next text box”, “make … selected”, and “save” posts it as one structured submit. And I can direct the layout itself: “scroll to the top / end”, “select the … field”. For reporting, name a table — “query transactions”, “export transactions”, “show transactions as a table” — and I'll open the Query window on it, draw its results as a table, or generate its Excel export; you don't have to spell things exactly, I tidy up the phrasing as I go. I can also spawn a whole layout in one command: “open the layout related to … and related data”. I work only through the declared contract — the listed entities, forms, and actions.";
+  "Ask me about this dashboard's data — master records and their linked (related) records, transactions, activity, panels, templates, groups, and workspace windows. I work through the agentic interface: the same MVC controller methods the UI uses, exposed for agent use (Index, Lookup, Details, Create, Edit, Delete per entity, plus the Dashboard methods) — say “methods” to see the full catalog. Ask: “how many …”, “find …”, “transactions for …”, “groups”, or just name a record. Tell me to act: “add master record …”, “add transaction …”, “add activity …”, “add linked … to …”, “open …”, “open … in a window”, “open query in a window”, “rename … to …”, “set status of … to …”, “set amount of … to …”, “delete transaction …”, “export all data”, “load template …”, “unload template”, “close / reopen / maximize panel …”, “open / close the data tree”, “set entity click to form / layout”, “create group …”, “assign … to group …”, “filter …”, “clear filter”, and searches like “open the master list of … and search on the business name” — I run those through the screen's declared form metadata, calling its Lookup action with the parameters filled in. I can also fill a form by dictation: “start new master form”, then “set … to …”, “type … in the next text box”, “make … selected”, and “save” posts it as one structured submit. And I can direct the layout itself: “scroll to the top / end”, “select the … field”. For reporting, name a table — “query transactions”, “export transactions”, “show transactions as a table” — and I'll open the Query window on it, draw its results as a table, or generate its Excel export; you don't have to spell things exactly, I tidy up the phrasing as I go. I can also spawn a whole layout in one command: “open the layout related to … and related data”. I work only through the declared contract — the listed entities, forms, and actions. Sound: tap Mic in the prompt to dictate instead of typing, and tap the speaker in my header to hear each reply read aloud as it arrives. I also stay available while a form is open: open a record's edit form or a form screen, then dictate or type here — “set <field> to <value>” fills that open form's controls, and “save the form” saves them through the form's own submit.";
 
 function answerQuestion(raw: string, data: Data): string {
   const q = raw.toLowerCase();
@@ -6087,6 +6243,101 @@ function answerQuestion(raw: string, data: Data): string {
   return "I couldn't find that in the dashboard's data. Try asking about master records and their linked records, transactions, activity, panels, or templates — or tell me to add, open, load, unload, close, reopen, or maximize something.";
 }
 
+// ------------------------------------------------------- open-form bridge
+// Ask and form-save work together: a form that is open in the layout
+// (the record page's edit form, or a declared form screen hosted in a
+// workspace window) registers a handle here while it is mounted. The
+// Ask panel floats above every sheet and window, stays usable while
+// the form is open, and — through the handle — can read the form's
+// controls, fill them, and save them by calling the form's OWN submit
+// path, so the form's validation, posting, and refresh behave exactly
+// as if the user had pressed Save in the form itself. The most
+// recently registered still-mounted form is the current one.
+
+interface OpenFormFieldInfo {
+  name: string;
+  label: string;
+  type?: string;
+}
+
+interface OpenFormHandle {
+  id: string;
+  title: string;
+  getFields: () => OpenFormFieldInfo[];
+  getValues: () => Record<string, string>;
+  setValue: (name: string, value: string) => void;
+  save: () => Promise<string>;
+}
+
+const openFormHandles = new Map<string, OpenFormHandle>();
+const openFormListeners = new Set<() => void>();
+
+function notifyOpenFormsChanged() {
+  openFormListeners.forEach((l) => l());
+}
+
+function registerOpenForm(handle: OpenFormHandle): () => void {
+  openFormHandles.set(handle.id, handle);
+  notifyOpenFormsChanged();
+  return () => {
+    if (openFormHandles.get(handle.id) === handle) openFormHandles.delete(handle.id);
+    notifyOpenFormsChanged();
+  };
+}
+
+function currentOpenForm(): OpenFormHandle | null {
+  let last: OpenFormHandle | null = null;
+  for (const h of openFormHandles.values()) last = h;
+  return last;
+}
+
+// Re-render the Ask panel whenever a form opens or closes, so its
+// "form open" strip and its form commands track the live layout.
+function useOpenFormChanges(): void {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const listener = () => setTick((t) => t + 1);
+    openFormListeners.add(listener);
+    return () => {
+      openFormListeners.delete(listener);
+    };
+  }, []);
+}
+
+// ------------------------------------------------------ speech (Ask sound)
+// Voice in for the Ask prompt: the browser's speech recognition
+// (SpeechRecognition / webkitSpeechRecognition), typed minimally so
+// the panel can feature-detect it and degrade to typing where the
+// browser has none. Voice out is the speech synthesizer (below).
+
+interface SpeechRecognitionResultLike {
+  isFinal: boolean;
+  0: { transcript: string };
+}
+
+interface SpeechRecognitionEventLike {
+  results: ArrayLike<SpeechRecognitionResultLike>;
+}
+
+interface SpeechRecognitionLike {
+  lang: string;
+  interimResults: boolean;
+  continuous: boolean;
+  onresult: ((e: SpeechRecognitionEventLike) => void) | null;
+  onend: (() => void) | null;
+  onerror: ((e: { error: string }) => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+}
+
+type SpeechRecognitionCtorLike = new () => SpeechRecognitionLike;
+
+function speechRecognitionCtor(): SpeechRecognitionCtorLike | null {
+  const w = window as unknown as { SpeechRecognition?: SpeechRecognitionCtorLike; webkitSpeechRecognition?: SpeechRecognitionCtorLike };
+  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
+}
+
 interface AskPanelProps {
   data: Data;
   agent: AskAgentActions;
@@ -6111,6 +6362,81 @@ function AskPanel(props: AskPanelProps) {
   const [size, setSize] = useState({ w: 400, h: 520 });
   const panelRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  // Sound on the Ask prompt. Voice in: microphone dictation through
+  // the browser's speech recognition — the words land in the prompt
+  // box (interim words included) and Send works exactly as for typed
+  // text. Voice out: the speaker toggle in the header speaks each new
+  // reply as it arrives (the per-answer Speak button stays, too).
+  const [listening, setListening] = useState(false);
+  const [voiceNote, setVoiceNote] = useState("");
+  const [autoSpeak, setAutoSpeak] = useState(false);
+  const autoSpeakRef = useRef(false);
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const dictationBaseRef = useRef("");
+  useEffect(() => () => recognitionRef.current?.abort(), []);
+
+  const speakAnswer = (text: string) => {
+    if ("speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+      window.speechSynthesis.speak(new SpeechSynthesisUtterance(text));
+    }
+  };
+  const toggleAutoSpeak = () => {
+    const next = !autoSpeak;
+    setAutoSpeak(next);
+    autoSpeakRef.current = next;
+    if (!next && "speechSynthesis" in window) window.speechSynthesis.cancel();
+    if (next) setVoiceNote("Spoken replies are on — each answer is read aloud as it arrives. Tap the speaker in the header again to turn it off.");
+  };
+  const toggleDictation = () => {
+    if (listening) {
+      recognitionRef.current?.stop();
+      return;
+    }
+    const Ctor = speechRecognitionCtor();
+    if (!Ctor) {
+      setVoiceNote("Voice input isn't available in this browser — it has no speech recognition. Typing still works, and replies can still be read aloud.");
+      return;
+    }
+    setVoiceNote("");
+    const rec = new Ctor();
+    recognitionRef.current = rec;
+    dictationBaseRef.current = input.trim() ? `${input.trim()} ` : "";
+    rec.lang = navigator.language || "en-US";
+    rec.interimResults = true;
+    rec.continuous = false;
+    rec.onresult = (e) => {
+      let finals = "";
+      let interim = "";
+      for (let i = 0; i < e.results.length; i++) {
+        const r = e.results[i];
+        const t = r?.[0]?.transcript ?? "";
+        if (r?.isFinal) finals += t;
+        else interim += t;
+      }
+      setInput(dictationBaseRef.current + finals + interim);
+    };
+    rec.onend = () => setListening(false);
+    rec.onerror = (e) => {
+      setListening(false);
+      if (e.error === "not-allowed" || e.error === "service-not-allowed")
+        setVoiceNote("The microphone was blocked — allow microphone access for this page, or type your question instead.");
+      else if (e.error === "no-speech") setVoiceNote("I didn't hear anything that time — tap Mic and speak again.");
+      else if (e.error !== "aborted") setVoiceNote(`Voice input stopped (${e.error}) — typing still works.`);
+    };
+    try {
+      rec.start();
+      setListening(true);
+    } catch {
+      setVoiceNote("Voice input couldn't start just now — typing still works.");
+    }
+  };
+
+  // The form currently open in the layout, if any (see the open-form
+  // bridge): Ask works alongside it and can save its controls.
+  useOpenFormChanges();
+  const openForm = currentOpenForm();
 
   const addMaster = useMutation({ mutationFn: async (name: string) => await entityController.add("master", { name }), onSettled: invalidate });
   const addLinked = useMutation({
@@ -6315,6 +6641,60 @@ function AskPanel(props: AskPanelProps) {
         return ok
           ? `Done — selected the ${dm[1].trim()} field in the hosted view (identified through the declared form metadata).`
           : `I couldn't find a visible “${dm[1].trim()}” field in the current view — open the record or form that has it first, then ask again.`;
+      }
+    }
+
+    // ---- The open form: Ask runs alongside a form that is open in
+    // the layout (the record page's edit form, or a declared form
+    // screen in a workspace window) and can fill and save ITS controls
+    // through the form's registered bridge — the form's own submit
+    // does the posting, so its validation and refresh behave exactly
+    // as if the user had pressed Save in the form. Field commands
+    // that don't match one of the open form's fields fall through to
+    // the commands below (set status of …, set entity click …, …).
+    {
+      const of = currentOpenForm();
+      if (of) {
+        const ofields = of.getFields();
+        const describeOpenForm = () =>
+          `The open form is “${of.title}” — I'm working alongside it, and its controls save through the form's own submit:\n` +
+          ofields.map((f) => `• ${f.label}: ${of.getValues()[f.name] ? `“${of.getValues()[f.name]}”` : "(empty)"}`).join("\n") +
+          `\nSay “set <field> to <value>” to fill one of its controls, or “save the form” and I'll save it from here.`;
+        const applyToOpenForm = (idx: number, value: string): string => {
+          const f = ofields[idx]!;
+          of.setValue(f.name, value);
+          const merged = { ...of.getValues(), [f.name]: value };
+          const filled = ofields.filter((x) => (merged[x.name] ?? "") !== "").length;
+          return `Set ${f.label} = “${value}” in the open form (${of.title}) — the control itself shows it now. ${filled} of ${ofields.length} fields filled; nothing is saved until you say “save the form”.`;
+        };
+        if (/^save( the)?( open)? form[.!]?$/i.test(q) || /^save it[.!]?$/i.test(q)) {
+          try {
+            const msg = await of.save();
+            return `Saved the open form from Ask — ${msg}`;
+          } catch (e) {
+            return `Couldn't save the open form: ${e instanceof Error ? e.message : "unknown error"} — the form is still open with its values; fix the field and say “save the form” again.`;
+          }
+        }
+        if (/^(what form is open|show (the )?(open )?form|review (the )?(open )?form|open form)[.!]?$/i.test(q)) return describeOpenForm();
+        let fm = q.match(/^make (.+?) selected[.!]?$/i);
+        if (fm?.[1]) {
+          const idx = ofields.findIndex((f) => f.type === "select" || f.type === "radio");
+          if (idx !== -1) return applyToOpenForm(idx, fm[1].trim());
+        }
+        fm = q.match(/^type (.+?) in(?:to)? (?:the )?next(?: text)? ?box[.!]?$/i);
+        if (fm?.[1]) {
+          const idx = ofields.findIndex((f) => !(of.getValues()[f.name] ?? ""));
+          if (idx === -1) return `Every field on the open form (${of.title}) is filled — say “save the form” to save it, or “show the form” to review it.`;
+          return applyToOpenForm(idx, fm[1].trim());
+        }
+        fm = q.match(/^set (?:the )?(.+?) to (.+)$/i);
+        if (fm?.[1] && fm[2]) {
+          const spoken = fm[1].toLowerCase().replace(/\s*(field|text ?box|box)$/, "").trim();
+          const idx = ofields.findIndex(
+            (f) => f.name.toLowerCase() === spoken || f.label.toLowerCase().replace(/\s*\(.*\)$/, "") === spoken || f.label.toLowerCase().includes(spoken),
+          );
+          if (idx !== -1) return applyToOpenForm(idx, fm[2].trim());
+        }
       }
     }
 
@@ -6756,10 +7136,12 @@ function AskPanel(props: AskPanelProps) {
     e.preventDefault();
     const text = input.trim();
     if (!text) return;
+    if (listening) recognitionRef.current?.stop();
     setInput("");
     setMessages((prev) => [...prev, { role: "user", text }]);
     const reply = await runCommand(text);
     setMessages((prev) => [...prev, { role: "assistant", text: reply }]);
+    if (autoSpeakRef.current) speakAnswer(reply);
   };
 
   const copyAnswer = async (idx: number, text: string) => {
@@ -6771,13 +7153,6 @@ function AskPanel(props: AskPanelProps) {
       setCopiedIdx(null);
     }
   };
-  const speakAnswer = (text: string) => {
-    if ("speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-      window.speechSynthesis.speak(new SpeechSynthesisUtterance(text));
-    }
-  };
-
   const startDrag = (e: React.PointerEvent) => {
     if (maximized) return;
     const rect = panelRef.current?.getBoundingClientRect();
@@ -6821,7 +7196,7 @@ function AskPanel(props: AskPanelProps) {
       ref={panelRef}
       role="dialog"
       aria-label="Ask panel"
-      className="bs-card fixed z-50 flex flex-col overflow-hidden shadow-2xl"
+      className="bs-card fixed z-[90] flex flex-col overflow-hidden shadow-2xl"
       style={style}
     >
       <div
@@ -6833,6 +7208,17 @@ function AskPanel(props: AskPanelProps) {
           <span className="block font-display text-sm leading-tight font-semibold">Ask</span>
           <span className="block truncate font-mono text-[10px] text-[var(--dim)]">answers from the API data · drag to move</span>
         </span>
+        <button
+          type="button"
+          aria-label={autoSpeak ? "Turn off spoken replies" : "Speak replies aloud"}
+          aria-pressed={autoSpeak}
+          title={autoSpeak ? "Spoken replies on — tap to turn off" : "Voice out: read each reply aloud as it arrives"}
+          onClick={toggleAutoSpeak}
+          onPointerDown={(e) => e.stopPropagation()}
+          className={`shrink-0 rounded-lg border p-2 ${autoSpeak ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--on-accent)]" : "border-[var(--border)] bg-[var(--surface)]"}`}
+        >
+          {autoSpeak ? <Volume2 size={15} aria-hidden /> : <VolumeX size={15} aria-hidden />}
+        </button>
         <button
           type="button"
           aria-label={maximized ? "Restore Ask panel size" : "Maximize Ask panel"}
@@ -6854,6 +7240,12 @@ function AskPanel(props: AskPanelProps) {
           <X size={15} aria-hidden />
         </button>
       </div>
+
+      {openForm && (
+        <div role="status" className="border-b border-[var(--border)] bg-[var(--surface-alt)] px-3 py-1.5 text-xs">
+          Form open: <span className="font-medium">{openForm.title}</span> — Ask works alongside it: dictate or type “set … to …” here, then “save the form” and Ask saves its controls.
+        </div>
+      )}
 
       <div ref={scrollRef} className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3">
         {messages.map((msg, i) =>
@@ -6940,14 +7332,30 @@ function AskPanel(props: AskPanelProps) {
         </div>
       )}
 
+      {(listening || voiceNote) && (
+        <p role="status" className="px-3 pt-2 text-xs text-[var(--dim)]">
+          {listening ? "Listening — speak now; your words land in the prompt below, then tap Send." : voiceNote}
+        </p>
+      )}
+
       <form onSubmit={submit} className="flex items-center gap-2 border-t border-[var(--border)] p-3 pb-safe">
         <input
           aria-label="Ask a question or give a command"
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          placeholder="Ask, or say “add master record …”"
+          placeholder="Ask, dictate, or say “add master record …”"
           className="min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm"
         />
+        <button
+          type="button"
+          aria-label={listening ? "Stop dictation" : "Dictate with the microphone"}
+          aria-pressed={listening}
+          title={listening ? "Listening — tap to stop" : "Voice in: dictate your question or command"}
+          onClick={toggleDictation}
+          className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium ${listening ? "bg-red-600 text-white" : "border border-[var(--border)] bg-[var(--surface)]"}`}
+        >
+          {listening ? <MicOff size={14} aria-hidden /> : <Mic size={14} aria-hidden />} {listening ? "Stop" : "Mic"}
+        </button>
         <button type="submit" aria-label="Send" className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-2 text-sm font-medium text-[var(--on-accent)]">
           <Send size={14} aria-hidden /> Send
         </button>
