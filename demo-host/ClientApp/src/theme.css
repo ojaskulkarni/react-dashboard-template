@@ -1,0 +1,85 @@
+@import url('https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap');
+@import "tailwindcss";
+@import "tailwindcss-safe-area";
+
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+  --text-3xl: 30px;
+  --text-3xl--line-height: 36px;
+  --font-display: "Sora", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+}
+
+:root {
+  color-scheme: light dark;
+  --bg: #f4f5f7;
+  --surface: #ffffff;
+  --surface-alt: #eceef3;
+  --text: #141821;
+  --dim: #646b7a;
+  --border: #e2e4e9;
+  --accent: #5b5bd6;
+  --on-accent: #ffffff;
+  --radius: 14px;
+  --grid-line: rgba(20, 24, 33, 0.055);
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--surface-alt);
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #10131a;
+    --surface: #1a1e28;
+    --surface-alt: #232836;
+    --text: #eef0f5;
+    --dim: #9aa1b1;
+    --border: #2c3242;
+    --accent: #8b8bf0;
+    --on-accent: #14142e;
+    --grid-line: rgba(238, 240, 245, 0.05);
+  }
+}
+
+.canvas-grid {
+  background-image:
+    linear-gradient(var(--grid-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+@layer base {
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
+    min-height: 2.25rem;
+  }
+}
+
+/* Bootstrap-style card formatting — the standard card look used across the
+   user's other applications: a bordered card with a subtly shaded header
+   strip separated from the body by a hairline, Bootstrap's .375rem radius
+   and soft shadow. */
+@layer components {
+  .bs-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 0.375rem;
+    box-shadow: 0 0.125rem 0.25rem rgba(0, 0, 0, 0.06);
+  }
+  .bs-card-header {
+    background: color-mix(in srgb, var(--text) 4%, var(--surface));
+    border-bottom: 1px solid var(--border);
+  }
+}

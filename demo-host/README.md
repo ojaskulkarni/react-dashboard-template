@@ -36,17 +36,35 @@ dotnet run
 
 Then open http://localhost:5000 — the placeholder page lists the live
 endpoints. Try `/api/dashboard/contract` and `/Dashboard/Index`.
+With the ClientApp built (below), the same address serves the full
+dashboard instead of the placeholder.
 
-## What is not here yet
+## The front end — ClientApp/
 
-The dashboard's React bundle. The front end is a small Vite app (the
-host's ClientApp) that mounts the library (`../library/src`) with a
-`DashboardApi` transport implemented as `fetch()` calls to the routes
-above (INTEGRATION.md §3.3), built into `wwwroot`. Until that build
-exists, the fallback serves the placeholder `wwwroot/index.html`.
+The dashboard's React front end lives in `ClientApp/` (Vite + React +
+Tailwind, INTEGRATION.md §3.3). It is the same dashboard UI as the
+Muse space copy — the same App and controller layer — with the
+space's action client swapped for a `fetch()` transport (`src/api.ts`)
+to the MVC routes above, and the two space-only bits stubbed
+(`src/fields.ts`, `src/stubs.tsx`). Its production build lands in
+`wwwroot/`, which this host serves — one app, one deploy:
 
-## Azure (when the front end is built)
+```
+cd demo-host/ClientApp
+bun install
+bun run build
+```
 
-Same pattern as the other sites: an Azure Web App for this project,
-the repo connected for deployment, the `demo` CNAME at Porkbun
-pointing at it, and the Azure managed certificate — demo.ojas.here.
+`bun run dev` runs the Vite dev server with the controller routes
+proxied to the host on :5000. Two space-only actions have no host
+equivalent: seedDemoData is a no-op (the host seeds itself) and the
+library-source ZIP download stays a Muse-space feature.
+
+## Azure
+
+Live: Web App `demo-ojas-linux` (.NET 10, Linux, East US), custom
+domain demo.ojas.here with the Azure managed certificate, deployed
+by GitHub Actions from this repo. The workflow builds and publishes
+`demo-host/DemoHost.csproj`; the ClientApp build step (build the
+front end into `wwwroot` before the publish) is added to the same
+workflow so one push ships both halves.
