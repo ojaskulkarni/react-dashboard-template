@@ -93,6 +93,9 @@ function visibleGroupsOf(data: Data): EntityGroups["groups"] {
   return data.entityGroups.groups.filter((g) => g.roles.length === 0 || g.roles.includes(role));
 }
 
+type LayoutMode = "docked" | "stacked" | "overlap";
+const layoutModeOf = (value: string): LayoutMode => (value === "overlap" ? "overlap" : value === "stacked" ? "stacked" : "docked");
+
 interface WorkspaceActions {
   openScreen: (windowId: string, screen: WorkspaceScreen) => void;
   closeScreen: (windowId: string, key: string) => void;
@@ -108,6 +111,14 @@ interface WorkspaceActions {
   setPanel: (panel: Panel) => void;
   persistTreeState: (state: DataTreeState) => void;
   clickTargetForm: boolean;
+  // Overlap desktop: clicking a window brings it to the front (raises
+  // its z above every other window), dragging its title bar moves it,
+  // and dragging its corner resizes it — each window still controls
+  // its own content (its screens, tabs, arrangement, and zoom).
+  bringToFront: (id: string) => void;
+  setWindowGeometry: (id: string, geom: { x?: number; y?: number; width?: number; height?: number }) => void;
+  cascadeWindows: () => void;
+  tileWindows: () => void;
 }
 // Actions the Ask panel may take through the agentic interface — the
 // same MVC controller methods the UI uses, exposed for agent use.
@@ -528,7 +539,11 @@ queries run through the controller layer like everything else.
 - Windows (MDI workspace): workspaceState — windows with their screens
   (MVC views rendered in the page, never iframes), tabs, arrangement
   (tabbed/docked/stacked), zoom, minimized (taskbar) and maximized
-  state; closed windows reopen from Settings → Windows.
+  state; closed windows reopen from Settings → Windows. Layout mode
+  includes "overlap": a free-floating desktop where each window has
+  persisted geometry (x, y, width, height, z), drags by its title
+  bar, stacks/overlaps, comes to the front on click, and maximizes
+  from its stacked position to full screen (Restore returns it).
 - Entity click target: entityClickTarget — "layout" opens the layout
   for the form; "form" jumps straight to the edit form.
 - Entity groups & roles: entityGroups — groups + record assignments +
@@ -896,7 +911,7 @@ export function App() {
   const [notice, setNotice] = useState("");
 
   const saveLayout = useMutation({
-    mutationFn: async (args: { panels: Panel[]; density: "comfortable" | "compact"; panelCount: number; markCustomized: boolean; serviceBase?: string; colorScheme?: SchemeKey; background?: BackgroundMode; layoutMode?: "docked" | "stacked"; entityClickTarget?: EntityClickTarget; dataTreeOpen?: boolean; dataTreeState?: DataTreeState; maximizedPanelId?: string; workspaceState?: WorkspaceState; entityGroups?: EntityGroups; layoutFilter?: string }) =>
+    mutationFn: async (args: { panels: Panel[]; density: "comfortable" | "compact"; panelCount: number; markCustomized: boolean; serviceBase?: string; colorScheme?: SchemeKey; background?: BackgroundMode; layoutMode?: LayoutMode; entityClickTarget?: EntityClickTarget; dataTreeOpen?: boolean; dataTreeState?: DataTreeState; maximizedPanelId?: string; workspaceState?: WorkspaceState; entityGroups?: EntityGroups; layoutFilter?: string }) =>
       await dashboardController.saveLayout(args),
     onError: (e) => setNotice(`Couldn't save the layout: ${e.message}`),
     onSettled: invalidate,
@@ -1037,20 +1052,32 @@ export function App() {
     saveLayout.mutate({ panels, density: data.density, panelCount: data.panelCount, markCustomized: false, workspaceState: next });
   const updateWindow = (id: string, fn: (w: WorkspaceWindowState) => WorkspaceWindowState) =>
     persistWorkspace({ ...ws, windows: ws.windows.map((w) => (w.id === id ? fn(w) : w)) });
-  const makeWindow = (): WorkspaceWindowState => ({
-    id: `w-${Date.now().toString(36)}-${ws.windows.length + 1}`,
-    // A window starts out titled after the layout it was opened from;
-    // its first screen retitles it (see openScreenIn), and that title is
-    // what its taskbar chip, header, and Settings row all show.
-    title: data.activeTemplateName.slice(0, 60) || `Window ${ws.windows.length + 1}`,
-    open: true,
-    minimized: false,
-    summary: false,
-    screens: [],
-    activeKey: "",
-    arrangement: "tabbed",
-    zoom: 1,
-  });
+  const maxZ = () => ws.windows.reduce((m, w) => Math.max(m, w.z ?? 1), 0);
+  const makeWindow = (): WorkspaceWindowState => {
+    const n = ws.windows.length;
+    const cascade = (n % 6) * 36;
+    return {
+      id: `w-${Date.now().toString(36)}-${n + 1}`,
+      // A window starts out titled after the layout it was opened from;
+      // its first screen retitles it (see openScreenIn), and that title is
+      // what its taskbar chip, header, and Settings row all show.
+      title: data.activeTemplateName.slice(0, 60) || `Window ${n + 1}`,
+      open: true,
+      minimized: false,
+      summary: false,
+      screens: [],
+      activeKey: "",
+      arrangement: "tabbed",
+      zoom: 1,
+      // Overlap geometry: cascade each new window so stacked windows
+      // are visibly offset, and put the new window on top.
+      x: 20 + cascade,
+      y: 20 + cascade,
+      width: 640,
+      height: 520,
+      z: maxZ() + 1,
+    };
+  };
   const addWindow = () => {
     const w = makeWindow();
     persistWorkspace({ ...ws, windows: [...ws.windows, w] });
@@ -1109,7 +1136,13 @@ export function App() {
     makeRecordScreen,
     updateWindow,
     closeWindow: (id) => updateWindow(id, (w) => ({ ...w, open: false })),
-    toggleMaximizeWindow: (id) => persistWorkspace({ ...ws, maximizedWindowId: ws.maximizedWindowId === id ? "" : id }),
+    toggleMaximizeWindow: (id) =>
+      persistWorkspace({
+        ...ws,
+        maximizedWindowId: ws.maximizedWindowId === id ? "" : id,
+        // Maximizing also brings the window to the front of the stack.
+        windows: ws.windows.map((w) => (w.id === id ? { ...w, minimized: false, z: maxZ() + 1 } : w)),
+      }),
     moveWindow,
     dockWindow,
     toggleSummary: (id) => updateWindow(id, (w) => ({ ...w, summary: !w.summary })),
@@ -1128,6 +1161,38 @@ export function App() {
     setPanel: (panel) => replacePanel(panel.id, () => panel, false),
     persistTreeState,
     clickTargetForm: clickTarget === "form",
+    bringToFront: (id) => {
+      const target = ws.windows.find((w) => w.id === id);
+      if (!target) return;
+      const top = maxZ();
+      if ((target.z ?? 1) >= top) return;
+      persistWorkspace({ ...ws, windows: ws.windows.map((w) => (w.id === id ? { ...w, z: top + 1 } : w)) });
+    },
+    setWindowGeometry: (id, geom) =>
+      persistWorkspace({
+        ...ws,
+        windows: ws.windows.map((w) =>
+          w.id === id
+            ? {
+                ...w,
+                x: geom.x !== undefined ? Math.round(Math.max(0, Math.min(2400, geom.x))) : (w.x ?? 24),
+                y: geom.y !== undefined ? Math.round(Math.max(0, Math.min(2400, geom.y))) : (w.y ?? 24),
+                width: geom.width !== undefined ? Math.round(Math.max(300, Math.min(1600, geom.width))) : (w.width ?? 640),
+                height: geom.height !== undefined ? Math.round(Math.max(240, Math.min(1400, geom.height))) : (w.height ?? 520),
+              }
+            : w,
+        ),
+      }),
+    cascadeWindows: () =>
+      persistWorkspace({
+        ...ws,
+        windows: ws.windows.map((w, i) => ({ ...w, x: 20 + (i % 6) * 36, y: 20 + (i % 6) * 36, width: w.width ?? 640, height: w.height ?? 520, z: i + 1 })),
+      }),
+    tileWindows: () =>
+      persistWorkspace({
+        ...ws,
+        windows: ws.windows.map((w, i) => ({ ...w, x: 16 + (i % 2) * 500, y: 16 + Math.floor(i / 2) * 280, width: 480, height: 260, z: i + 1 })),
+      }),
   };
   const openWindows = ws.windows.filter((w) => w.open);
   const maximizedWindow = ws.maximizedWindowId ? openWindows.find((w) => w.id === ws.maximizedWindowId) ?? null : null;
@@ -1437,14 +1502,28 @@ export function App() {
           </button>
           <div className="flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-1" role="group" aria-label="Panel layout arrangement">
             <span className="hidden px-1.5 font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase sm:inline">Layout</span>
-            {(["docked", "stacked"] as const).map((mode) => (
+            {(["docked", "stacked", "overlap"] as const).map((mode) => (
               <button
                 key={mode}
                 type="button"
-                aria-pressed={data.layoutMode === mode}
-                title={mode === "docked" ? "Panels docked in a multi-column grid" : "Panels stacked in one full-width column"}
-                onClick={() => saveLayout.mutate({ panels, density: data.density, panelCount: data.panelCount, markCustomized: false, layoutMode: mode })}
-                className={`rounded-md px-3 py-1.5 text-sm capitalize ${data.layoutMode === mode ? "bg-[var(--accent)] font-medium text-[var(--on-accent)]" : ""}`}
+                aria-pressed={layoutModeOf(data.layoutMode) === mode}
+                aria-label={mode === "overlap" ? "Overlap layout — windows drag, stack and maximize" : undefined}
+                title={
+                  mode === "docked"
+                    ? "Panels docked in a multi-column grid"
+                    : mode === "stacked"
+                      ? "Panels stacked in one full-width column"
+                      : "Overlap — windows float on a desktop, drag by the title bar, click to bring to front, maximize to full screen"
+                }
+                onClick={() => {
+                  saveLayout.mutate({ panels, density: data.density, panelCount: data.panelCount, markCustomized: false, layoutMode: mode });
+                  if (mode === "overlap") {
+                    setWorkspaceShown(true);
+                    if (ws.windows.length === 0) addWindow();
+                    requestAnimationFrame(() => document.getElementById("workspace")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+                  }
+                }}
+                className={`rounded-md px-3 py-1.5 text-sm capitalize ${layoutModeOf(data.layoutMode) === mode ? "bg-[var(--accent)] font-medium text-[var(--on-accent)]" : ""}`}
               >
                 {mode}
               </button>
@@ -1666,12 +1745,26 @@ export function App() {
             </div>
           </div>
 
-          {(workspaceShown || openWindows.length > 0) && (
-            <section id="workspace" aria-label="Screens workspace" className="mt-6 scroll-mt-32">
+          {(workspaceShown || openWindows.length > 0 || layoutModeOf(data.layoutMode) === "overlap") && (
+            <section id="workspace" aria-label={layoutModeOf(data.layoutMode) === "overlap" ? "Overlap desktop — draggable windows" : "Screens workspace"} className="mt-6 scroll-mt-32">
               <div className="mb-3 flex flex-wrap items-center gap-2">
-                <h2 className="font-display text-lg font-semibold">Screens workspace</h2>
-                <span className="text-sm text-[var(--dim)]">MVC views running live inside the layout, in windows you can arrange, zoom, minimize, and maximize.</span>
-                <span className="ml-auto flex gap-2">
+                <h2 className="font-display text-lg font-semibold">{layoutModeOf(data.layoutMode) === "overlap" ? "Overlap desktop" : "Screens workspace"}</h2>
+                <span className="text-sm text-[var(--dim)]">
+                  {layoutModeOf(data.layoutMode) === "overlap"
+                    ? "Each window controls its own content. Drag a window by its title bar, click any window to bring it to the front, drag its corner to resize, and use Maximize (or double-click the title bar) to bring a stacked window to full screen."
+                    : "MVC views running live inside the layout, in windows you can arrange, zoom, minimize, and maximize. Switch Layout to Overlap for a free-floating desktop."}
+                </span>
+                <span className="ml-auto flex flex-wrap gap-2">
+                  {layoutModeOf(data.layoutMode) === "overlap" && openWindows.filter((w) => !w.minimized).length > 1 && (
+                    <>
+                      <button type="button" onClick={() => workspaceActions.cascadeWindows()} className="inline-flex items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-sm font-medium" aria-label="Cascade windows">
+                        Cascade
+                      </button>
+                      <button type="button" onClick={() => workspaceActions.tileWindows()} className="inline-flex items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-sm font-medium" aria-label="Tile windows">
+                        Tile
+                      </button>
+                    </>
+                  )}
                   <button
                     type="button"
                     onClick={() => addWindow()}
@@ -1691,17 +1784,45 @@ export function App() {
               {openWindows.filter((w) => !w.minimized).length === 0 && (
                 <p className="rounded-xl border border-dashed border-[var(--border)] bg-[var(--surface)] px-4 py-5 text-sm text-[var(--dim)]">
                   {openWindows.length === 0
-                    ? "No windows open. Create a window, then open screens into it — a panel, the Query view, the Data Tree, or a record from any of them. Closed windows reopen from Settings → Windows."
+                    ? "No windows open. Use New window, then open screens into it — a panel, the Query view, the Data Tree, or a record. In Overlap, windows stack on the desktop below; click one to bring it to the front. Closed windows reopen from Settings → Windows."
                     : "Every window is minimized — restore one from the taskbar at the bottom of the layout."}
                 </p>
               )}
-              <div className={openWindows.filter((w) => !w.minimized).length > 1 ? "grid grid-cols-1 gap-4 xl:grid-cols-2" : "grid grid-cols-1 gap-4"}>
-                {openWindows
-                  .filter((w) => !w.minimized && w.id !== maximizedWindow?.id)
-                  .map((w) => (
-                    <WorkspaceWindow key={w.id} win={w} data={data} actions={workspaceActions} />
-                  ))}
-              </div>
+              {layoutModeOf(data.layoutMode) === "overlap" ? (
+                <div
+                  data-testid="overlap-desktop"
+                  aria-label="Overlap desktop canvas"
+                  className="relative w-full overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface-alt)]/60"
+                  style={{ height: "min(78dvh, 760px)", minHeight: 520 }}
+                >
+                  <div className="canvas-grid pointer-events-none absolute inset-0" aria-hidden />
+                  {openWindows
+                    .filter((w) => !w.minimized && w.id !== maximizedWindow?.id)
+                    .slice()
+                    .sort((a, b) => (a.z ?? 1) - (b.z ?? 1))
+                    .map((w) => (
+                      <WorkspaceWindow key={w.id} win={w} data={data} actions={workspaceActions} overlap />
+                    ))}
+                  {openWindows.filter((w) => !w.minimized && w.id !== maximizedWindow?.id).length === 0 && (
+                    <div className="absolute inset-0 flex items-center justify-center p-6 text-center">
+                      <p className="max-w-sm text-sm text-[var(--dim)]">The desktop is empty. Use <span className="font-medium text-[var(--text)]">New window</span> above — the window will appear here, draggable and stackable.</p>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className={openWindows.filter((w) => !w.minimized).length > 1 ? "grid grid-cols-1 gap-4 xl:grid-cols-2" : "grid grid-cols-1 gap-4"}>
+                  {openWindows
+                    .filter((w) => !w.minimized && w.id !== maximizedWindow?.id)
+                    .map((w) => (
+                      <WorkspaceWindow key={w.id} win={w} data={data} actions={workspaceActions} />
+                    ))}
+                </div>
+              )}
+              {layoutModeOf(data.layoutMode) === "overlap" && openWindows.filter((w) => !w.minimized).length > 0 && (
+                <p className="mt-2 text-xs text-[var(--dim)]" role="status">
+                  Front window: <span className="font-medium text-[var(--text)]">{openWindows.filter((w) => !w.minimized).slice().sort((a, b) => (b.z ?? 1) - (a.z ?? 1))[0]?.title ?? "—"}</span> · {openWindows.filter((w) => !w.minimized).length} window{openWindows.filter((w) => !w.minimized).length === 1 ? "" : "s"} on the desktop · Maximize is on each window's title bar (expand icon) and by double-clicking the title bar.
+                </p>
+              )}
             </section>
           )}
 
@@ -1734,8 +1855,20 @@ export function App() {
       </main>
 
       {maximizedWindow && !maximizedWindow.minimized && (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-[var(--bg)] pt-safe" role="dialog" aria-modal="true" aria-label={`${maximizedWindow.title} maximized`}>
+        <div className="fixed inset-0 z-[80] overflow-y-auto bg-[var(--bg)] pt-safe" role="dialog" aria-modal="true" aria-label={`${maximizedWindow.title} maximized`}>
           <div className="mx-auto max-w-[1560px] px-4 py-4 sm:px-6">
+            <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
+              <span className="font-display text-sm font-semibold">{maximizedWindow.title} — maximized to full screen</span>
+              <span className="text-sm text-[var(--dim)]">This stacked window is now full screen. Restore returns it to the desktop / layout at its previous size.</span>
+              <button
+                type="button"
+                aria-label={`Restore ${maximizedWindow.title}`}
+                onClick={() => workspaceActions.toggleMaximizeWindow(maximizedWindow.id)}
+                className="ml-auto inline-flex items-center gap-2 rounded-lg bg-[var(--accent)] px-3.5 py-2 text-sm font-medium text-[var(--on-accent)]"
+              >
+                <Minimize size={15} aria-hidden /> Restore window
+              </button>
+            </div>
             <WorkspaceWindow win={maximizedWindow} data={data} actions={workspaceActions} maximized />
           </div>
         </div>
@@ -1762,6 +1895,7 @@ export function App() {
             setSettingsOpen(false);
             openExampleForm();
           }}
+          onLayoutMode={(layoutMode) => saveLayout.mutate({ panels, density: data.density, panelCount: data.panelCount, markCustomized: false, layoutMode })}
         />
       )}
 
@@ -3179,6 +3313,7 @@ function SettingsSheet({
   onWindowToggle,
   onEntityGroups,
   onOpenExampleForm,
+  onLayoutMode,
 }: {
   data: Data;
   onClose: () => void;
@@ -3196,6 +3331,7 @@ function SettingsSheet({
   onWindowToggle: (id: string, open: boolean) => void;
   onEntityGroups: (groups: EntityGroups) => void;
   onOpenExampleForm: () => void;
+  onLayoutMode: (mode: LayoutMode) => void;
 }) {
   const queryClient = useQueryClient();
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ["dashboard"] });
@@ -3299,6 +3435,27 @@ function SettingsSheet({
                 className={`rounded-lg px-3.5 py-2 text-sm capitalize ${data.density === d ? "bg-[var(--accent)] text-[var(--on-accent)]" : "border border-[var(--border)] bg-[var(--surface)]"}`}
               >
                 {d}
+              </button>
+            ))}
+          </div>
+        </section>
+
+        <section>
+          <h3 className={sectionTitle}>Layout — Docked / Stacked / Overlap</h3>
+          <p className="mt-1 text-sm text-[var(--dim)]">
+            <span className="font-medium text-[var(--text)]">Docked</span> is the multi-column grid, <span className="font-medium text-[var(--text)]">Stacked</span> is one full-width column, and{" "}
+            <span className="font-medium text-[var(--text)]">Overlap</span> is a free-floating desktop for the Screens windows: each window controls its own content, windows drag by their title bar, they overlap and stack on each other, clicking a window brings it to the front, and a stacked window's Maximize button (or double-clicking its title bar) brings it to full screen — Restore returns it to its stacked size and position. Window position, size, and stacking order save with the layout.
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label="Layout mode">
+            {(["docked", "stacked", "overlap"] as const).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                aria-pressed={layoutModeOf(data.layoutMode) === mode}
+                onClick={() => onLayoutMode(mode)}
+                className={`rounded-lg px-3.5 py-2 text-sm capitalize ${layoutModeOf(data.layoutMode) === mode ? "bg-[var(--accent)] font-medium text-[var(--on-accent)]" : "border border-[var(--border)] bg-[var(--surface)]"}`}
+              >
+                {mode}
               </button>
             ))}
           </div>
@@ -3448,7 +3605,7 @@ function SettingsSheet({
           <h3 className={sectionTitle}>Windows</h3>
           <p className="mt-1 text-sm text-[var(--dim)]">
             The Screens workspace's windows get the same management as panels: close a window here or from its own header and it stays saved with
-            its views; reopen it here any time. Minimized windows wait on the taskbar at the bottom of the layout.
+            its views; reopen it here any time. Minimized windows wait on the taskbar at the bottom of the layout. In Overlap layout each row also shows its desktop position, size, and stacking order (z) — the highest z is the front window.
           </p>
           <div className="mt-3 space-y-2">
             {data.workspaceState.windows.map((w) => (
@@ -3459,6 +3616,8 @@ function SettingsSheet({
                   <span className="block font-mono text-[11px] text-[var(--dim)]">
                     {w.screens.length} view{w.screens.length === 1 ? "" : "s"} · {w.arrangement}
                     {w.minimized ? " · minimized" : ""} · {w.open ? "open" : "closed"}
+                    {layoutModeOf(data.layoutMode) === "overlap" ? ` · at ${Math.round(w.x ?? 24)},${Math.round(w.y ?? 24)} · ${Math.round(w.width ?? 640)}×${Math.round(w.height ?? 520)} · z ${w.z ?? 1}` : ""}
+                    {data.workspaceState.maximizedWindowId === w.id ? " · maximized" : ""}
                   </span>
                 </span>
                 <button
@@ -5088,11 +5247,56 @@ function WindowSummary({ win, data }: { win: WorkspaceWindowState; data: Data })
   );
 }
 
-function WorkspaceWindow({ win, data, actions, maximized = false }: { win: WorkspaceWindowState; data: Data; actions: WorkspaceActions; maximized?: boolean }) {
+function WorkspaceWindow({ win, data, actions, maximized = false, overlap = false }: { win: WorkspaceWindowState; data: Data; actions: WorkspaceActions; maximized?: boolean; overlap?: boolean }) {
   const [addOpen, setAddOpen] = useState(false);
   const [focusKey, setFocusKey] = useState<string | null>(null);
+  const [localGeom, setLocalGeom] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
   const active = win.screens.find((s) => s.key === win.activeKey) ?? win.screens[win.screens.length - 1];
   const focused = focusKey ? win.screens.find((s) => s.key === focusKey) ?? null : null;
+  const geom = localGeom ?? { x: win.x ?? 24, y: win.y ?? 24, width: win.width ?? 640, height: win.height ?? 520 };
+
+  const startDrag = (e: React.PointerEvent) => {
+    if (!overlap || maximized) return;
+    if ((e.target as HTMLElement).closest("button, select, input, a, [role='tab']")) return;
+    actions.bringToFront(win.id);
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const orig = { ...geom };
+    let last = orig;
+    const move = (ev: PointerEvent) => {
+      last = { ...orig, x: Math.max(0, Math.min(2200, orig.x + ev.clientX - startX)), y: Math.max(0, Math.min(1600, orig.y + ev.clientY - startY)) };
+      setLocalGeom(last);
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      setLocalGeom(null);
+      actions.setWindowGeometry(win.id, { x: last.x, y: last.y });
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+  const startResize = (e: React.PointerEvent) => {
+    if (!overlap || maximized) return;
+    e.stopPropagation();
+    actions.bringToFront(win.id);
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const orig = { ...geom };
+    let last = orig;
+    const move = (ev: PointerEvent) => {
+      last = { ...orig, width: Math.max(300, Math.min(1600, orig.width + ev.clientX - startX)), height: Math.max(240, Math.min(1400, orig.height + ev.clientY - startY)) };
+      setLocalGeom(last);
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      setLocalGeom(null);
+      actions.setWindowGeometry(win.id, { width: last.width, height: last.height });
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
 
   const zoomIn = () => {
     const next = ZOOM_STEPS.find((z) => z > win.zoom + 0.001);
@@ -5187,14 +5391,23 @@ function WorkspaceWindow({ win, data, actions, maximized = false }: { win: Works
     </div>
   );
 
-  const viewHeight = maximized ? "h-[calc(100dvh-15rem)]" : "h-[58vh]";
-  const cellHeight = maximized ? "h-[calc(100dvh-15rem)]" : "h-[42vh]";
+  const viewHeight = maximized ? "h-[calc(100dvh-15rem)]" : overlap ? "h-64" : "h-[58vh]";
+  const cellHeight = maximized ? "h-[calc(100dvh-15rem)]" : overlap ? "h-56" : "h-[42vh]";
 
   return (
     <section
       id={`window-${win.id}`}
       aria-label={`Window: ${win.title}`}
-      className="window-panel scroll-mt-32 overflow-hidden"
+      data-window-title={win.title}
+      data-z={win.z ?? 1}
+      className={`window-panel scroll-mt-32 overflow-hidden ${overlap && !maximized ? "absolute flex flex-col shadow-2xl" : ""}`}
+      style={overlap && !maximized ? { left: geom.x, top: geom.y, width: `min(${geom.width}px, calc(100% - 16px))`, height: geom.height, zIndex: win.z ?? 1 } : undefined}
+      onPointerDownCapture={() => {
+        if (overlap) actions.bringToFront(win.id);
+      }}
+      onMouseDown={() => {
+        if (overlap) actions.bringToFront(win.id);
+      }}
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault();
@@ -5202,7 +5415,16 @@ function WorkspaceWindow({ win, data, actions, maximized = false }: { win: Works
         if (draggedId) actions.dockWindow(draggedId, win.id);
       }}
     >
-      <div className="window-titlebar flex flex-wrap items-center gap-1.5 px-3 py-2">
+      <div
+        className={`window-titlebar flex flex-wrap items-center gap-1.5 px-3 py-2 ${overlap ? "cursor-grab touch-none select-none active:cursor-grabbing" : ""}`}
+        onPointerDown={startDrag}
+        onDoubleClick={(e) => {
+          if ((e.target as HTMLElement).closest("button, select, input, a")) return;
+          actions.toggleMaximizeWindow(win.id);
+        }}
+        title={overlap ? "Drag to move · double-click to maximize" : undefined}
+        aria-label={overlap ? `Title bar for ${win.title} — drag to move, double-click to maximize` : undefined}
+      >
         <span
           draggable
           onDragStart={(e) => {
@@ -5224,6 +5446,7 @@ function WorkspaceWindow({ win, data, actions, maximized = false }: { win: Works
           <span className="block truncate font-display text-sm leading-tight font-semibold">{win.title}</span>
           <span className="block font-mono text-[10px] tracking-wider text-[var(--dim)] uppercase">
             {win.screens.length} view{win.screens.length === 1 ? "" : "s"} · {win.summary ? "summary" : win.arrangement}
+            {overlap ? ` · overlap · z ${win.z ?? 1}${maximized ? " · maximized" : ""}` : ""}
           </span>
         </span>
         <span className="ml-auto flex flex-wrap items-center gap-1.5">
@@ -5342,17 +5565,23 @@ function WorkspaceWindow({ win, data, actions, maximized = false }: { win: Works
           <button type="button" aria-label={`Move ${win.title} later`} title="Move this window later" onClick={() => actions.moveWindow(win.id, 1)} className="rounded-lg border border-[var(--border)] p-1.5">
             <ArrowDown size={14} aria-hidden />
           </button>
+          {overlap && (
+            <button type="button" aria-label={`Bring ${win.title} to front`} title="Bring this window to the front of the stack" onClick={() => actions.bringToFront(win.id)} className="rounded-lg border border-[var(--border)] px-2 py-1.5 text-xs font-medium">
+              To front
+            </button>
+          )}
           <button type="button" aria-label={`Minimize ${win.title}`} title="Minimize to the taskbar at the bottom of the layout" onClick={() => actions.toggleMinimize(win.id)} className="rounded-lg border border-[var(--border)] p-1.5">
             <Minimize2 size={14} aria-hidden />
           </button>
           <button
             type="button"
             aria-label={maximized ? `Restore ${win.title}` : `Maximize ${win.title}`}
-            title={maximized ? "Restore this window" : "Maximize this window"}
+            title={maximized ? "Restore this window to its stacked size" : "Maximize this window to full screen"}
             onClick={() => actions.toggleMaximizeWindow(win.id)}
-            className="rounded-lg border border-[var(--border)] p-1.5"
+            className={`rounded-lg border border-[var(--border)] p-1.5 ${overlap && !maximized ? "bg-[var(--accent)] text-[var(--on-accent)]" : ""}`}
           >
             {maximized ? <Minimize size={14} aria-hidden /> : <Expand size={14} aria-hidden />}
+            {overlap && <span className="sr-only">{maximized ? "Restore" : "Maximize to full screen"}</span>}
           </button>
           <button type="button" aria-label={`Close ${win.title}`} title="Close this window — reopen it in Settings → Windows" onClick={() => actions.closeWindow(win.id)} className="rounded-lg border border-[var(--border)] p-1.5">
             <X size={14} aria-hidden />
@@ -5360,12 +5589,13 @@ function WorkspaceWindow({ win, data, actions, maximized = false }: { win: Works
         </span>
       </div>
 
+      <div className={overlap && !maximized ? "min-h-0 flex-1 overflow-y-auto" : undefined}>
       {win.summary ? (
         <WindowSummary win={win} data={data} />
       ) : win.screens.length === 0 ? (
         <p className="px-4 py-6 text-sm text-[var(--dim)]">
           No views in this window yet. Use <span className="font-medium text-[var(--text)]">Add view</span> to open the Query view, the Data Tree, or
-          any panel here — records you open from them appear as views in this window too.
+          any panel here — records you open from them appear as views in this window too. {overlap ? "This window is on the overlap desktop: drag its title bar to move it, click it to bring it to front, and maximize it from its title bar." : ""}
         </p>
       ) : (
         <>
@@ -5406,6 +5636,16 @@ function WorkspaceWindow({ win, data, actions, maximized = false }: { win: Works
         </>
       )}
 
+      </div>
+      {overlap && !maximized && (
+        <div
+          aria-hidden
+          onPointerDown={startResize}
+          className="absolute right-0 bottom-0 h-6 w-6 cursor-nwse-resize touch-none"
+          style={{ background: "linear-gradient(135deg, transparent 50%, var(--border) 50%)" }}
+          title="Drag to resize this window"
+        />
+      )}
       {focused && !win.summary && (
         <div className="fixed inset-0 z-50 overflow-y-auto bg-[var(--bg)] pt-safe" role="dialog" aria-modal="true" aria-label={`View ${focused.title} maximized`}>
           <div className="mx-auto max-w-[1200px] px-4 py-4 sm:px-6">{renderView(focused, "h-[calc(100dvh-9rem)]")}</div>
@@ -6738,7 +6978,7 @@ interface MenuBarProps {
   onApplyCustom: (id: number) => void;
   onUnload: () => void;
   onDensity: (d: "comfortable" | "compact") => void;
-  onLayoutMode: (mode: "docked" | "stacked") => void;
+  onLayoutMode: (mode: LayoutMode) => void;
   onOpenSettings: () => void;
   onOpenQuery: () => void;
   onLookupOpen: (kind: RecordKind, id: number) => void;
@@ -6965,8 +7205,9 @@ function MenuBar(props: MenuBarProps) {
               {item("Compact", () => props.onDensity("compact"), { checked: data.density === "compact" })}
               {sep}
               <p className="px-3 pt-1.5 pb-1 font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">Panel layout</p>
-              {item("Docked", () => props.onLayoutMode("docked"), { checked: data.layoutMode === "docked", hint: "grid" })}
-              {item("Stacked", () => props.onLayoutMode("stacked"), { checked: data.layoutMode === "stacked", hint: "one column" })}
+              {item("Docked", () => props.onLayoutMode("docked"), { checked: layoutModeOf(data.layoutMode) === "docked", hint: "grid" })}
+              {item("Stacked", () => props.onLayoutMode("stacked"), { checked: layoutModeOf(data.layoutMode) === "stacked", hint: "one column" })}
+              {item("Overlap", () => props.onLayoutMode("overlap"), { checked: layoutModeOf(data.layoutMode) === "overlap", hint: "drag · stack · maximize" })}
             </>
           ))}
         </div>

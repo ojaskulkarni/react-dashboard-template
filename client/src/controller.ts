@@ -396,7 +396,7 @@ export const dashboardController = {
     serviceBase?: string;
     colorScheme?: "indigo" | "teal" | "amber" | "rose" | "slate";
     background?: "light" | "dark" | "system";
-    layoutMode?: "docked" | "stacked";
+    layoutMode?: "docked" | "stacked" | "overlap";
     entityClickTarget?: "form" | "layout";
     dataTreeOpen?: boolean;
     dataTreeState?: { maximized: boolean; openSections: string[]; openMasters: number[] | null };
@@ -412,6 +412,11 @@ export const dashboardController = {
         activeKey: string;
         arrangement: "tabbed" | "docked" | "stacked";
         zoom: number;
+        x?: number;
+        y?: number;
+        width?: number;
+        height?: number;
+        z?: number;
       }[];
       maximizedWindowId: string;
     };

@@ -202,7 +202,7 @@ export type ColorScheme = z.infer<typeof colorSchemeSchema>;
 const backgroundSchema = z.enum(["light", "dark", "system"]);
 export type Background = z.infer<typeof backgroundSchema>;
 
-const layoutModeSchema = z.enum(["docked", "stacked"]);
+const layoutModeSchema = z.enum(["docked", "stacked", "overlap"]);
 export type LayoutMode = z.infer<typeof layoutModeSchema>;
 
 const entityClickTargetSchema = z.enum(["form", "layout"]);
@@ -283,6 +283,18 @@ const workspaceWindowSchema = z.object({
   activeKey: z.string().max(80),
   arrangement: z.enum(["tabbed", "docked", "stacked"]),
   zoom: z.number().min(0.5).max(1.5),
+  // Overlap (free-floating desktop) geometry — used when the layout
+  // mode is "overlap": the window's position and size on the desktop
+  // canvas and its stacking order (z). Clicking a window raises its z
+  // above every other window; dragging its title bar moves x/y;
+  // dragging its corner resizes width/height. All persist with the
+  // layout like every other window state. Defaults keep windows saved
+  // before this field existed valid — they cascade on first overlap.
+  x: z.number().min(-200).max(4000).default(24),
+  y: z.number().min(-100).max(4000).default(24),
+  width: z.number().min(300).max(2400).default(640),
+  height: z.number().min(240).max(2000).default(520),
+  z: z.number().int().min(0).max(9999).default(1),
 });
 const workspaceStateSchema = z.object({
   windows: z.array(workspaceWindowSchema).max(6),

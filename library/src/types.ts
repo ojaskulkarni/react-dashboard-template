@@ -43,7 +43,7 @@ export interface QuerySpec {
 
 export type Accent = "indigo" | "teal" | "amber" | "rose" | "slate";
 export type ColorScheme = Accent;
-export type LayoutMode = "docked" | "stacked";
+export type LayoutMode = "docked" | "stacked" | "overlap";
 export type Density = "comfortable" | "compact";
 
 /**
@@ -189,6 +189,12 @@ export interface WorkspaceWindow {
   activeKey: string;
   arrangement: "tabbed" | "docked" | "stacked";
   zoom: number;
+  /** Overlap desktop geometry (layoutMode "overlap"): position, size, stacking order. */
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+  z?: number;
 }
 
 /** The whole MDI workspace, persisted with the layout. */
