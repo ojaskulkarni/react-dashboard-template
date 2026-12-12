@@ -1,0 +1,8 @@
+{
+  "description": "A customizable dashboard template application: a dashboard of panels that can be customized, with different templates loadable from a settings panel and the selected template persisted.",
+  "entry": "client/dist/index.html",
+  "name": "React Dashboard Template",
+  "platformVersion": 33,
+  "runtime": "typescript",
+  "slug": "react-dashboard-template"
+}

@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The .NET half of the dashboard library — shipped as SOURCE, not as a
+    compiled DLL: include this project in the host MVC app's solution
+    and it builds with the host app, so there is no separate DLL to
+    host, reference, or keep in sync. The host keeps its own Program.cs
+    and the standard Visual Studio React endpoint/fallback exactly as
+    they are; the controllers in the host map to this contract.
+
+    The library ships the contract: the MVC endpoint map, the declared
+    form metadata (Contract.cs), and the Ask-panel bridge the agent
+    works through. The agent's intelligence is NOT in this library —
+    agents live outside it and act only through the declared contract.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Version>0.1.0</Version>
+    <Authors>Ojas Kulkarni</Authors>
+    <Description>Dashboard library source for MVC hosts: entity/dashboard controller contract, declared form metadata, and the Ask-panel (agentic interface) bridge. Included in the host project and builds with it. Pair with the @ojaskulkarni/dashboard-ui JS package.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+</Project>

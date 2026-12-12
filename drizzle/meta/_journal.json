@@ -1,0 +1,90 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1797028012475,
+      "tag": "0001_initial",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1797028012475,
+      "tag": "0002_dashboard_templates_and_state",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1797028785949,
+      "tag": "0003_add_service_base_setting",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1797029559715,
+      "tag": "0004_add_color_scheme_setting",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1797029769528,
+      "tag": "0005_add_layout_mode_setting",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1797030029120,
+      "tag": "0006_add_deployment_mode_and_sign_in_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1797031957374,
+      "tag": "0007_add_entity_click_target_setting",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1797031957374,
+      "tag": "0008_add_data_tree_open_setting",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1797031957374,
+      "tag": "0009_add_tree_state_and_maximized_panel_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1797031957374,
+      "tag": "0010_add_workspace_state_setting",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1797031957374,
+      "tag": "0011_add_entity_groups_setting",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1797031957374,
+      "tag": "0012_add_layout_filter_setting",
+      "breakpoints": true
+    }
+  ]
+}
