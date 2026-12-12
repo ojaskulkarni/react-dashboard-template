@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Dashboard Demo Host</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 3rem auto; max-width: 44rem; padding: 0 1rem; line-height: 1.55; }
+    code { background: #f0f0f0; padding: 0.1rem 0.35rem; border-radius: 4px; }
+    li { margin: 0.4rem 0; }
+  </style>
+</head>
+<body>
+  <h1>Dashboard demo host is running</h1>
+  <p>
+    This is the placeholder page the host's fallback serves. The .NET side is
+    live; the dashboard's React bundle is not built into <code>wwwroot</code>
+    yet — that Vite build is the next step (see <code>demo-host/README.md</code>).
+  </p>
+  <p>Endpoints you can check right now:</p>
+  <ul>
+    <li><code>GET /api/dashboard/contract</code> — the library's contract discovery</li>
+    <li><code>GET /Dashboard/Index</code> — the full dashboard payload (data + layout)</li>
+    <li><code>GET /MasterRecords/Index</code> — the demo master records</li>
+    <li><code>GET /api/MasterRecords/Lookup?createdDaysAgo=5</code> — the Query window's API</li>
+  </ul>
+</body>
+</html>
