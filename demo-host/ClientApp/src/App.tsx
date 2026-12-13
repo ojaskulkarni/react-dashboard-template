@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } fr
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SafeAreaTopScrim } from "./stubs";
 import { actionFields } from "./fields";
-import { AGENT_METHODS, appendPromptCandidate, applyQueryConditions, askQueryOnlyRefusal, ASK_CONFIRMATION, ASK_DICTATION, ASK_PROMPT_RULES, ASK_STANDARD_TASKS, ASK_WEB_SEARCH_OFFLINE, askTaskUnavailable, cascadeFloatingGroups, clampFloatingGeometry, DEFAULT_ASK_PROMPT_CONFIG, buildLayoutProfile, buildViewsExport, callerContextOf, canAuthorViews, DASHBOARD_BEHAVIOR, dashboardController, demoSupervisorToggleEnabled, dockPanelOrder, entityController, entityShowsInMasterView, escapeClosesPanel, fieldLabelFor, filterRowsByOwnership, dockedPanelPosition, findFieldChangeTarget, formOpenTargetFor, formUrlTemplateFor, gridEngineAvailable, isWalkthroughSave, isWalkthroughSkip, isWalkthroughStart, isWalkthroughStop, mergeViewsImport, maximizedFloatingGeometry, overlapPanelGeometry, ownershipFieldFor, PANEL_ENGINE, PANEL_MODES, matchAskOnlyQuery, parseAskConfirmationReply, parseAskUpdateIntent, parseDockviewLayout, parseFieldChange, parseFieldNavigation, parseSettingsFile, parseViewsExport, parseWebSearchRequest, panelIdsForCloseAll, panelIdsForCloseOthers, popPanelSnapshot, pushPanelSnapshot, relationshipsOf, resolveFieldChangeValue, resolveFormUrl, restoredFloatingGeometry, scopedCaller, SCREEN_FORMS, serializeDockviewLayout, serializeSettingsFile, SERVICE_MODEL, setDemoSupervisorOverride, standardTaskEnabled, supervisorModeEnabled, dedupeFormPanels, formPanelAction, formPanelForForm, formPanelForRecord, formPanelForSettings, migrateWorkspaceToFormPanels, openFormEntriesFromFormPanels, type AskPromptCandidate, type AskPromptConfig, type CallerContext, type DashboardData, type EntityFormUrlConfig, type FormEntity, type FormPanelDescriptor, type LayoutProfile, type LookupHit, type OwnershipConfig, type PanelBackStacks, type QueryCondition, type RelationshipMapping, type SavedView, type ScreenForm, type ScreenFormField } from "./controller";
+import { AGENT_METHODS, appendPromptCandidate, applyQueryConditions, askQueryOnlyRefusal, ASK_CONFIRMATION, ASK_DICTATION, ASK_PROMPT_RULES, ASK_STANDARD_TASKS, ASK_WEB_SEARCH_OFFLINE, askTaskUnavailable, cascadeFloatingGroups, cascadeFloatingGroupsInArea, clampFloatingGeometry, clampFloatingGeometryToArea, desktopSpaceGeometry, DEFAULT_ASK_PROMPT_CONFIG, buildLayoutProfile, buildViewsExport, callerContextOf, canAuthorViews, DASHBOARD_BEHAVIOR, dashboardController, demoSupervisorToggleEnabled, dockPanelOrder, entityController, entityShowsInMasterView, escapeClosesPanel, fieldLabelFor, filterRowsByOwnership, dockedPanelPosition, findFieldChangeTarget, formOpenTargetFor, formUrlTemplateFor, gridEngineAvailable, isWalkthroughSave, isWalkthroughSkip, isWalkthroughStart, isWalkthroughStop, mergeViewsImport, maximizedFloatingGeometry, maximizedFloatingGeometryInArea, overlapPanelGeometry, ownershipFieldFor, PANEL_ENGINE, PANEL_MODES, matchAskOnlyQuery, parseAskConfirmationReply, parseAskUpdateIntent, parseDockviewLayout, parseFieldChange, parseFieldNavigation, parseSettingsFile, parseViewsExport, parseWebSearchRequest, pageSpaceGeometry, panelIdsForCloseAll, panelIdsForCloseOthers, popPanelSnapshot, pushPanelSnapshot, relationshipsOf, resolveFieldChangeValue, resolveFormUrl, restoredFloatingGeometry, restoredFloatingGeometryInArea, scopedCaller, SCREEN_FORMS, serializeDockviewLayout, serializeSettingsFile, SERVICE_MODEL, setDemoSupervisorOverride, standardTaskEnabled, supervisorModeEnabled, dedupeFormPanels, formPanelAction, formPanelForForm, formPanelForRecord, formPanelForSettings, migrateWorkspaceToFormPanels, openFormEntriesFromFormPanels, type AskPromptCandidate, type AskPromptConfig, type CallerContext, type DashboardData, type DesktopArea, type EntityFormUrlConfig, type FormEntity, type FormPanelDescriptor, type LayoutProfile, type LookupHit, type OwnershipConfig, type PanelBackStacks, type QueryCondition, type RelationshipMapping, type SavedView, type ScreenForm, type ScreenFormField } from "./controller";
 import {
 AppWindow,
 ArrowDown,
@@ -432,7 +432,7 @@ function xlsxBlob(rows: (string | number)[][], sheetName: string): Blob {
 // map and controller actions, the data contract, and the persistence
 // rules.
 const LIBRARY_NAME = "@ojaskulkarni/dashboard-ui";
-const LIBRARY_VERSION = "0.8.2";
+const LIBRARY_VERSION = "0.8.3";
 
 const CRC_TABLE = (() => {
   const t = new Int32Array(256);
@@ -1190,7 +1190,7 @@ const DOCK_COMPONENTS = { dashboardPanel: DockPanelContent, formPanel: DockFormP
 // form a two-column grid (right of the previous, below the one two
 // back). Used for the first build and whenever reconciliation finds
 // a visible panel the engine doesn't have yet.
-function addDockPanelInto(api: DockviewApi, panel: Panel, index: number, all: Panel[], mode: LayoutMode): void {
+function addDockPanelInto(api: DockviewApi, panel: Panel, index: number, all: Panel[], mode: LayoutMode, area?: DesktopArea | null): void {
   const prev = index > 0 ? all[index - 1] : undefined;
   // Docked / Desktop: the facade's two-column rule (dockedPanelPosition)
   // — panel 1 opens the second column; every later panel stacks
@@ -1215,17 +1215,22 @@ function addDockPanelInto(api: DockviewApi, panel: Panel, index: number, all: Pa
   });
   if (mode === "overlap") {
     const g = overlapPanelGeometry(panel, index, DASHBOARD_BEHAVIOR.overlap);
-    // A floating panel is placed FULLY inside the visible dashboard
-    // area (0.8.2): saved geometry from a wider screen is clamped
-    // into view at placement, never left hanging off the edge.
-    const c = clampFloatingGeometry({ id: panel.id, x: g.x, y: g.y, width: g.w, height: g.h }, { width: api.width, height: api.height });
+    // A floating panel is placed FULLY inside the desktop area
+    // (0.8.2): saved geometry from a wider screen is clamped into
+    // view at placement, never left hanging off the edge. The
+    // clamp runs against the MEASURED desktop area's box (0.8.3)
+    // when the caller measured it — in page space, converted back
+    // to the engine's area-relative space — never against the
+    // engine's reported size.
+    const geom = { id: panel.id, x: g.x, y: g.y, width: g.w, height: g.h };
+    const c = area ? desktopSpaceGeometry(clampFloatingGeometryToArea(pageSpaceGeometry(geom, area), area), area) : clampFloatingGeometry(geom, { width: api.width, height: api.height });
     api.addFloatingGroup(created, { x: c.x, y: c.y, width: c.width, height: c.height });
   }
 }
 
-function buildDockLayoutInto(api: DockviewApi, panels: Panel[], mode: LayoutMode): void {
+function buildDockLayoutInto(api: DockviewApi, panels: Panel[], mode: LayoutMode, area?: DesktopArea | null): void {
   const visible = panels.filter((pn) => pn.visible);
-  visible.forEach((pn, i) => addDockPanelInto(api, pn, i, visible, mode));
+  visible.forEach((pn, i) => addDockPanelInto(api, pn, i, visible, mode, area));
 }
 
 // Add one FORM panel to the engine: placed by the same rules as a
@@ -1233,7 +1238,7 @@ function buildDockLayoutInto(api: DockviewApi, panels: Panel[], mode: LayoutMode
 // order the caller passes), floating at cascade geometry in
 // Overlap. Form panels and dashboard panels share the one engine
 // instance — tabs/groups are how multiple views sit together now.
-function addFormPanelInto(api: DockviewApi, fp: FormPanelDescriptor, index: number, combinedIds: string[], mode: LayoutMode): void {
+function addFormPanelInto(api: DockviewApi, fp: FormPanelDescriptor, index: number, combinedIds: string[], mode: LayoutMode, area?: DesktopArea | null): void {
   const docked = mode !== "overlap" && mode !== "stacked" ? dockedPanelPosition(index) : null;
   const refId = docked ? combinedIds[docked.referenceIndex] : index > 0 ? combinedIds[index - 1] : undefined;
   const position =
@@ -1253,17 +1258,16 @@ function addFormPanelInto(api: DockviewApi, fp: FormPanelDescriptor, index: numb
   if (mode === "overlap") {
     const step = (Math.max(0, index) % 8) * DASHBOARD_BEHAVIOR.overlap.cascadeStepPx;
     // Same in-view rule as the dashboard panels: the cascade slot
-    // is clamped fully inside the visible dashboard area.
-    const c = clampFloatingGeometry(
-      {
-        id: fp.id,
-        x: DASHBOARD_BEHAVIOR.overlap.originPx + step,
-        y: DASHBOARD_BEHAVIOR.overlap.originPx + step,
-        width: DASHBOARD_BEHAVIOR.overlap.defaultPanelWidthPx,
-        height: DASHBOARD_BEHAVIOR.overlap.defaultPanelHeightPx,
-      },
-      { width: api.width, height: api.height },
-    );
+    // is clamped fully inside the desktop area — against the
+    // MEASURED area's box (0.8.3) when the caller measured it.
+    const geom = {
+      id: fp.id,
+      x: DASHBOARD_BEHAVIOR.overlap.originPx + step,
+      y: DASHBOARD_BEHAVIOR.overlap.originPx + step,
+      width: DASHBOARD_BEHAVIOR.overlap.defaultPanelWidthPx,
+      height: DASHBOARD_BEHAVIOR.overlap.defaultPanelHeightPx,
+    };
+    const c = area ? desktopSpaceGeometry(clampFloatingGeometryToArea(pageSpaceGeometry(geom, area), area), area) : clampFloatingGeometry(geom, { width: api.width, height: api.height });
     api.addFloatingGroup(created, { x: c.x, y: c.y, width: c.width, height: c.height });
   }
 }
@@ -1280,6 +1284,12 @@ export function App() {
   // that reads the caller / supervisor flag re-renders with it.
   const [, setSupervisorTick] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // Whether a menu-bar dropdown is open (0.8.3): the header is a
+  // sticky stacking context at z-30, which would cap ANY menu
+  // z-index below the floating-panel layer — so while a menu is
+  // open the header itself rises above that layer (see the header
+  // element below), and the menu paints over floating panels.
+  const [menuOpen, setMenuOpen] = useState(false);
   const [editPanelId, setEditPanelId] = useState<string | null>(null);
   const [queryEditPanelId, setQueryEditPanelId] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
@@ -1429,6 +1439,23 @@ export function App() {
   // serialized arrangement, and a tick that re-runs reconciliation
   // once the engine is ready.
   const dockApiRef = useRef<DockviewApi | null>(null);
+  // The DESKTOP AREA element (0.8.3): the element the panels live
+  // in, below the app top bar. Floating geometry — cascade origin
+  // and clamping, maximize fill, restore — is computed against
+  // THIS element's measured bounding box at the moment of the
+  // operation (measureDesktopArea), never against the page /
+  // viewport and never from assumed offsets: a hosted copy's
+  // chrome offsets the area from the page origin, and geometry
+  // computed in page space then places panels under the top bar
+  // and ends a "full" panel short of the desktop's bottom.
+  const desktopAreaRef = useRef<HTMLDivElement | null>(null);
+  const measureDesktopArea = (): DesktopArea | null => {
+    const el = desktopAreaRef.current;
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    if (!(r.width > 0) || !(r.height > 0)) return null;
+    return { left: r.left, top: r.top, width: r.width, height: r.height };
+  };
   const dockSyncingRef = useRef(false);
   const dockSaveTimer = useRef<number | null>(null);
   const dockSigRef = useRef("");
@@ -1463,8 +1490,12 @@ export function App() {
   // Restore returns it to, held for the duration of the maximized
   // state (the pair never writes the panel's saved geometry). The
   // saved maximizedPanelId mirrors it for persistence, exactly as
-  // for a grid maximize.
-  const floatingMaxRef = useRef<{ panelId: string; restore: { x: number; y: number; width: number; height: number } } | null>(null);
+  // for a grid maximize. The held geometry is in desktop-area
+  // space, captured from the panel's LIVE overlay element against
+  // the measured desktop area (0.8.3), together with the area's
+  // size at capture: Restore hands it back EXACTLY, and only an
+  // area that changed size while maximized re-clamps it.
+  const floatingMaxRef = useRef<{ panelId: string; restore: { x: number; y: number; width: number; height: number }; areaWidth: number; areaHeight: number } | null>(null);
   // Bulk-close suppression (0.8.2): while a close-all / close-others
   // runs its synchronous close loop, the engine fires active-panel
   // changes as panels leave; those must not write layout saves (a
@@ -1540,8 +1571,8 @@ export function App() {
           notifyFloatingMax();
         }
         api.clear();
-        buildDockLayoutInto(api, d.panels, mode);
-        forms.forEach((fp, i) => addFormPanelInto(api, fp, visible.length + i, combinedIds, mode));
+        buildDockLayoutInto(api, d.panels, mode, measureDesktopArea());
+        forms.forEach((fp, i) => addFormPanelInto(api, fp, visible.length + i, combinedIds, mode, measureDesktopArea()));
       } else {
         for (const p of [...api.panels]) {
           if (!combinedIds.includes(p.id)) {
@@ -1553,17 +1584,20 @@ export function App() {
           }
         }
         visible.forEach((pn, i) => {
-          if (!api.getPanel(pn.id)) addDockPanelInto(api, pn, i, visible, mode);
+          if (!api.getPanel(pn.id)) addDockPanelInto(api, pn, i, visible, mode, measureDesktopArea());
         });
         forms.forEach((fp, i) => {
-          if (!api.getPanel(fp.id)) addFormPanelInto(api, fp, visible.length + i, combinedIds, mode);
+          if (!api.getPanel(fp.id)) addFormPanelInto(api, fp, visible.length + i, combinedIds, mode, measureDesktopArea());
         });
         if (mode === "overlap") {
+          const area = measureDesktopArea();
           visible.forEach((pn, i) => {
             const p = api.getPanel(pn.id);
             if (p && p.api.location.type !== "floating") {
               const g = overlapPanelGeometry(pn, i, DASHBOARD_BEHAVIOR.overlap);
-              api.addFloatingGroup(p, { x: g.x, y: g.y, width: g.w, height: g.h });
+              const geom = { id: pn.id, x: g.x, y: g.y, width: g.w, height: g.h };
+              const c = area ? desktopSpaceGeometry(clampFloatingGeometryToArea(pageSpaceGeometry(geom, area), area), area) : clampFloatingGeometry(geom, { width: api.width, height: api.height });
+              api.addFloatingGroup(p, { x: c.x, y: c.y, width: c.width, height: c.height });
             }
           });
         }
@@ -2314,14 +2348,19 @@ export function App() {
   // maximize covers grid groups only (for a floating group it
   // returns without doing anything), so a floating panel's
   // maximize / restore is the dashboard's own pair, built on the
-  // facade's geometry rules: maximize re-anchors the group to fill
-  // the whole dashboard area (maximizedFloatingGeometry) — header
-  // and close control at the area's top, always reachable — and
-  // restore re-anchors it to the exact geometry it had
-  // (restoredFloatingGeometry). The pre-maximize geometry is read
-  // from the engine's serialized arrangement and held in
-  // floatingMaxRef; neither direction writes the panel's saved
-  // geometry, so restore is exact by construction.
+  // facade's geometry rules — against the MEASURED desktop area
+  // (0.8.3): maximize re-anchors the group to fill the desktop
+  // area element's own box (maximizedFloatingGeometryInArea) —
+  // header and close control at the AREA's top, below the app top
+  // bar, and the fill ends exactly at the area's bottom — and
+  // restore re-anchors it to the exact geometry captured at the
+  // moment of maximizing (restoredFloatingGeometryInArea). The
+  // pre-maximize geometry is measured from the panel's live
+  // overlay element against the area and held in floatingMaxRef;
+  // neither direction writes the panel's saved geometry, so
+  // restore is exact by construction. The serialized-arrangement
+  // read below survives only as a fallback for a panel whose
+  // overlay element cannot be measured.
   const floatingGeometryOf = (api: DockviewApi, panelId: string): { x: number; y: number; width: number; height: number } | null => {
     try {
       const fg = (api.toJSON().floatingGroups ?? []).find((f) => f.data?.views?.includes(panelId));
@@ -2336,6 +2375,25 @@ export function App() {
     } catch {
       // An unreadable arrangement falls back to the panel's
       // cascade geometry (the caller substitutes it).
+      return null;
+    }
+  };
+  // The panel's LIVE floating geometry in page coordinates
+  // (0.8.3): the bounding box of the floating overlay element the
+  // engine actually rendered — measured, never reconstructed from
+  // the serialized arrangement (whose anchor semantics made
+  // Restore land ~185px below the pre-maximize cascade slot on the
+  // hosted demo). Null when the panel has no floating overlay.
+  const liveFloatingGeometry = (panelId: string): { x: number; y: number; width: number; height: number } | null => {
+    try {
+      const p = dockApiRef.current?.getPanel(panelId);
+      const groupEl = (p?.group as unknown as { element?: HTMLElement } | undefined)?.element;
+      const overlayEl = groupEl?.closest(".dv-resize-container");
+      if (!overlayEl) return null;
+      const r = overlayEl.getBoundingClientRect();
+      if (!(r.width > 0) || !(r.height > 0)) return null;
+      return { x: r.left, y: r.top, width: r.width, height: r.height };
+    } catch {
       return null;
     }
   };
@@ -2360,7 +2418,19 @@ export function App() {
     const api = dockApiRef.current;
     const p = api?.getPanel(cur.panelId);
     if (api && p && p.api.location.type === "floating") {
-      const back = restoredFloatingGeometry({ id: cur.panelId, ...cur.restore }, { width: api.width, height: api.height });
+      // Restore is EXACT (0.8.3): the geometry captured at the
+      // moment of maximizing goes back unchanged. Only when the
+      // desktop area has changed SIZE since capture is it
+      // re-clamped — in page space against the freshly measured
+      // area box — so the panel still lands fully inside the
+      // desktop it returns to.
+      let back = cur.restore;
+      const area = measureDesktopArea();
+      if (area && (area.width !== cur.areaWidth || area.height !== cur.areaHeight)) {
+        back = desktopSpaceGeometry(restoredFloatingGeometryInArea(pageSpaceGeometry(cur.restore, area), area), area);
+      } else if (!area && (api.width !== cur.areaWidth || api.height !== cur.areaHeight)) {
+        back = restoredFloatingGeometry({ id: cur.panelId, ...cur.restore }, { width: api.width, height: api.height });
+      }
       try {
         api.addFloatingGroup(p.group, { x: back.x, y: back.y, width: back.width, height: back.height });
       } catch {
@@ -2378,8 +2448,21 @@ export function App() {
     // floating-maximized panel restores first.
     if (floatingMaxRef.current && floatingMaxRef.current.panelId !== panelId) restoreFloatingMaximize();
     if (floatingMaxRef.current?.panelId === panelId) return;
-    floatingMaxRef.current = { panelId, restore: floatingGeometryOf(api, panelId) ?? fallbackFloatingGeometry(panelId) };
-    const full = maximizedFloatingGeometry({ width: api.width, height: api.height });
+    // Capture the EXACT pre-maximize geometry (0.8.3): measured
+    // from the panel's live overlay element against the measured
+    // desktop area, held in desktop-area space (scroll-invariant)
+    // with the area's size at capture. The serialized arrangement
+    // / cascade geometry are fallbacks for an unmeasurable panel.
+    const area = measureDesktopArea();
+    const live = area ? liveFloatingGeometry(panelId) : null;
+    const captured = live && area ? desktopSpaceGeometry(live, area) : (floatingGeometryOf(api, panelId) ?? fallbackFloatingGeometry(panelId));
+    floatingMaxRef.current = { panelId, restore: captured, areaWidth: area?.width ?? api.width, areaHeight: area?.height ?? api.height };
+    // The fill is the measured desktop area's own box (0.8.3),
+    // converted into the engine's area-relative space: the panel
+    // starts at the area's top — below the app top bar — and ends
+    // exactly at the area's bottom. Unmeasured, the engine's
+    // reported size is the fallback.
+    const full = area ? desktopSpaceGeometry(maximizedFloatingGeometryInArea(area), area) : maximizedFloatingGeometry({ width: api.width, height: api.height });
     try {
       api.addFloatingGroup(p.group, { x: full.x, y: full.y, width: full.width, height: full.height });
     } catch {
@@ -2475,22 +2558,33 @@ export function App() {
   // panels item): the facade routine staggers positions at restored
   // sizes, the result persists into each panel's saved geometry, and
   // the engine arrangement is rebuilt so floating groups land exactly
-  // there. Sizes are never touched by cascading. The cascade is
-  // clamped to the engine's live size (0.8.2), so every floating
-  // panel lands FULLY inside the visible dashboard area however far
-  // out its saved position had drifted — and the rebuild reads the
+  // there. Sizes are never touched by cascading. The cascade runs
+  // against the MEASURED desktop area (0.8.3): slots start at the
+  // area element's own top-left corner and clamp fully inside its
+  // box, computed in page space (cascadeFloatingGroupsInArea) and
+  // converted back to the engine's area-relative space for the
+  // saved geometry — so the first panel lands at the top of the
+  // desktop area, never above it under the app top bar, however the
+  // host's chrome offsets the area. Unmeasured, the 0.8.2
+  // engine-size clamp is the fallback. The rebuild reads the
   // cascaded panel list itself, not the pre-cascade render's list,
   // so the clamped positions are what the engine actually gets.
   const cascadePanels = () => {
     const visible = panels.filter((pn) => pn.visible);
     const api = dockApiRef.current;
-    const viewport =
-      api && api.width > 0 && api.height > 0 ? { viewportWidth: api.width, viewportHeight: api.height } : {};
+    const area = measureDesktopArea();
     const geoms = visible.map((pn, i) => {
       const g = overlapPanelGeometry(pn, i, DASHBOARD_BEHAVIOR.overlap);
       return { id: pn.id, x: g.x, y: g.y, width: g.w, height: g.h };
     });
-    const cascaded = cascadeFloatingGroups(geoms, { originPx: DASHBOARD_BEHAVIOR.overlap.originPx, stepPx: DASHBOARD_BEHAVIOR.overlap.cascadeStepPx, wrapAfter: 6, ...viewport });
+    const cascaded = area
+      ? cascadeFloatingGroupsInArea(geoms.map((g) => pageSpaceGeometry(g, area)), area, { originPx: DASHBOARD_BEHAVIOR.overlap.originPx, stepPx: DASHBOARD_BEHAVIOR.overlap.cascadeStepPx, wrapAfter: 6 }).map((g) => desktopSpaceGeometry(g, area))
+      : cascadeFloatingGroups(geoms, {
+          originPx: DASHBOARD_BEHAVIOR.overlap.originPx,
+          stepPx: DASHBOARD_BEHAVIOR.overlap.cascadeStepPx,
+          wrapAfter: 6,
+          ...(api && api.width > 0 && api.height > 0 ? { viewportWidth: api.width, viewportHeight: api.height } : {}),
+        });
     const byId = new Map(cascaded.map((g) => [g.id, g]));
     const nextPanels = panels.map((pn) => {
       const g = byId.get(pn.id);
@@ -2501,9 +2595,9 @@ export function App() {
       dockSyncingRef.current = true;
       try {
         api.clear();
-        buildDockLayoutInto(api, nextPanels, "overlap");
+        buildDockLayoutInto(api, nextPanels, "overlap", area);
         const combinedIds = [...visible.map((pn) => pn.id), ...formPanelsRef.current.map((f) => f.id)];
-        formPanelsRef.current.forEach((fp, i) => addFormPanelInto(api, fp, visible.length + i, combinedIds, "overlap"));
+        formPanelsRef.current.forEach((fp, i) => addFormPanelInto(api, fp, visible.length + i, combinedIds, "overlap", area));
         dockSigRef.current = `${activeLayoutMode}|${combinedIds.join(",")}`;
       } finally {
         dockSyncingRef.current = false;
@@ -2545,17 +2639,17 @@ export function App() {
           }
         }
       }
-      if (!restored) buildDockLayoutInto(api, panels, activeLayoutMode);
+      if (!restored) buildDockLayoutInto(api, panels, activeLayoutMode, measureDesktopArea());
       // Reconcile: add any visible panel the arrangement lacks —
       // dashboard panels and form panels alike (the form panels may
       // have just migrated in from the legacy workspace state).
       const visibleNow = panels.filter((pn) => pn.visible);
       visibleNow.forEach((pn, i) => {
-        if (!api.getPanel(pn.id)) addDockPanelInto(api, pn, i, visibleNow, activeLayoutMode);
+        if (!api.getPanel(pn.id)) addDockPanelInto(api, pn, i, visibleNow, activeLayoutMode, measureDesktopArea());
       });
       const combinedNow = [...visibleNow.map((pn) => pn.id), ...formPanelsRef.current.map((f) => f.id)];
       formPanelsRef.current.forEach((fp, i) => {
-        if (!api.getPanel(fp.id)) addFormPanelInto(api, fp, visibleNow.length + i, combinedNow, activeLayoutMode);
+        if (!api.getPanel(fp.id)) addFormPanelInto(api, fp, visibleNow.length + i, combinedNow, activeLayoutMode, measureDesktopArea());
       });
       if (maximizedId) {
         const p = api.getPanel(maximizedId);
@@ -2890,9 +2984,10 @@ export function App() {
       <SafeAreaTopScrim backgroundColor="var(--bg)" />
 
       {/* Toolbar: active template + customize + settings */}
-      <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--bg)]/95 pt-safe backdrop-blur">
+      <header className={`sticky top-0 border-b border-[var(--border)] bg-[var(--bg)]/95 pt-safe backdrop-blur ${menuOpen ? "z-[2000]" : "z-30"}`}>
         <MenuBar
           data={data}
+          onMenuOpenChange={setMenuOpen}
           customizing={customizing}
           onToggleCustomize={() => setCustomizing((v) => !v)}
           onAddPanel={() => {
@@ -3092,9 +3187,11 @@ export function App() {
                   dockviewLayout envelope. The renderer is "always" —
                   hidden panels never unmount. */}
               <div
+                ref={desktopAreaRef}
                 className="dockview-desktop overflow-hidden rounded-xl border border-[var(--border)]"
                 style={{ height: isOverlap ? overlapHeight : 640 }}
                 data-engine="dockview"
+                data-desktop-area="true"
               >
                 <DockviewReact
                   components={DOCK_COMPONENTS}
@@ -11950,6 +12047,11 @@ function AskPanel(props: AskPanelProps) {
 
 interface MenuBarProps {
   data: Data;
+  /** Reports whether any dropdown is open (0.8.3), so the app can
+   * lift the header's stacking context above the floating-panel
+   * layer while a menu is open — the menu's own z-index cannot
+   * escape the header's context on its own. */
+  onMenuOpenChange?: (open: boolean) => void;
   customizing: boolean;
   onToggleCustomize: () => void;
   onAddPanel: () => void;
@@ -12000,6 +12102,12 @@ interface MenuBarProps {
 function MenuBar(props: MenuBarProps) {
   const { data } = props;
   const [openMenu, setOpenMenu] = useState<string | null>(null);
+  // Keep the app informed (0.8.3): an open menu lifts the header
+  // above the floating-panel layer (see MenuBarProps).
+  useEffect(() => {
+    props.onMenuOpenChange?.(openMenu !== null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openMenu]);
   const [lookupQuery, setLookupQuery] = useState("");
   const [lookupEntity, setLookupEntity] = useState<RecordKind>("master");
   const [lookupGroup, setLookupGroup] = useState<string>("all");
@@ -12063,9 +12171,21 @@ function MenuBar(props: MenuBarProps) {
   return (
     <div className="relative border-b border-[var(--border)] bg-[var(--surface)]">
       {openMenu && (
-        <button type="button" aria-label="Close menu" className="fixed inset-0 z-30 cursor-default" onClick={close} tabIndex={-1} />
+        <button type="button" aria-label="Close menu" className="fixed inset-0 z-[1990] cursor-default" onClick={close} tabIndex={-1} />
       )}
-      <div className="relative z-40 mx-auto flex max-w-[1560px] flex-wrap items-center gap-0.5 px-3 py-1 sm:px-4">
+      {/* An OPEN menu renders ABOVE the floating-panel layer
+          (0.8.3): the engine's floating overlays carry z-indexes
+          from --dv-overlay-z-index (400 in the dashboard theme,
+          +2 per overlay), so a menu painted under any floating
+          panel that overlapped it could not be clicked. The lift
+          itself is on the header (a sticky stacking context —
+          see onMenuOpenChange): while a menu is open the header
+          rises to z-2000 — above the engine layer even at its
+          unpinned 999 base — and this bar rides at z-2000 inside
+          it, above the menu's own click-away backdrop; closed,
+          everything keeps its usual layer, so sheets and dialogs
+          still cover the bar exactly as before. */}
+      <div className={`relative mx-auto flex max-w-[1560px] flex-wrap items-center gap-0.5 px-3 py-1 sm:px-4 ${openMenu ? "z-[2000]" : "z-40"}`}>
         <span className="mr-2 hidden items-center gap-1.5 ui-label md:inline-flex">
           <LayoutGrid size={13} aria-hidden /> Menu
         </span>
@@ -12235,6 +12355,7 @@ function MenuBar(props: MenuBarProps) {
               {item("Stacked", () => props.onLayoutMode("stacked"), { checked: layoutModeOf(data.layoutMode) === "stacked", hint: "one column" })}
               {item("Desktop", () => props.onLayoutMode("desktop"), { checked: layoutModeOf(data.layoutMode) === "desktop", hint: "desktop" })}
               {item("Overlap", () => props.onLayoutMode("overlap"), { checked: layoutModeOf(data.layoutMode) === "overlap", hint: "free-floating windows" })}
+              {layoutModeOf(data.layoutMode) === "overlap" && item("Cascade panels", props.onCascadePanels, { hint: "arrange floating panels" })}
               {sep}
               {item(props.customizing ? "Done customizing" : "Customize layout", props.onToggleCustomize, { checked: props.customizing, hint: "also in Settings" })}
               {item("Add a panel…", props.onAddPanel, { hint: "also in Settings" })}
