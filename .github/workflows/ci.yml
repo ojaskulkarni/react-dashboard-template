@@ -42,6 +42,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.10
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -70,18 +73,23 @@ jobs:
         run: npm --prefix library run build:lib
       - name: Verify the packed package is consumable
         run: |
-          test -f library/dist/dashboard-ui.js
+          ENTRY=$(node -p "require('./library/package.json').exports['.'].import.replace(/^\.\//,'')")
+          echo "Declared entry point: $ENTRY"
+          test -f "library/$ENTRY"
           test -f library/dist/index.d.ts
           cd library
           npm pack --silent
-          tar -tzf ojaskulkarni-dashboard-ui-*.tgz | grep -E "package/dist/dashboard-ui\.js$"
-          tar -tzf ojaskulkarni-dashboard-ui-*.tgz | grep -E "package/dist/index\.d\.ts$"
+          tar -tzf ojaskulkarni-dashboard-ui-*.tgz | grep -F "package/$ENTRY"
+          tar -tzf ojaskulkarni-dashboard-ui-*.tgz | grep -F "package/dist/index.d.ts"
 
   build-host:
     name: "3 · Frontend + MVC host build"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.10
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -149,6 +157,6 @@ jobs:
             sleep 2
           done
           test -n "$ok" || { echo "Sample host did not serve the contract endpoint"; exit 1; }
-          grep -q "entities" /tmp/contract.json || { echo "Contract payload has no entities"; exit 1; }
+          grep -q "serviceModel" /tmp/contract.json || { echo "Contract payload has no serviceModel"; exit 1; }
           echo "Contract endpoint OK:"
           head -c 400 /tmp/contract.json

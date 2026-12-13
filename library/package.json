@@ -5,7 +5,7 @@
   },
   "exports": {
     ".": {
-      "import": "./dist/dashboard-ui.js",
+      "import": "./dist/index.js",
       "types": "./dist/index.d.ts"
     }
   },
@@ -25,8 +25,8 @@
     "template"
   ],
   "license": "UNLICENSED",
-  "main": "./dist/dashboard-ui.js",
-  "module": "./dist/dashboard-ui.js",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
   "name": "@ojaskulkarni/dashboard-ui",
   "peerDependencies": {
     "react": "^18.3.1 || ^19.0.0",
