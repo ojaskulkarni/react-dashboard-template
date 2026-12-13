@@ -433,9 +433,15 @@
    element (.dv-shell) — that layer floats above everything in
    the app, including the menu bar's dropdowns, so menu items
    under a panel could not be clicked. The dashboard pins the
-   layer's base to 400, and an open menu's header rises to z-600
-   (above the panel layer); sheets / Ask keep their existing
-   places below it. The override MUST target the shell element
+   layer's base to 400. The app's layer scale above it
+   (0.8.5): Ask panel / launcher 600, tab context menu
+   base + 1000, modal dialogs and sheets (query builder, Query
+   window, Settings sheets, maximized Data Tree) 1500, menu
+   backdrop 1990, open-menu header 2000 — every surface opened
+   from a panel paints above the floating panels, never behind
+   them (the query-builder dialog at z-50 rendered behind
+   floating panels on the demo, its value field covered).
+   The override MUST target the shell element
    itself, with higher specificity than the theme's own
    single-class rule: custom properties inherit from the NEAREST
    declaring ancestor, and the shell — which carries the theme's
