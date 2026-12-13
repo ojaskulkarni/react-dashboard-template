@@ -3,7 +3,7 @@
 // the pure data helpers the panels, summary view, and charts share.
 
 import { describe, expect, test } from "bun:test";
-import { apiPieSegments, entityBarValues, entityCount, groupedCounts, groupsVisibleForRole, isCreatedDaysAgo, roleForUser } from "../src/helpers";
+import { apiPieSegments, applyQueryConditions, backInPanel, dockPanelOrder, entityBarValues, entityCount, groupedCounts, groupsVisibleForRole, isCreatedDaysAgo, navigateView, roleForUser } from "../src/helpers";
 import { fixture } from "./fixture";
 
 describe("layout persistence shape", () => {
@@ -82,6 +82,61 @@ describe("pure data helpers", () => {
   test("entityBarValues returns per-entity series and null for none", () => {
     expect(entityBarValues(fixture, "linked")).toEqual([2, 0]);
     expect(entityBarValues(fixture, "none")).toBeNull();
+  });
+});
+
+describe("panel dragging — dock left and dock right", () => {
+  const ids = ["a", "b", "c", "d"];
+  test("dropping on the target's left half docks before it (its left side)", () => {
+    expect(dockPanelOrder(ids, "d", "b", "left")).toEqual(["a", "d", "b", "c"]);
+    expect(dockPanelOrder(ids, "a", "c", "left")).toEqual(["b", "a", "c", "d"]);
+  });
+  test("dropping on the target's right half docks after it (its right side)", () => {
+    expect(dockPanelOrder(ids, "a", "c", "right")).toEqual(["b", "c", "a", "d"]);
+    expect(dockPanelOrder(ids, "d", "a", "right")).toEqual(["a", "d", "b", "c"]);
+  });
+  test("dropping a panel on itself or an unknown panel changes nothing", () => {
+    expect(dockPanelOrder(ids, "b", "b", "left")).toEqual(ids);
+    expect(dockPanelOrder(ids, "x", "b", "right")).toEqual(ids);
+  });
+});
+
+describe("in-panel navigation — Back returns to the panel it came from", () => {
+  test("search panel → open record form → Back → lands back on the original search panel", () => {
+    // The search panel is a view inside the panel; opening a record
+    // form from it navigates WITHIN the panel (the search view is
+    // kept on the history stack, state and all).
+    const search = { key: "search", title: "Search panel", query: "bakery" };
+    const form = { key: "record-master-1", title: "Master record form" };
+    const nav = navigateView([search], [], search.key, form);
+    expect(nav.activeKey).toBe("record-master-1");
+    expect(nav.history).toEqual([search]);
+    const back = backInPanel(nav.screens, nav.history, nav.activeKey);
+    // Back lands on the very same search view object — same panel,
+    // same state (its query is still "bakery").
+    expect(back.activeKey).toBe("search");
+    expect(back.screens.find((s) => s.key === back.activeKey)).toBe(search);
+    expect(back.history).toEqual([]);
+  });
+});
+
+describe("query builder conditions", () => {
+  const rows = [
+    { id: 1, values: { name: "Acme Bakery", status: "Active", city: "Akron" } },
+    { id: 2, values: { name: "Bakery Outlet", status: "Pending", city: "" } },
+    { id: 3, values: { name: "Cafe Luna", status: "Active", city: "Akron" } },
+  ];
+  test("conditions combine with AND semantics over the declared fields", () => {
+    expect(applyQueryConditions(rows, [{ field: "name", op: "contains", value: "bakery" }]).map((r) => r.id)).toEqual([1, 2]);
+    expect(
+      applyQueryConditions(rows, [
+        { field: "name", op: "contains", value: "bakery" },
+        { field: "status", op: "equals", value: "active" },
+      ]).map((r) => r.id),
+    ).toEqual([1]);
+    expect(applyQueryConditions(rows, [{ field: "city", op: "empty", value: "" }]).map((r) => r.id)).toEqual([2]);
+    expect(applyQueryConditions(rows, [{ field: "name", op: "starts", value: "cafe" }]).map((r) => r.id)).toEqual([3]);
+    expect(applyQueryConditions(rows, [])).toEqual(rows);
   });
 });
 

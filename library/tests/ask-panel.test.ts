@@ -17,8 +17,12 @@ import {
   ASK_VOICE_SURFACE,
   appendPromptCandidate,
   askQueryOnlyRefusal,
+  findFieldChangeTarget,
   matchAskOnlyQuery,
   parseAskUpdateIntent,
+  parseFieldChange,
+  parseSpokenDate,
+  resolveFieldChangeValue,
   type AskPromptCandidate,
   findFieldIndex,
   isWalkthroughSave,
@@ -293,6 +297,77 @@ describe("Ask — the query configuration: Ask-only queries and the prompt log",
     for (let i = 0; i < 60; i++) log = appendPromptCandidate(log, `question ${i}`, "no answer in the specified queries", "2026-12-13T02:00:00.000Z");
     expect(log.length).toBe(ASK_PROMPT_LOG_LIMIT);
     expect(appendPromptCandidate(log, "   ", "x", "2026-12-13T02:00:00.000Z")).toBe(log);
+  });
+});
+
+describe("Ask — field changes on the open / active panel", () => {
+  test("'change the date from December 2 to December 3' parses as a field change", () => {
+    expect(parseFieldChange("change the date from December 2 to December 3")).toEqual({
+      field: "date",
+      fromValue: "December 2",
+      toValue: "December 3",
+    });
+    expect(parseFieldChange("change the date to December 3")).toEqual({ field: "date", fromValue: null, toValue: "December 3" });
+    expect(parseFieldChange("change it to December 3")).toEqual({ field: null, fromValue: null, toValue: "December 3" });
+    expect(parseFieldChange("update the due date to December 3")).toEqual({ field: "due date", fromValue: null, toValue: "December 3" });
+    expect(parseFieldChange("how many master records are there")).toBeNull();
+    // And the guardrail classifier recognizes it as an update intent.
+    expect(parseAskUpdateIntent("change the date from December 2 to December 3")).toBe("change a field on the open panel");
+  });
+
+  test("spoken dates parse, and the written value matches how the field stores dates", () => {
+    expect(parseSpokenDate("December 3")).toEqual({ year: null, month: 12, day: 3 });
+    expect(parseSpokenDate("Dec 3, 2026")).toEqual({ year: 2026, month: 12, day: 3 });
+    expect(parseSpokenDate("2026-12-03")).toEqual({ year: 2026, month: 12, day: 3 });
+    const now = new Date(2026, 11, 2);
+    // A date-typed field stores ISO: December 3 takes the current value's year.
+    expect(resolveFieldChangeValue({ name: "dueDate", label: "Due date", type: "date" }, "2026-12-02", "December 3", now)).toBe("2026-12-03");
+    // A text field showing "December 2" gets "December 3" in the same style.
+    expect(resolveFieldChangeValue({ name: "dateLabel", label: "Date", type: "text" }, "December 2", "December 3", now)).toBe("December 3");
+    // Non-date values pass through untouched.
+    expect(resolveFieldChangeValue({ name: "status", label: "Status", type: "text" }, "Pending", "Cleared", now)).toBe("Cleared");
+  });
+
+  test("change the date from December 2 to December 3 on the open panel — applied through the form's own controls", () => {
+    // The open panel's form, as the bridge exposes it: a declared
+    // date field currently showing December 2 (stored as ISO).
+    const formFields: AskFormField[] = [
+      { name: "label", label: "Label", type: "text" },
+      { name: "dueDate", label: "Due date", type: "date" },
+      { name: "startDate", label: "Start date", type: "date" },
+    ];
+    const values: Record<string, string> = { label: "Quarterly review", dueDate: "2026-12-02", startDate: "2026-11-01" };
+    const form = {
+      getFields: () => formFields,
+      getValues: () => ({ ...values }),
+      setValue: (name: string, value: string) => {
+        values[name] = value;
+      },
+    };
+    const change = parseFieldChange("change the date from December 2 to December 3")!;
+    const idx = findFieldChangeTarget(form.getFields(), form.getValues(), change);
+    // "the date" + the from-value December 2 resolve to the Due date
+    // field — the one actually showing December 2, not Start date.
+    expect(idx).toBe(1);
+    const field = formFields[idx]!;
+    const written = resolveFieldChangeValue(field, form.getValues()[field.name] ?? "", change.toValue, new Date(2026, 11, 2));
+    form.setValue(field.name, written);
+    expect(form.getValues()["dueDate"]).toBe("2026-12-03");
+    expect(form.getValues()["startDate"]).toBe("2026-11-01");
+  });
+
+  test("the pronoun form targets the field showing the from-value, else the date field", () => {
+    const formFields: AskFormField[] = [
+      { name: "label", label: "Label", type: "text" },
+      { name: "dateLabel", label: "Date", type: "text" },
+    ];
+    const values = { label: "Entry", dateLabel: "December 2" };
+    const change = parseFieldChange("change it to December 3")!;
+    const idx = findFieldChangeTarget(formFields, values, { ...change, fromValue: "December 2" });
+    expect(idx).toBe(1);
+    expect(resolveFieldChangeValue(formFields[idx]!, values.dateLabel, change.toValue, new Date(2026, 11, 2))).toBe("December 3");
+    expect(findFieldChangeTarget(formFields, values, change)).toBe(1);
+    expect(findFieldChangeTarget(formFields, values, { field: "nope", fromValue: null, toValue: "x" })).toBe(-1);
   });
 });
 

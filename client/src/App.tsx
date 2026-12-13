@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
-import { AGENT_METHODS, appendPromptCandidate, askQueryOnlyRefusal, buildLayoutProfile, buildViewsExport, callerContextOf, canAuthorViews, DASHBOARD_BEHAVIOR, dashboardController, entityController, entityShowsInMasterView, fieldLabelFor, filterRowsByOwnership, formOpenTargetFor, formUrlTemplateFor, gridEngineAvailable, isWalkthroughSave, isWalkthroughSkip, isWalkthroughStart, isWalkthroughStop, mergeViewsImport, ownershipFieldFor, PANEL_MODES, matchAskOnlyQuery, parseAskUpdateIntent, parseFieldNavigation, parseSettingsFile, parseViewsExport, relationshipsOf, resolveFormUrl, scopedCaller, SCREEN_FORMS, serializeSettingsFile, SERVICE_MODEL, supervisorModeEnabled, type AskPromptCandidate, type CallerContext, type DashboardData, type EntityFormUrlConfig, type FormEntity, type LayoutProfile, type LookupHit, type OwnershipConfig, type RelationshipMapping, type SavedView, type ScreenForm, type ScreenFormField } from "./controller";
+import { AGENT_METHODS, appendPromptCandidate, applyQueryConditions, askQueryOnlyRefusal, buildLayoutProfile, buildViewsExport, callerContextOf, canAuthorViews, DASHBOARD_BEHAVIOR, dashboardController, demoSupervisorToggleEnabled, dockPanelOrder, entityController, entityShowsInMasterView, fieldLabelFor, filterRowsByOwnership, findFieldChangeTarget, formOpenTargetFor, formUrlTemplateFor, gridEngineAvailable, isWalkthroughSave, isWalkthroughSkip, isWalkthroughStart, isWalkthroughStop, mergeViewsImport, ownershipFieldFor, PANEL_MODES, matchAskOnlyQuery, parseAskUpdateIntent, parseFieldChange, parseFieldNavigation, parseSettingsFile, parseViewsExport, relationshipsOf, resolveFieldChangeValue, resolveFormUrl, scopedCaller, SCREEN_FORMS, serializeSettingsFile, SERVICE_MODEL, setDemoSupervisorOverride, supervisorModeEnabled, type AskPromptCandidate, type CallerContext, type DashboardData, type EntityFormUrlConfig, type FormEntity, type LayoutProfile, type LookupHit, type OwnershipConfig, type QueryCondition, type RelationshipMapping, type SavedView, type ScreenForm, type ScreenFormField } from "./controller";
 import {
 AppWindow,
 ArrowDown,
@@ -38,7 +38,6 @@ Printer,
 RotateCcw,
 Save,
 Send,
-Settings,
 Trash2,
 Volume2,
 VolumeX,
@@ -144,6 +143,9 @@ interface WorkspaceActions {
   // entity's panel directly — the same related panel the dashboard
   // panels open.
   openRelatedPanel: (kind: RecordKind) => void;
+  /** Load an entity as an extra panel on the dashboard (the
+   * no-MVC-link click-through fallback). */
+  openAsPanel: (kind: RecordKind) => void;
 }
 // Actions the Ask panel may take through the agentic interface — the
 // same MVC controller methods the UI uses, exposed for agent use.
@@ -162,6 +164,12 @@ interface AskAgentActions {
   focusField: (field: string) => boolean;
   openDemoForm: (action: "create" | "edit", entity: RecordKind) => void;
   addQueryPanel: (args: { kind: RecordKind; text: string; field: string; createdDaysAgo: number | null; title: string }) => boolean;
+  // Run a query INSIDE the Query View panel (the one query panel on
+  // the desktop): the panel's spec is updated and it is shown — no
+  // extra result panel is spawned. A panel appears only when the
+  // user deliberately asks for one ("show … as a panel") or promotes
+  // a saved view ("Add as panel").
+  showQueryInViewPanel: (args: { kind: RecordKind; text: string; field: string; createdDaysAgo: number | null }) => boolean;
   // This session's features, voice-driven like everything else in
   // Ask: Settings as its own panel, the predefined role templates,
   // the layout mode switch, window arrangement, and adding a panel.
@@ -300,7 +308,7 @@ function makePanel(type: PanelType): Panel {
         title: "Query results",
         span: 2,
         accent: "teal",
-        querySpec: { entity: "master", text: "", field: "", createdDaysAgo: null, view: "list", group: "", sqlView: "", related: "", savedView: "" },
+        querySpec: { entity: "master", text: "", field: "", createdDaysAgo: null, view: "list", group: "", sqlView: "", related: "", savedView: "", conditions: [] },
       };
     case "itinerary":
       return { ...base, title: "Itinerary", accent: "amber", body: "A day-by-day itinerary, rendered as a grid. Add stops while customizing.", entries: [] };
@@ -981,8 +989,12 @@ export function App() {
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ["dashboard"] });
 
   const [customizing, setCustomizing] = useState(false);
+  // Bumped when the demo supervisor toggle flips, so every surface
+  // that reads the caller / supervisor flag re-renders with it.
+  const [, setSupervisorTick] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [editPanelId, setEditPanelId] = useState<string | null>(null);
+  const [queryEditPanelId, setQueryEditPanelId] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [selected, setSelected] = useState<Selected>(null);
   const [signedIn, setSignedIn] = useState(() => {
@@ -1133,7 +1145,6 @@ export function App() {
   // No panel-count cap: every open panel renders, and the page scrolls
   // so they can all be seen together.
   const shownPanels = visiblePanels;
-  const hiddenPanels = panels.filter((pn) => !pn.visible);
   const clickTarget = entityClickTargetOf(data.entityClickTarget);
   // Every panel's state is part of the saved layout: position, span,
   // height, and visibility live in the saved panels list, and the
@@ -1185,18 +1196,31 @@ export function App() {
     const next = [...panels];
     const [moved] = next.splice(idx, 1);
     if (moved) next.splice(swap, 0, moved);
+    const before = panels;
     persist(next);
+    if (moved)
+      pushActivity(`Moved panel “${moved.title}” ${dir < 0 ? "earlier" : "later"}`, { label: `moving panel “${moved.title}”`, run: () => persist(before) });
   };
-  const dockPanel = (draggedId: string, targetId: string) => {
+  const dockPanel = (draggedId: string, targetId: string, side: "left" | "right" = "left") => {
     if (draggedId === targetId) return;
-    const from = panels.findIndex((pn) => pn.id === draggedId);
-    const to = panels.findIndex((pn) => pn.id === targetId);
-    if (from < 0 || to < 0) return;
-    const next = [...panels];
-    const [moved] = next.splice(from, 1);
-    if (moved) next.splice(to, 0, moved);
+    const order = dockPanelOrder(
+      panels.map((pn) => pn.id),
+      draggedId,
+      targetId,
+      side,
+    );
+    const byId = new Map(panels.map((pn) => [pn.id, pn]));
+    const next = order.map((id) => byId.get(id)).filter((pn): pn is Panel => !!pn);
+    if (next.length !== panels.length) return;
+    const dragged = byId.get(draggedId);
+    const target = byId.get(targetId);
+    const before = panels;
     persist(next);
-    setNotice("Panel moved. The new position is saved.");
+    pushActivity(`Docked panel “${dragged?.title ?? "Panel"}” on the ${side} of “${target?.title ?? "the target panel"}”`, {
+      label: `docking panel “${dragged?.title ?? "Panel"}”`,
+      run: () => persist(before),
+    });
+    setNotice(`Panel docked — “${dragged?.title ?? "Panel"}” now sits on the ${side} of “${target?.title ?? "the target panel"}”. The new position is saved.`);
   };
   const openRecordPage = (kind: RecordKind, id: number) => {
     setLastOpened.mutate(`${kind}-${id}`);
@@ -1206,7 +1230,13 @@ export function App() {
     setSelected({ kind, id });
   };
   const persistTreeOpen = (open: boolean) => {
-    if (open !== data.dataTreeOpen) pushActivity(open ? "Data Tree dock shown" : "Data Tree dock hidden");
+    if (open !== data.dataTreeOpen)
+      pushActivity(open ? "Data Tree dock shown" : "Data Tree dock hidden", {
+        label: open ? "showing the Data Tree dock" : "hiding the Data Tree dock",
+        run: () => {
+          saveLayout.mutate({ panels, density: data.density, panelCount: data.panelCount, markCustomized: false, dataTreeOpen: !open });
+        },
+      });
     saveLayout.mutate({ panels, density: data.density, panelCount: data.panelCount, markCustomized: false, dataTreeOpen: open });
   };
   const persistTreeState = (state: DataTreeState) =>
@@ -1447,11 +1477,12 @@ export function App() {
       const panel: Panel = {
         ...makePanel("query"),
         title: view.name.slice(0, 80),
-        querySpec: { entity: view.entity, text: view.text, field: view.field, createdDaysAgo: view.createdDaysAgo, view: "list", group: "", sqlView: view.sqlView, related: view.related, savedView: view.name },
+        querySpec: { entity: view.entity, text: view.text, field: view.field, createdDaysAgo: view.createdDaysAgo, view: "list", group: "", sqlView: view.sqlView, related: view.related, savedView: view.name, conditions: (view.conditions ?? []).map((c) => ({ ...c })) },
       };
       persist([...base, panel], false);
     },
     openRelatedPanel: (kind) => openRelatedPanel(kind),
+    openAsPanel: (kind) => openEntityAsPanel(kind),
     openRecordWindow: (kind, id) => {
       // "Open views in panels" off: the record opens full-page, like
       // a browser window, and the panel layout stays as it was.
@@ -1621,7 +1652,10 @@ export function App() {
                 isDropTarget={dropId === panel.id && dragId !== panel.id}
                 onOpenRecord={openRecord}
                 onClose={() => {
-                  pushActivity(`Closed panel “${panel.title}”`);
+                  pushActivity(`Closed panel “${panel.title}”`, {
+                    label: `closing panel “${panel.title}”`,
+                    run: () => replacePanel(panel.id, (pn) => ({ ...pn, visible: true })),
+                  });
                   replacePanel(panel.id, (pn) => ({ ...pn, visible: false }));
                 }}
                 onMaximize={() => setMaximizedId(panel.id)}
@@ -1636,8 +1670,11 @@ export function App() {
                   next.splice(idx + 1, 0, copy);
                   persist(next);
                 }}
-                onHide={() => replacePanel(panel.id, (pn) => ({ ...pn, visible: false }))}
-                onDelete={() => persist(panels.filter((pn) => pn.id !== panel.id))}
+                onDelete={() => {
+                  const before = panels;
+                  pushActivity(`Deleted panel “${panel.title}”`, { label: `deleting panel “${panel.title}”`, run: () => persist(before) });
+                  persist(panels.filter((pn) => pn.id !== panel.id));
+                }}
                 onToggleTask={(itemIdx) =>
                   replacePanel(
                     panel.id,
@@ -1650,13 +1687,17 @@ export function App() {
                   replacePanel(pn.id, () => pn, false);
                 }}
                 onOpenRelatedPanel={(kind) => openRelatedPanel(kind)}
+                onOpenAsPanel={(kind) => openEntityAsPanel(kind)}
+                onEditQuery={
+                  panel.type === "query" || panel.type === "chart" || panel.type === "pie" ? () => setQueryEditPanelId(panel.id) : undefined
+                }
                 active={data.activePanelId === panel.id}
                 onActivate={() => setActivePanel(panel.id)}
                 onRefresh={() => invalidate()}
                 onDragStart={() => setDragId(panel.id)}
                 onDragEnter={() => setDropId(panel.id)}
-                onDrop={() => {
-                  if (dragId) dockPanel(dragId, panel.id);
+                onDrop={(side) => {
+                  if (dragId) dockPanel(dragId, panel.id, side);
                   setDragId(null);
                   setDropId(null);
                 }}
@@ -1839,12 +1880,26 @@ export function App() {
         replacePanel(qp.id, (pn) => ({
           ...pn,
           visible: true,
-          querySpec: { entity, text: "", field: "", createdDaysAgo: null, view: "list" as const, group: "", sqlView: "", related: "", savedView: "" },
+          querySpec: { entity, text: "", field: "", createdDaysAgo: null, view: "list" as const, group: "", sqlView: "", related: "", savedView: "", conditions: [] },
         }));
       } else {
-        persist([...panels, { ...makePanel("query"), title: "Query View", querySpec: { entity, text: "", field: "", createdDaysAgo: null, view: "list" as const, group: "", sqlView: "", related: "", savedView: "" } }], false);
+        persist([...panels, { ...makePanel("query"), title: "Query View", querySpec: { entity, text: "", field: "", createdDaysAgo: null, view: "list" as const, group: "", sqlView: "", related: "", savedView: "", conditions: [] } }], false);
       }
       requestAnimationFrame(() => document.getElementById("desktop")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+    },
+    showQueryInViewPanel: ({ kind, text, field, createdDaysAgo }) => {
+      const qp = panels.find((pn) => pn.type === "query");
+      if (qp) {
+        replacePanel(qp.id, (pn) => ({
+          ...pn,
+          visible: true,
+          querySpec: { entity: kind, text, field, createdDaysAgo, view: pn.querySpec?.view ?? "list", group: "", sqlView: "", related: "", savedView: "", conditions: [] },
+        }));
+      } else {
+        persist([...panels, { ...makePanel("query"), title: "Query View", querySpec: { entity: kind, text, field, createdDaysAgo, view: "list" as const, group: "", sqlView: "", related: "", savedView: "", conditions: [] } }], false);
+      }
+      requestAnimationFrame(() => document.getElementById("desktop")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+      return true;
     },
     // Deliver a query result as a panel in the layout: a query-type
     // panel carrying the declared query spec (entity, search text /
@@ -1882,7 +1937,7 @@ export function App() {
       const panel: Panel = {
         ...makePanel("query"),
         title,
-        querySpec: { entity: kind, text, field, createdDaysAgo, view: "list", group: "", sqlView: "", related: "", savedView: "" },
+        querySpec: { entity: kind, text, field, createdDaysAgo, view: "list", group: "", sqlView: "", related: "", savedView: "", conditions: [] },
       };
       persist([...base, panel], false);
       return true;
@@ -2053,12 +2108,21 @@ export function App() {
     },
   };
 
-  // Opening a related entity's panel from an entity-based panel mode
-  // (Lookup / Graph): the related entity arrives as a query panel in
-  // the layout — its own panel, stored with the layout like any other.
+  // Opening a related entity from an entity-based panel mode
+  // (Lookup / Graph): the related entity opens in the Query View
+  // panel — results stay inside the Query view; no extra result
+  // panel is spawned on the desktop.
   const openRelatedPanel = (kind: RecordKind) => {
+    askAgentActions.openQueryForEntity(kind);
+  };
+
+  // Load an entity as an extra panel on the dashboard — the
+  // click-through target for entities with no MVC link (they
+  // cannot open a form in a window): a new panel in this same
+  // window, alongside the current view, never replacing it.
+  const openEntityAsPanel = (kind: RecordKind) => {
     const label = SERVICE_MODEL.find((sv) => sv.kind === kind)?.label ?? kind;
-    askAgentActions.addQueryPanel({ kind, text: "", field: "", createdDaysAgo: null, title: `${label} — related panel`.slice(0, 80) });
+    askAgentActions.addQueryPanel({ kind, text: "", field: "", createdDaysAgo: null, title: `${label} — panel`.slice(0, 80) });
   };
 
   return (
@@ -2116,7 +2180,11 @@ export function App() {
             saveLayout.mutate({ panels, density, panelCount: data.panelCount, markCustomized: false });
           }}
           onLayoutMode={(layoutMode) => {
-            pushActivity(`Layout switched to ${layoutMode}`);
+            const prevMode = layoutModeOf(data.layoutMode);
+            pushActivity(`Layout switched to ${layoutMode}`, {
+              label: `switching the layout to ${layoutMode}`,
+              run: () => saveLayout.mutate({ panels, density: data.density, panelCount: data.panelCount, markCustomized: false, layoutMode: prevMode }),
+            });
             // Changing the view redraws ALL windows in the main panel
             // in the new arrangement: the dashboard panels, the form /
             // record windows, the Query panel, and the data window
@@ -2129,8 +2197,22 @@ export function App() {
           onOpenSettingsPanel={() => openSettingsPanel()}
           treeOpen={data.dataTreeOpen}
           onToggleTree={() => persistTreeOpen(!data.dataTreeOpen)}
+          supervisorOn={callerContextOf(data).supervisor}
+          supervisorToggleEnabled={demoSupervisorToggleEnabled() && data.deploymentMode === "demo"}
+          onToggleSupervisor={() => {
+            const next = !callerContextOf(data).supervisor;
+            setDemoSupervisorOverride(next);
+            pushActivity(`Supervisor mode ${next ? "on" : "off"} (demo testing toggle)`);
+            setSupervisorTick((t) => t + 1);
+          }}
           queryOpen={queryPanelOpen}
           onToggleQuery={() => toggleQueryPanel()}
+          onTogglePanelVisible={(id, visible) => {
+            const pn = panels.find((x) => x.id === id);
+            if (pn && !visible)
+              pushActivity(`Closed panel “${pn.title}”`, { label: `closing panel “${pn.title}”`, run: () => replacePanel(id, (x) => ({ ...x, visible: true })) });
+            replacePanel(id, (x) => ({ ...x, visible }));
+          }}
           onLookupOpen={(kind, id) => openRecord(kind, id)}
           windows={ws.windows}
           onCascadeWindows={() => workspaceActions.cascadeWindows()}
@@ -2147,34 +2229,15 @@ export function App() {
             requestAnimationFrame(() => document.getElementById("desktop")?.scrollIntoView({ behavior: "smooth", block: "start" }));
           }}
         />
-        {/* Slim title strip — the toolbar's buttons moved into the menu
-            bar above (View, Windows, Settings menus) and into Settings,
-            so the header costs one compact line and the page space goes
-            to the panels and the desktop. */}
+        {/* One slim line under the menu bar: the active template's
+            name (and Sign out on login copies). No buttons live here
+            — Customize is in the View menu and Settings is in the
+            Settings menu; the top stays clean. */}
         <div className="mx-auto flex max-w-[1560px] items-center gap-2 px-4 py-1.5 sm:px-6">
           <p className="min-w-0 flex-1 truncate text-sm">
             <span className="font-mono text-[11px] tracking-widest whitespace-nowrap text-[var(--dim)] uppercase">Active template · </span>
             <span className="font-display font-semibold">{data.activeTemplateName}</span>
           </p>
-          <span className="hidden font-mono text-[11px] whitespace-nowrap text-[var(--dim)] md:block">
-            {shownPanels.length} panels · {openWindows.length} window{openWindows.length === 1 ? "" : "s"} · {layoutModeOf(data.layoutMode)}
-          </span>
-          <button
-            type="button"
-            aria-pressed={customizing}
-            onClick={() => setCustomizing((v) => !v)}
-            className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium ${customizing ? "bg-[var(--accent)] text-[var(--on-accent)]" : "border border-[var(--border)] bg-[var(--surface)]"}`}
-          >
-            <LayoutGrid size={13} aria-hidden /> {customizing ? "Done" : "Customize"}
-          </button>
-          <button
-            type="button"
-            onClick={() => setSettingsOpen(true)}
-            aria-label="Open Settings"
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-xs font-medium"
-          >
-            <Settings size={13} aria-hidden /> Settings
-          </button>
           {data.deploymentMode === "login" && (
             <button
               type="button"
@@ -2192,11 +2255,6 @@ export function App() {
             </button>
           )}
         </div>
-        {customizing && (
-          <p className="mx-auto max-w-[1560px] px-4 pb-3 font-mono text-xs text-[var(--dim)] sm:px-6">
-            Use the arrows on a panel to move it, and the wide / tall toggles to resize it. Everything saves as you go.
-          </p>
-        )}
       </header>
 
       <main className="canvas-grid mx-auto max-w-[1560px] px-3 py-4 pb-safe sm:px-6 sm:py-5">
@@ -2236,7 +2294,7 @@ export function App() {
             </div>
           )}
           <div className="lg:flex lg:items-start lg:gap-4">
-            {data.dataTreeOpen ? (
+            {data.dataTreeOpen && (
               <DashboardTree
                 data={data}
                 onOpen={openRecord}
@@ -2247,61 +2305,119 @@ export function App() {
                   setAskOpen(true);
                 }}
               />
-            ) : (
-              // The Data Tree dock is hidden: a thin rail stays on the
-              // left — clicking it, or the View menu's Data Tree item,
-              // docks the tree again. The desktop works the same either way.
-              <aside aria-label="Data Tree dock (hidden)" className="mb-4 shrink-0 lg:mb-0 lg:w-12">
-                <button
-                  type="button"
-                  aria-label="Open Data Tree"
-                  aria-expanded={false}
-                  title="Open the Data Tree dock"
-                  onClick={() => persistTreeOpen(true)}
-                  className="bs-card flex w-full items-center gap-2 px-3 py-2.5 lg:flex-col lg:px-2 lg:py-3"
-                >
-                  <ListTree size={16} aria-hidden className="shrink-0 text-[var(--accent)]" />
-                  <span className="font-display text-sm font-semibold whitespace-nowrap lg:hidden">Data Tree</span>
-                  <ChevronRight size={15} aria-hidden className="text-[var(--dim)]" />
-                </button>
-              </aside>
+              // When the Data Tree is hidden it is hidden ENTIRELY —
+              // no rail or leftover strip. The View menu's Data Tree
+              // item toggles it back.
             )}
             <section id="desktop" data-testid="desktop" aria-label="Desktop" className="min-w-0 flex-1 rounded-2xl border border-[var(--border)] bg-[var(--surface-alt)]/40 p-3 sm:p-4" style={{ minHeight: 380 }}>
-              <div className="mb-3 flex flex-wrap items-center gap-2">
-                <h2 className="font-display text-base font-semibold">Desktop</h2>
-                <span className="font-mono text-[11px] text-[var(--dim)]">
-                  {shownPanels.length} panel{shownPanels.length === 1 ? "" : "s"} · {openWindows.filter((w) => !w.minimized).length} open form{openWindows.filter((w) => !w.minimized).length === 1 ? "" : "s"}
-                </span>
-                {hiddenPanels.length > 0 && (
-                  <span className="ml-auto flex flex-wrap items-center gap-1.5 text-xs">
-                    <span className="font-mono text-[var(--dim)]">Hidden:</span>
-                    {hiddenPanels.map((pn) => (
+              {/* No header strip on the Desktop: no title, no panel /
+                  window counts, no hidden-panel chips, no jump-to
+                  row — the Desktop just shows the panels and windows
+                  themselves. A panel is open or closed; closed
+                  panels reopen from the View menu / Settings. */}
+              {maximizedWindow && !maximizedWindow.minimized && data.dataTreeOpen ? (
+                <div role="dialog" aria-label={`${maximizedWindow.title} maximized — docked on the right, beside the Data Tree`}>
+                  <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
+                    <span className="font-display text-sm font-semibold">{maximizedWindow.title} — maximized</span>
+                    <span className="text-sm text-[var(--dim)]">Docked on the right — the Data Tree stays visible on the left.</span>
+                    <span className="ml-auto flex flex-wrap gap-2">
                       <button
-                        key={pn.id}
                         type="button"
-                        onClick={() => {
-                          pushActivity(`Reopened panel “${pn.title}”`);
-                          replacePanel(pn.id, (x) => ({ ...x, visible: true }));
-                        }}
-                        className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1"
+                        aria-label={`Restore ${maximizedWindow.title}`}
+                        onClick={() => workspaceActions.toggleMaximizeWindow(maximizedWindow.id)}
+                        className="inline-flex items-center gap-2 rounded-lg bg-[var(--accent)] px-3.5 py-2 text-sm font-medium text-[var(--on-accent)]"
                       >
-                        <Eye size={12} aria-hidden /> {pn.title}
+                        <Minimize size={15} aria-hidden /> Restore window
                       </button>
-                    ))}
-                  </span>
-                )}
-              </div>
-              {shownPanels.length > 1 && (
-                <nav aria-label="Open panels" className="mb-3 flex flex-wrap items-center gap-2">
-                  <span className="font-mono text-[11px] tracking-widest text-[var(--dim)] uppercase">Open panels · jump to</span>
-                  {shownPanels.map((pn) => (
-                    <button key={pn.id} type="button" aria-label={`Jump to panel ${pn.title}`} onClick={() => document.getElementById(`panel-${pn.id}`)?.scrollIntoView({ behavior: "smooth", block: "start" })} className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-sm">
-                      <span aria-hidden className="h-2 w-2 rounded-full" style={{ background: ACCENT_HEX[pn.accent] }} />
-                      {pn.title}
-                    </button>
-                  ))}
-                </nav>
-              )}
+                      <button
+                        type="button"
+                        aria-label={`Close ${maximizedWindow.title}`}
+                        title="Close — back to the dashboard"
+                        onClick={() => workspaceActions.closeWindow(maximizedWindow.id)}
+                        className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-[var(--dim)] hover:text-[var(--text)]"
+                      >
+                        <X size={14} aria-hidden /> Close
+                      </button>
+                    </span>
+                  </div>
+                  <WorkspaceWindow win={maximizedWindow} data={data} actions={workspaceActions} maximized />
+                </div>
+              ) : maximizedPanel && data.dataTreeOpen ? (
+                <div role="dialog" aria-label={`${maximizedPanel.title} maximized — docked on the right, beside the Data Tree`}>
+                  <div
+                    className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2"
+                    onDoubleClick={(e) => {
+                      if ((e.target as HTMLElement).closest("button")) return;
+                      setMaximizedId(null);
+                    }}
+                    title="Double-click to restore this panel to its place on the desktop"
+                  >
+                    <span aria-hidden className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: ACCENT_HEX[maximizedPanel.accent] }} />
+                    <span className="min-w-0">
+                      <span className="block truncate font-display text-sm leading-tight font-semibold">{maximizedPanel.title} — maximized</span>
+                      <span className="block text-xs text-[var(--dim)]">Docked on the right — the Data Tree stays visible on the left.</span>
+                    </span>
+                    {panelModeEntity(maximizedPanel) && (
+                      <span className="hidden items-center sm:flex">
+                        <PanelModeBar compact panel={maximizedPanel} onPanelChange={(pn) => replacePanel(pn.id, () => pn, false)} />
+                      </span>
+                    )}
+                    <span className="ml-auto flex shrink-0 flex-wrap gap-2">
+                      <button
+                        type="button"
+                        aria-label={`Export ${maximizedPanel.title}`}
+                        onClick={() => exportPanel(maximizedPanel, data)}
+                        className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2"
+                      >
+                        <Download size={15} aria-hidden />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Restore ${maximizedPanel.title}`}
+                        onClick={() => setMaximizedId(null)}
+                        className="inline-flex items-center gap-2 rounded-lg bg-[var(--accent)] px-3.5 py-2 text-sm font-medium text-[var(--on-accent)]"
+                      >
+                        <Minimize size={15} aria-hidden /> Restore
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Close ${maximizedPanel.title} maximized view`}
+                        title="Close the maximized view"
+                        onClick={() => setMaximizedId(null)}
+                        className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2"
+                      >
+                        <X size={15} aria-hidden />
+                      </button>
+                    </span>
+                  </div>
+                  <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 sm:p-7">
+                    <SupervisorMetaStrip panel={maximizedPanel} />
+                    <PanelBody
+                      panel={maximizedPanel}
+                      data={data}
+                      customizing={false}
+                      onOpenRecord={(kind, id) => {
+                        setMaximizedId(null);
+                        openRecord(kind, id);
+                      }}
+                      onToggleTask={(itemIdx) =>
+                        replacePanel(
+                          maximizedPanel.id,
+                          (pn) => ({ ...pn, items: pn.items.map((it, i) => (i === itemIdx ? { ...it, done: !it.done } : it)) }),
+                          false,
+                        )
+                      }
+                      onPanelChange={(pn) => {
+                        if (pn.mode !== maximizedPanel.mode) pushActivity(`Panel “${maximizedPanel.title}” switched to ${panelModeLabel(pn)} mode`);
+                        replacePanel(pn.id, () => pn, false);
+                      }}
+                      onOpenRelatedPanel={(kind) => openRelatedPanel(kind)}
+                      onOpenAsPanel={(kind) => openEntityAsPanel(kind)}
+                    />
+                  </div>
+                </div>
+              ) : (
+              <>
               {isOverlap ? (
                 <div className="relative" style={{ height: overlapHeight }} data-overlap-desktop="true">
                   {shownPanels.map((panel, i) => renderPanelCard(panel, i))}
@@ -2312,7 +2428,56 @@ export function App() {
                     ))}
                 </div>
               ) : (
-                <div className={activeLayoutMode === "stacked" ? "grid grid-cols-1 gap-4" : "grid grid-cols-1 gap-4 md:grid-cols-2 2xl:grid-cols-3"}>
+                <div
+                  className={activeLayoutMode === "stacked" ? "grid grid-cols-1 gap-4" : "grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4"}
+                  onDragOver={(e) => {
+                    if (dragId) e.preventDefault();
+                  }}
+                  onDrop={(e) => {
+                    // Row-aware edge auto-dock: dropping a dragged
+                    // panel near the LEFT or RIGHT edge of a ROW
+                    // docks it at that end of that row (not just the
+                    // screen's outer edges). Rows are read from the
+                    // rendered panels' positions, so a second-row
+                    // drop docks within the second row.
+                    if (!dragId) return;
+                    e.preventDefault();
+                    const grid = e.currentTarget;
+                    const els = shownPanels
+                      .map((pn) => grid.querySelector<HTMLElement>(`#panel-${CSS.escape(pn.id)}`))
+                      .filter((el): el is HTMLElement => el != null);
+                    const rows = new Map<number, HTMLElement[]>();
+                    for (const el of els) {
+                      const key = Math.round(el.offsetTop / 10);
+                      rows.set(key, [...(rows.get(key) ?? []), el]);
+                    }
+                    const gridRect = grid.getBoundingClientRect();
+                    const y = e.clientY - gridRect.top + grid.scrollTop;
+                    let row: HTMLElement[] | undefined;
+                    for (const elsInRow of rows.values()) {
+                      const first = elsInRow[0]!;
+                      if (y >= first.offsetTop - 12 && y <= first.offsetTop + first.offsetHeight + 12) {
+                        row = elsInRow;
+                        break;
+                      }
+                    }
+                    if (!row || row.length === 0) row = els.length ? [els[els.length - 1]!] : undefined;
+                    if (row && row.length > 0) {
+                      const firstEl = row[0]!;
+                      const lastEl = row[row.length - 1]!;
+                      const x = e.clientX - gridRect.left;
+                      if (x <= firstEl.offsetLeft + 72) {
+                        const targetId = firstEl.id.replace(/^panel-/, "");
+                        dockPanel(dragId, targetId, "left");
+                      } else if (x >= lastEl.offsetLeft + lastEl.offsetWidth - 72) {
+                        const targetId = lastEl.id.replace(/^panel-/, "");
+                        dockPanel(dragId, targetId, "right");
+                      }
+                    }
+                    setDragId(null);
+                    setDropId(null);
+                  }}
+                >
                   {shownPanels.map((panel, i) => renderPanelCard(panel, i))}
                 </div>
               )}
@@ -2339,6 +2504,8 @@ export function App() {
                     <Plus size={16} aria-hidden /> Add panel
                   </button>
                 </div>
+              )}
+              </>
               )}
             </section>
           </div>
@@ -2371,7 +2538,7 @@ export function App() {
         )}
       </main>
 
-      {maximizedWindow && !maximizedWindow.minimized && (
+      {maximizedWindow && !maximizedWindow.minimized && !data.dataTreeOpen && (
         <div className="fixed inset-0 z-[80] overflow-y-auto bg-[var(--bg)] pt-safe" role="dialog" aria-modal="true" aria-label={`${maximizedWindow.title} maximized`}>
           <div className="mx-auto max-w-[1560px] px-4 py-4 sm:px-6">
             <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
@@ -2425,13 +2592,17 @@ export function App() {
         </Sheet>
       )}
 
-      {maximizedPanel && (
+      {maximizedPanel && !data.dataTreeOpen && (
         <div className="fixed inset-0 z-50 bg-[var(--bg)]" role="dialog" aria-modal="true" aria-label={`${maximizedPanel.title} maximized`}>
           {/* Floating title + controls: overlaid at the top, staying fixed
               and visible while the maximized content scrolls underneath. */}
           <div className="pointer-events-none absolute inset-x-0 top-0 z-20 pt-safe">
             <div className="mx-auto flex w-full max-w-7xl items-start gap-2 px-4 py-3 sm:px-6">
-              <div className="pointer-events-auto flex min-w-0 items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 shadow-md">
+              <div
+                className="pointer-events-auto flex min-w-0 items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 shadow-md"
+                onDoubleClick={() => setMaximizedId(null)}
+                title="Double-click to restore this panel to its place on the desktop"
+              >
                 <span aria-hidden className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: ACCENT_HEX[maximizedPanel.accent] }} />
                 <div className="min-w-0">
                   <h2 className="truncate font-display text-lg leading-tight font-semibold">{maximizedPanel.title}</h2>
@@ -2495,6 +2666,7 @@ export function App() {
                     replacePanel(pn.id, () => pn, false);
                   }}
                   onOpenRelatedPanel={(kind) => openRelatedPanel(kind)}
+                  onOpenAsPanel={(kind) => openEntityAsPanel(kind)}
                 />
               </div>
             </div>
@@ -2512,6 +2684,29 @@ export function App() {
           }}
         />
       )}
+
+      {queryEditPanelId &&
+        (() => {
+          const qp = panels.find((pn) => pn.id === queryEditPanelId);
+          if (!qp) return null;
+          return (
+            <PanelQueryDialog
+              panel={qp}
+              data={data}
+              onClose={() => setQueryEditPanelId(null)}
+              onSave={(spec) => {
+                const prevSpec = qp.querySpec;
+                const prevEntity = qp.entity;
+                replacePanel(qp.id, (pn) => ({ ...pn, querySpec: spec, entity: spec.entity === "transaction" ? "transactions" : spec.entity }));
+                pushActivity(`Panel “${qp.title}” query updated from its query builder`, {
+                  label: `the query update for panel “${qp.title}”`,
+                  run: () => replacePanel(qp.id, (pn) => ({ ...pn, querySpec: prevSpec, entity: prevEntity })),
+                });
+                setQueryEditPanelId(null);
+              }}
+            />
+          );
+        })()}
 
       {askOpen ? (
         <AskPanel
@@ -2560,19 +2755,25 @@ interface PanelCardProps {
   onToggleWidth: () => void;
   onToggleHeight: () => void;
   onDuplicate: () => void;
-  onHide: () => void;
   onDelete: () => void;
   onToggleTask: (idx: number) => void;
   onPanelChange?: (panel: Panel) => void;
   onOpenRelatedPanel?: (kind: RecordKind) => void;
+  onOpenAsPanel?: (kind: RecordKind) => void;
   /** Per-panel refresh: reload this panel's content (refetch + remount). */
   onRefresh?: () => void;
+  /** Open the query builder for THIS panel's query: the panel is
+   * bound to the query built there, and updates from the edited
+   * query. Offered on query-bound panels (query / chart / pie). */
+  onEditQuery?: () => void;
   /** The one active panel — recorded in the settings and restored as active on load. */
   active?: boolean;
   onActivate?: () => void;
   onDragStart: () => void;
   onDragEnter: () => void;
-  onDrop: () => void;
+  /** Drop on this panel: the side of the panel the pointer was
+   * over — the dragged panel docks on that side of this one. */
+  onDrop: (side: "left" | "right") => void;
   onDragEnd: () => void;
   /** Overlap layout: the panel floats on the desktop at this geometry
    * (from its saved posX/posY/winWidth/winHeight, cascaded when not
@@ -2659,11 +2860,17 @@ function PanelCard(props: PanelCardProps) {
     <article
       id={`panel-${panel.id}`}
       aria-label={panel.title}
-      draggable={customizing}
-      onDragStart={props.onDragStart}
       onDragEnter={props.onDragEnter}
       onDragOver={(e) => e.preventDefault()}
-      onDrop={props.onDrop}
+      onDrop={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        // Dock on the side of this panel the pointer is over:
+        // left half docks the dragged panel before this one,
+        // right half after it.
+        const rect = e.currentTarget.getBoundingClientRect();
+        props.onDrop(e.clientX - rect.left < rect.width / 2 ? "left" : "right");
+      }}
       onDragEnd={props.onDragEnd}
       onPointerDownCapture={() => {
         props.onActivate?.();
@@ -2678,8 +2885,26 @@ function PanelCard(props: PanelCardProps) {
       <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start gap-2 p-2.5">
         <div
           onPointerDown={props.overlap ? startTitleDrag : undefined}
-          title={props.overlap ? "Drag to move this panel on the desktop" : undefined}
-          className={`pointer-events-auto flex min-w-0 items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 shadow-md ${props.overlap ? "cursor-grab touch-none select-none" : ""}`}
+          onDoubleClick={() => props.onMaximize()}
+          draggable={!props.overlap}
+          onDragStart={
+            props.overlap
+              ? undefined
+              : (e) => {
+                  e.dataTransfer.effectAllowed = "move";
+                  try {
+                    e.dataTransfer.setData("text/plain", panel.id);
+                  } catch {
+                    // some browsers restrict setData — the drag
+                    // state below still carries the panel id.
+                  }
+                  props.onDragStart();
+                }
+          }
+          onDragEnd={props.onDragEnd}
+          title={props.overlap ? "Drag to move this panel on the desktop" : "Drag to move this panel — drop it on the left or right half of another panel to dock it there"}
+          aria-label={`Drag handle for panel ${panel.title}`}
+          className={`pointer-events-auto flex min-w-0 items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 shadow-md ${props.overlap ? "cursor-grab touch-none select-none" : "cursor-grab"}`}
         >
           <span aria-hidden className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: accent }} />
           <div className="min-w-0">
@@ -2701,6 +2926,17 @@ function PanelCard(props: PanelCardProps) {
           >
             <Expand size={15} aria-hidden />
           </button>
+          {props.onEditQuery && (
+            <button
+              type="button"
+              aria-label={`Edit query for ${panel.title}`}
+              title="Edit query — open the query builder for this panel"
+              onClick={props.onEditQuery}
+              className={chipCls}
+            >
+              <Pencil size={15} aria-hidden />
+            </button>
+          )}
           <button
             type="button"
             aria-label={`Refresh panel ${panel.title}`}
@@ -2736,7 +2972,7 @@ function PanelCard(props: PanelCardProps) {
 
       <div className={props.overlap ? `min-h-0 flex-1 overflow-y-auto pt-20 ${bodyPad}` : `overflow-y-auto pt-20 ${bodyPad} ${panel.height === "tall" ? "max-h-[38rem]" : "max-h-[26rem]"}`}>
         <SupervisorMetaStrip panel={panel} />
-        <PanelBody key={`refresh-${refreshNonce}`} panel={panel} data={data} customizing={customizing} onOpenRecord={props.onOpenRecord} onToggleTask={props.onToggleTask} onPanelChange={props.onPanelChange} onOpenRelatedPanel={props.onOpenRelatedPanel} />
+        <PanelBody key={`refresh-${refreshNonce}`} panel={panel} data={data} customizing={customizing} onOpenRecord={props.onOpenRecord} onToggleTask={props.onToggleTask} onPanelChange={props.onPanelChange} onOpenRelatedPanel={props.onOpenRelatedPanel} onOpenAsPanel={props.onOpenAsPanel} />
       </div>
 
       {props.overlap && (
@@ -2771,9 +3007,6 @@ function PanelCard(props: PanelCardProps) {
           </ToolBtn>
           <ToolBtn label={`Duplicate ${panel.title}`} onClick={props.onDuplicate}>
             <Copy size={15} aria-hidden />
-          </ToolBtn>
-          <ToolBtn label={`Hide ${panel.title}`} onClick={props.onHide}>
-            <EyeOff size={15} aria-hidden />
           </ToolBtn>
           <ToolBtn label={`Delete ${panel.title}`} onClick={props.onDelete}>
             <Trash2 size={15} aria-hidden />
@@ -2889,6 +3122,16 @@ function queryHitsFor(data: Data, spec: QuerySpec, caller: CallerContext = calle
   if (spec.createdDaysAgo != null && spec.text.trim()) {
     const t = spec.text.trim().toLowerCase();
     hits = hits.filter((h) => `${h.title} ${h.subtitle}`.toLowerCase().includes(t));
+  }
+  // Query-builder conditions: every condition must match the
+  // record's declared field values (AND semantics).
+  const conditions = (spec.conditions ?? []).filter((c) => c.field);
+  if (conditions.length > 0) {
+    const rowsById = new Map(panelModeRows(spec.entity, data).map((r) => [r.id, r]));
+    hits = hits.filter((h) => {
+      const row = rowsById.get(h.id);
+      return row != null && applyQueryConditions([row], conditions).length === 1;
+    });
   }
   return hits;
 }
@@ -3166,7 +3409,7 @@ function QueryResultPanel({
   onOpenRecord: (kind: RecordKind, id: number) => void;
   onPanelChange?: (panel: Panel) => void;
 }) {
-  const spec: QuerySpec = panel.querySpec ?? { entity: "master", text: "", field: "", createdDaysAgo: null, view: "list", group: "", sqlView: "", related: "", savedView: "" };
+  const spec: QuerySpec = panel.querySpec ?? { entity: "master", text: "", field: "", createdDaysAgo: null, view: "list", group: "", sqlView: "", related: "", savedView: "", conditions: [] };
   // With a change handler the saved spec is the source of truth; without
   // one (a panel hosted in a workspace view) the toggle still works for
   // the session from local state.
@@ -3311,7 +3554,16 @@ function QueryResultPanel({
                   <button
                     type="button"
                     className="flex w-full items-center gap-2 rounded px-1 py-0.5 text-left text-sm hover:bg-[var(--surface-alt)]"
-                    onClick={() => apply({ view: "list", group: s.label })}
+                    onClick={() => {
+                      // Click-through, record-first: when the group
+                      // is a single record, open that record (its
+                      // form) directly; otherwise fall back to the
+                      // group's records in this panel's list (the
+                      // search screen for the group).
+                      const groupHits = hits.filter((h) => queryGroupOf(data, spec, h) === s.label);
+                      if (groupHits.length === 1) onOpenRecord(groupHits[0]!.kind, groupHits[0]!.id);
+                      else apply({ view: "list", group: s.label });
+                    }}
                     aria-label={`Show the ${s.label} records in the list`}
                   >
                     <span aria-hidden className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: PIE_COLORS[i % PIE_COLORS.length] }} />
@@ -3928,6 +4180,7 @@ function PanelBody({
   onToggleTask,
   onPanelChange,
   onOpenRelatedPanel,
+  onOpenAsPanel,
 }: {
   panel: Panel;
   data: Data;
@@ -3936,6 +4189,9 @@ function PanelBody({
   onToggleTask: (idx: number) => void;
   onPanelChange?: (panel: Panel) => void;
   onOpenRelatedPanel?: (kind: RecordKind) => void;
+  /** Load an entity as an extra panel on the dashboard — the
+   * click-through fallback for entities with no MVC link. */
+  onOpenAsPanel?: (kind: RecordKind) => void;
 }) {
   const NATURAL: Partial<Record<PanelType, RecordKind>> = { master: "master", transactions: "transaction", activity: "activity" };
   const fromEntity = (e: EntityKind): RecordKind | undefined => (e === "none" ? undefined : e === "transactions" ? "transaction" : e);
@@ -3943,7 +4199,7 @@ function PanelBody({
     panel.type === "query" ? undefined : panel.entity !== "none" ? fromEntity(panel.entity) : NATURAL[panel.type];
   if (!modeEntity) {
     return (
-      <PanelViewContent panel={panel} data={data} customizing={customizing} onOpenRecord={onOpenRecord} onToggleTask={onToggleTask} onPanelChange={onPanelChange} />
+      <PanelViewContent panel={panel} data={data} customizing={customizing} onOpenRecord={onOpenRecord} onToggleTask={onToggleTask} onPanelChange={onPanelChange} onOpenSearch={onOpenRelatedPanel} onOpenAsPanel={onOpenAsPanel} />
     );
   }
   if (panel.mode === "lookup" || panel.mode === "graph" || panel.mode === "search") {
@@ -3997,7 +4253,7 @@ function PanelBody({
   return (
     <div>
       <PanelModeBar panel={panel} onPanelChange={onPanelChange} />
-      <PanelViewContent panel={panel} data={data} customizing={customizing} onOpenRecord={onOpenRecord} onToggleTask={onToggleTask} onPanelChange={onPanelChange} />
+      <PanelViewContent panel={panel} data={data} customizing={customizing} onOpenRecord={onOpenRecord} onToggleTask={onToggleTask} onPanelChange={onPanelChange} onOpenSearch={onOpenRelatedPanel} onOpenAsPanel={onOpenAsPanel} />
     </div>
   );
 }
@@ -4009,6 +4265,8 @@ function PanelViewContent({
   onOpenRecord,
   onToggleTask,
   onPanelChange,
+  onOpenSearch,
+  onOpenAsPanel,
 }: {
   panel: Panel;
   data: Data;
@@ -4016,6 +4274,15 @@ function PanelViewContent({
   onOpenRecord: (kind: RecordKind, id: number) => void;
   onToggleTask: (idx: number) => void;
   onPanelChange?: (panel: Panel) => void;
+  /** Chart click-through fallback: when a chart item does not map
+   * to a single record, show the search screen (Query View) for
+   * that entity instead. */
+  onOpenSearch?: (kind: RecordKind) => void;
+  /** Chart click-through for an entity with NO MVC link (a
+   * table-only / SQL entity): it cannot open a form in a window,
+   * so the target loads in the same window as an extra panel on
+   * the dashboard — never a replacement of the current view. */
+  onOpenAsPanel?: (kind: RecordKind) => void;
 }) {
   const lastKey = data.lastOpenedKey;
   const rowCls = (key: string) =>
@@ -4160,8 +4427,41 @@ function PanelViewContent({
       );
 
     case "pie": {
-      const segments = apiPieSegments(data, panel.entity === "none" ? "master" : panel.entity);
+      // A query-bound pie charts its query's results (grouped); an
+      // entity-bound pie charts the entity's live breakdown.
+      const spec = panel.querySpec;
+      const ent: EntityKind = spec ? (spec.entity === "transaction" ? "transactions" : spec.entity) : panel.entity === "none" ? "master" : panel.entity;
+      const specHits = spec ? queryHitsFor(data, spec) : null;
+      const segments = spec && specHits ? queryChartSegments(data, spec, specHits) : apiPieSegments(data, ent);
       const total = segments.reduce((s, x) => s + x.value, 0) || 1;
+      // Click-through, record-first: a segment that maps to one
+      // record opens that record (its form); anything else falls
+      // back to the search screen (Query View) for the entity.
+      // Exception: an entity with NO MVC link (table-only / SQL)
+      // cannot open a form in a window — its target loads in the
+      // same window as an extra panel on the dashboard instead.
+      const openSegment = (label: string) => {
+        const kindOf = (e: EntityKind): RecordKind => (e === "transactions" ? "transaction" : e === "none" ? "master" : e);
+        if (SERVICE_MODEL.find((m) => m.kind === kindOf(ent))?.tableOnly) return onOpenAsPanel?.(kindOf(ent));
+        if (spec && specHits) {
+          const groupHits = specHits.filter((h) => queryGroupOf(data, spec, h) === label);
+          if (groupHits.length === 1) return onOpenRecord(groupHits[0]!.kind, groupHits[0]!.id);
+          return onOpenSearch?.(spec.entity);
+        }
+        if (ent === "master" || ent === "linked") {
+          const m = data.masterRecords.find((x) => x.name.replace(/^Master:\s*/, "") === label);
+          if (m) return onOpenRecord("master", m.id);
+        }
+        if (ent === "transactions") {
+          const t = data.transactions.find((x) => (x.status || "No status") === label);
+          if (t) return onOpenRecord("transaction", t.id);
+        }
+        if (ent === "activity") {
+          const a = data.activity.find((x) => (x.timeLabel || "Untimed") === label);
+          if (a) return onOpenRecord("activity", a.id);
+        }
+        onOpenSearch?.(kindOf(ent));
+      };
       return (
         <div>
           {panel.body && <p className="mb-2 text-sm text-[var(--dim)]">{panel.body}</p>}
@@ -4171,7 +4471,19 @@ function PanelViewContent({
             <>
               <div className="flex justify-center">
                 <PieChart width={264} height={176}>
-                  <Pie data={segments} dataKey="value" nameKey="label" innerRadius={42} outerRadius={68} paddingAngle={2} strokeWidth={0} isAnimationActive={false}>
+                  <Pie
+                    data={segments}
+                    dataKey="value"
+                    nameKey="label"
+                    innerRadius={42}
+                    outerRadius={68}
+                    paddingAngle={2}
+                    strokeWidth={0}
+                    isAnimationActive={false}
+                    onClick={(d: { name?: string }) => {
+                      if (d?.name) openSegment(d.name);
+                    }}
+                  >
                     {segments.map((s, i) => (
                       <Cell key={s.label} fill={PIE_COLORS[i % PIE_COLORS.length]} />
                     ))}
@@ -4181,10 +4493,17 @@ function PanelViewContent({
               </div>
               <ul className="mt-1 space-y-1">
                 {segments.map((s, i) => (
-                  <li key={s.label} className="flex items-center gap-2 text-sm">
-                    <span aria-hidden className="h-2.5 w-2.5 rounded-sm" style={{ background: PIE_COLORS[i % PIE_COLORS.length] }} />
-                    <span className="flex-1">{s.label}</span>
-                    <span className="font-mono text-xs text-[var(--dim)]">{s.value} · {Math.round((s.value / total) * 100)}%</span>
+                  <li key={s.label}>
+                    <button
+                      type="button"
+                      onClick={() => openSegment(s.label)}
+                      aria-label={`Open ${s.label}`}
+                      className="flex w-full items-center gap-2 rounded px-1 py-0.5 text-left text-sm hover:bg-[var(--surface-alt)]"
+                    >
+                      <span aria-hidden className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: PIE_COLORS[i % PIE_COLORS.length] }} />
+                      <span className="flex-1">{s.label}</span>
+                      <span className="font-mono text-xs text-[var(--dim)]">{s.value} · {Math.round((s.value / total) * 100)}%</span>
+                    </button>
                   </li>
                 ))}
               </ul>
@@ -4195,18 +4514,57 @@ function PanelViewContent({
     }
 
     case "chart": {
-      const values = entityBarValues(data, panel.entity) ?? panel.values;
+      const spec = panel.querySpec;
+      const ent: EntityKind = spec ? (spec.entity === "transaction" ? "transactions" : spec.entity) : panel.entity;
+      const specHits = spec ? queryHitsFor(data, spec) : null;
+      // Points carry their click-through target: the record the bar
+      // maps to (record-first), or null → the search screen for the
+      // entity (the fallback when a bar is a group, or the panel's
+      // own static values).
+      const points: { label: string; value: number; hit: LookupHit | null }[] = spec
+        ? queryChartSegments(data, spec, specHits ?? []).map((s) => {
+            const groupHits = (specHits ?? []).filter((h) => queryGroupOf(data, spec, h) === s.label);
+            return { label: s.label, value: s.value, hit: groupHits.length === 1 ? groupHits[0]! : null };
+          })
+        : (entityBarValues(data, ent) ?? panel.values).map((v, i) => {
+            let hit: LookupHit | null = null;
+            if (ent === "master" || ent === "linked") {
+              const m = data.masterRecords[i];
+              if (m) hit = { kind: "master", id: m.id, title: m.name, subtitle: m.meta, badge: "" };
+            } else if (ent === "transactions") {
+              const t = data.transactions[i];
+              if (t) hit = { kind: "transaction", id: t.id, title: t.label, subtitle: t.dateLabel, badge: t.amount };
+            }
+            return { label: hit?.title ?? `Item ${i + 1}`, value: v, hit };
+          });
+      const values = points.map((pt) => pt.value);
       const max = Math.max(...values, 1);
+      const openPoint = (pt: { label: string; hit: LookupHit | null }) => {
+        const kindOf = ent === "transactions" ? "transaction" : ent === "none" ? "master" : ent;
+        // No MVC link (table-only / SQL entity): the target loads
+        // as an extra panel on the dashboard, in this same window.
+        if (SERVICE_MODEL.find((m) => m.kind === kindOf)?.tableOnly) return onOpenAsPanel?.(kindOf);
+        if (pt.hit) return onOpenRecord(pt.hit.kind, pt.hit.id);
+        onOpenSearch?.(kindOf);
+      };
       return (
         <div>
           {panel.body && <p className="mb-3 text-sm text-[var(--dim)]">{panel.body}</p>}
-          {values.length === 0 ? (
+          {points.length === 0 ? (
             <p className="text-sm text-[var(--dim)]">No data for this panel's entity yet.</p>
           ) : (
             <>
-              <div className="flex h-36 items-end gap-1.5" role="img" aria-label={`Bar chart with values ${values.join(", ")}`}>
-                {values.map((v, i) => (
-                  <div key={i} className="flex-1 rounded-t-md" style={{ height: `${Math.max(4, (v / max) * 100)}%`, background: ACCENT_HEX[panel.accent] }} title={`${v}`} />
+              <div className="flex h-36 items-end gap-1.5" role="group" aria-label={`Bar chart: ${points.map((pt) => `${pt.label} ${pt.value}`).join(", ")}`}>
+                {points.map((pt, i) => (
+                  <button
+                    key={i}
+                    type="button"
+                    onClick={() => openPoint(pt)}
+                    aria-label={`Open ${pt.label}`}
+                    title={`${pt.label}: ${pt.value}`}
+                    className="flex-1 cursor-pointer rounded-t-md"
+                    style={{ height: `${Math.max(4, (pt.value / max) * 100)}%`, background: ACCENT_HEX[panel.accent] }}
+                  />
                 ))}
               </div>
               <div className="mt-2 flex justify-between font-mono text-[11px] text-[var(--dim)]">
@@ -6829,7 +7187,7 @@ function DashboardTree({
   };
 
   return (
-    <aside aria-label="Data Tree dock" className={stacked ? "mb-4 shrink-0" : "mb-4 shrink-0 lg:mb-0 lg:w-64 xl:w-72"}>
+    <aside aria-label="Data Tree dock" className={stacked ? "mb-4 shrink-0" : "mb-4 shrink-0 self-start lg:sticky lg:top-[4.25rem] lg:mb-0 lg:w-64 xl:w-72"}>
       <div className="bs-card overflow-hidden">
         <div className="flex items-center gap-1.5 border-b border-[var(--border)] px-2.5 py-2">
           <ListTree size={16} aria-hidden className="shrink-0 text-[var(--accent)]" />
@@ -6848,8 +7206,21 @@ function DashboardTree({
           </span>
         </div>
         {supervisorOn && <p className="border-b border-[var(--border)] px-3 py-1.5 font-mono text-[11px] text-[var(--dim)]">Supervisor mode — all entities &amp; relations shown</p>}
-        <div className="max-h-[34rem] overflow-y-auto p-2">{tree}</div>
-        {onAskSubmit && <AskDockPrompt data={data} onAskSubmit={onAskSubmit} />}
+        {stacked ? (
+          <>
+            <div className="max-h-[34rem] overflow-y-auto p-2">{tree}</div>
+            {onAskSubmit && <AskDockPrompt data={data} onAskSubmit={onAskSubmit} />}
+          </>
+        ) : (
+          // The whole dock content — tree AND the Ask prompt /
+          // activity feed at its foot — scrolls as one region when
+          // it exceeds the dock's height: the dock is capped to the
+          // viewport (sticky) and this region scrolls inside it.
+          <div className="max-h-[calc(100dvh-10rem)] overflow-y-auto">
+            <div className="p-2">{tree}</div>
+            {onAskSubmit && <AskDockPrompt data={data} onAskSubmit={onAskSubmit} />}
+          </div>
+        )}
       </div>
       {maximized && (
         <div className="fixed inset-0 z-50 bg-[var(--bg)]" role="dialog" aria-modal="true" aria-label="Data Tree maximized">
@@ -6970,7 +7341,9 @@ function DeclaredFieldControl({
       )}
     </span>
   );
-  const help = field.helpText ? <span className="mt-1 block text-xs text-[var(--dim)]">{field.helpText}</span> : null;
+  // Field help text / annotations (helpText, width notes, …) stay in
+  // the declaration as metadata — they drive layout, they are NOT
+  // rendered as notes in the form. Fields render cleanly.
 
   if (field.type === "checkbox") {
     return (
@@ -6992,7 +7365,6 @@ function DeclaredFieldControl({
             </button>
           )}
         </label>
-        {help}
       </div>
     );
   }
@@ -7014,7 +7386,6 @@ function DeclaredFieldControl({
             </button>
           ))}
         </div>
-        {help}
       </div>
     );
   }
@@ -7030,7 +7401,6 @@ function DeclaredFieldControl({
             <option key={opt} value={opt}>{opt}</option>
           ))}
         </select>
-        {help}
       </div>
     );
   }
@@ -7047,10 +7417,6 @@ function DeclaredFieldControl({
           value={value}
           onChange={(e) => onChange(e.target.value)}
         />
-        <span className="mt-1 flex items-baseline justify-between gap-2">
-          {field.helpText ? <span className="text-xs text-[var(--dim)]">{field.helpText}</span> : <span />}
-          <span className="font-mono text-[11px] text-[var(--dim)]">{value.length} characters</span>
-        </span>
       </div>
     );
   }
@@ -7066,7 +7432,6 @@ function DeclaredFieldControl({
         value={value}
         onChange={(e) => onChange(e.target.value)}
       />
-      {help}
     </div>
   );
 }
@@ -7138,6 +7503,11 @@ function DemoFormScreen({
   // runs the entity controller's Lookup over the records' full values
   // (core columns + extended-profile fields read back out of detail).
   const [searchOpen, setSearchOpen] = useState(true);
+  // Set when a record was loaded from this form's search panel: the
+  // form then offers "Back to search panel", which returns to that
+  // same search panel in this same form (same state — nothing was
+  // navigated away from).
+  const [cameFromSearch, setCameFromSearch] = useState(false);
   const [searchVals, setSearchVals] = useState<Record<string, string>>({});
   const [searchDeleteId, setSearchDeleteId] = useState<number | null>(null);
   const fullRecords: { id: number; title: string; values: Record<string, string> }[] = records.map((r) => {
@@ -7317,19 +7687,15 @@ function DemoFormScreen({
         save.mutate();
       }}
     >
-      <div className="mb-1 flex flex-wrap items-baseline gap-x-3">
+      <div className="mb-3 flex flex-wrap items-baseline gap-x-3">
         <h3 className="font-display text-base font-semibold">
           {isExample ? "Example form — try the interface" : <>{action === "create" ? "Add" : "Modify"} {entity === "master" ? "master record" : entity}</>}
         </h3>
-        <span className="font-mono text-[11px] text-[var(--dim)]">
-          {meta?.screen} · {isExample ? "preview only" : `submits to ${meta?.action}`} — {meta?.route}
-        </span>
       </div>
-      <p className="mb-3 text-sm text-[var(--dim)]">
-        {isExample
-          ? "Every field type and feature the portal's forms support, in one form: sections, two-column rows, required fields, dropdowns, radio pills, toggles, date and number pickers. Fill it in and submit — you'll see a summary of exactly what was entered. Nothing is saved. Add your own fields with the builder below the form."
-          : `An MVC form page hosted in the layout, wired through the controller layer${entity === "transaction" ? " — the transaction table, related to the master table." : " — the demo table."} The panel renders it fresh from its declaration every time — the form is not attached to the MVC view; both render from the same declared metadata, so a field or class added to the declaration appears here on its own. Its fields: the record's own columns first, then the extended-profile fields, which are stored with the record's detail. The form element carries the MVC view's declared CSS classes (${meta?.formClass ?? "mvc-form"}), so the host stylesheet styles it here as in the view. Search from the panel below, then add, modify, or delete — all in this one form.${action === "edit" ? " Edit and save here, or delete the record from this same form." : ""}`}
-      </p>
+      {/* No explanatory notes in the form: the declared metadata
+          (screen, route, field help, widths) still drives the
+          rendering, it just isn't printed as text — the form shows
+          its fields, cleanly. */}
 
       <div className="mb-4" role="group" aria-label="Form progress">
         <div className="flex items-baseline justify-between gap-2">
@@ -7356,12 +7722,9 @@ function DemoFormScreen({
       </div>
 
       {!isExample && meta?.searchPanel && (
-        <section aria-label={`Search panel for ${entity} records`} className="mvc-search-panel mb-4 rounded-xl border border-[var(--border)] bg-[var(--surface-alt)]/60 p-3.5">
+        <section id={`${idPrefix}-search-panel`} aria-label={`Search panel for ${entity} records`} className="mvc-search-panel mb-4 scroll-mt-24 rounded-xl border border-[var(--border)] bg-[var(--surface-alt)]/60 p-3.5">
           <div className="flex flex-wrap items-center gap-2">
             <h4 className="font-display text-sm font-semibold">Search {entity === "master" ? "master records" : entity === "linked" ? "linked records" : entity === "transaction" ? "transactions" : "activity entries"}</h4>
-            <span className="font-mono text-[11px] text-[var(--dim)]">
-              generated from this form's {declaredFields.length} declared fields · runs {SERVICE_MODEL.find((m) => m.kind === entity)?.controller ?? "the entity controller"}.Lookup
-            </span>
             <button
               type="button"
               aria-expanded={searchOpen}
@@ -7374,9 +7737,6 @@ function DemoFormScreen({
           </div>
           {searchOpen && (
             <>
-              <p className="mt-1.5 text-xs text-[var(--dim)]">
-                Type in any field — the results below update as you type. Load a result into the form to modify it, or delete it, without leaving this form.
-              </p>
               <div className="mt-3 grid max-h-60 gap-3 overflow-y-auto pr-1.5 sm:grid-cols-2" role="group" aria-label="Search fields">
                 {declaredFields.map((f) => {
                   const sid = `${idPrefix}-search-${f.name}`;
@@ -7459,6 +7819,7 @@ function DemoFormScreen({
                       type="button"
                       aria-label={`Load ${r.title} into the form`}
                       onClick={() => {
+                        setCameFromSearch(true);
                         if (action === "edit") {
                           setSelectedId(r.id);
                           setStatus(`Loaded “${r.title}” from the search — edit it below and save.`);
@@ -7634,6 +7995,19 @@ function DemoFormScreen({
       )}
 
       <div className="mt-4 flex flex-wrap items-center gap-2">
+        {!isExample && meta?.searchPanel && cameFromSearch && (
+          <button
+            type="button"
+            aria-label="Back to search panel"
+            onClick={() => {
+              setSearchOpen(true);
+              document.getElementById(`${idPrefix}-search-panel`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+            }}
+            className="inline-flex items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-sm font-medium"
+          >
+            <ArrowLeft size={15} aria-hidden /> Back to search panel
+          </button>
+        )}
         <button type="submit" disabled={!isExample && (save.isPending || (action === "edit" && !selected))} className="inline-flex items-center gap-2 rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-medium text-[var(--on-accent)] disabled:opacity-50">
           <Check size={15} aria-hidden /> {isExample ? "Submit preview" : action === "create" ? "Add record" : "Save changes"}
         </button>
@@ -7704,27 +8078,33 @@ function ViewFrame({
   const zoomStyle: React.CSSProperties & { zoom?: number } = { zoom };
   return (
     <div className="window-panel flex flex-col overflow-hidden">
-      {/* No nested toolbar: inside a window the view carries no bar of
-          its own — the window's Maximize / Close are the controls. The
-          bar appears only when the view itself is maximized to the
-          full screen, where its Restore / Close must be reachable. */}
-      {maximized && (
-        <div className="window-titlebar flex items-center gap-1.5 px-3 py-1.5">
-          <span className="min-w-0 flex-1 truncate font-display text-sm font-semibold">{title}</span>
-          <button
-            type="button"
-            aria-label={`Restore view ${title}`}
-            title="Restore this view"
-            onClick={onMaximize}
-            className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-1.5"
-          >
-            <Minimize size={14} aria-hidden />
-          </button>
-          <button type="button" aria-label={`Close view ${title}`} title="Close this view — back to the dashboard" onClick={onClose} className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-1.5">
-            <X size={14} aria-hidden />
-          </button>
-        </div>
-      )}
+      {/* Every view carries its own small bar — title, Maximize /
+          Restore, and Close — always visible, so a view can be
+          maximized from wherever it sits and restored again from
+          the same place. */}
+      <div
+        className="window-titlebar flex items-center gap-1.5 px-3 py-1.5"
+        onDoubleClick={(e) => {
+          if ((e.target as HTMLElement).closest("button")) return;
+          onMaximize();
+        }}
+        title="Double-click to maximize or restore this view"
+      >
+        <span className="min-w-0 flex-1 truncate font-display text-sm font-semibold">{title}</span>
+        <button
+          type="button"
+          aria-label={maximized ? `Restore view ${title}` : `Maximize view ${title}`}
+          title={maximized ? "Restore this view" : "Maximize this view"}
+          onClick={onMaximize}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium"
+        >
+          {maximized ? <Minimize size={14} aria-hidden /> : <Expand size={14} aria-hidden />}
+          {maximized ? "Restore" : "Maximize"}
+        </button>
+        <button type="button" aria-label={`Close view ${title}`} title="Close this view — back to the dashboard" onClick={onClose} className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-1.5">
+          <X size={14} aria-hidden />
+        </button>
+      </div>
       <div className={`overflow-auto ${heightCls}`}>
         <div style={zoomStyle}>{children}</div>
       </div>
@@ -7871,6 +8251,7 @@ function WorkspaceWindow({ win, data, actions, maximized = false, overlap = fals
             onToggleTask={(i) => actions.toggleTask(panel.id, i)}
             onPanelChange={(pn) => actions.setPanel(pn)}
             onOpenRelatedPanel={(k) => actions.openRelatedPanel(k)}
+            onOpenAsPanel={(k) => actions.openAsPanel(k)}
           />
         </div>
       );
@@ -7901,7 +8282,7 @@ function WorkspaceWindow({ win, data, actions, maximized = false, overlap = fals
           initialQuery={screen.query?.text}
           initialField={screen.query?.field}
           onClose={() => actions.closeScreen(win.id, screen.key)}
-          onOpen={(k, id) => actions.openRecordWindow(k, id)}
+          onOpen={(k, id) => actions.navigateScreen(win.id, screen.key, actions.makeRecordScreen(k, id))}
           onSavedViewsChange={actions.saveSavedViews}
           onPromoteView={actions.promoteSavedView}
         />
@@ -7981,7 +8362,11 @@ function WorkspaceWindow({ win, data, actions, maximized = false, overlap = fals
       <div
         className={`window-titlebar flex flex-wrap items-center gap-1.5 px-3 py-2 ${overlap && !maximized ? "cursor-grab touch-none select-none" : ""}`}
         onPointerDown={overlap && !maximized ? startDrag : undefined}
-        title={overlap && !maximized ? "Drag to move this window on the desktop" : undefined}
+        onDoubleClick={(e) => {
+          if ((e.target as HTMLElement).closest("button")) return;
+          actions.toggleMaximizeWindow(win.id);
+        }}
+        title={overlap && !maximized ? "Drag to move this window on the desktop · double-click to maximize" : "Double-click to restore"}
       >
         <span className="min-w-0">
           <span className="block truncate font-display text-sm leading-tight font-semibold">{win.title}</span>
@@ -8070,9 +8455,17 @@ function WorkspaceWindow({ win, data, actions, maximized = false, overlap = fals
           title="Drag to resize this window"
         />
       )}
-      {focused && !win.summary && (
+      {focused && !win.summary && !data.dataTreeOpen && (
         <div className="fixed inset-0 z-50 overflow-y-auto bg-[var(--bg)] pt-safe" role="dialog" aria-modal="true" aria-label={`View ${focused.title} maximized`}>
           <div className="mx-auto max-w-[1200px] px-4 py-4 sm:px-6">{renderView(focused, "h-[calc(100dvh-9rem)]")}</div>
+        </div>
+      )}
+      {focused && !win.summary && data.dataTreeOpen && (
+        // Tree visible: the maximized view docks inside its window
+        // on the right instead of covering the whole screen, so the
+        // Data Tree stays visible and hideable on the left.
+        <div className="p-3" role="dialog" aria-label={`View ${focused.title} maximized — docked on the right, beside the Data Tree`}>
+          {renderView(focused, "h-[calc(100dvh-15rem)]")}
         </div>
       )}
     </section>
@@ -8180,6 +8573,258 @@ function MiniPie({ segments, caption }: { segments: { label: string; value: numb
 // from the Ask panel: pick an entity, run a query against it through the
 // controller layer, and see the matching records in a grid — records open
 // straight from the results.
+const CONDITION_OPS: { value: QueryCondition["op"]; label: string }[] = [
+  { value: "contains", label: "contains" },
+  { value: "equals", label: "is exactly" },
+  { value: "starts", label: "starts with" },
+  { value: "notcontains", label: "does not contain" },
+  { value: "empty", label: "is empty" },
+  { value: "notempty", label: "is not empty" },
+];
+
+/** The query builder's controls, shared by the Query view and the
+ * per-panel query dialog: pick the entity (the declared entities,
+ * each with its relationships and filters shown — build from what
+ * exists, no guessing), add field conditions, then Run / Save. */
+function QueryBuilderFields({
+  data,
+  entity,
+  onEntityChange,
+  conditions,
+  onConditionsChange,
+  createdDays,
+  onCreatedDaysChange,
+  idPrefix,
+}: {
+  data: Data;
+  entity: RecordKind;
+  onEntityChange: (kind: RecordKind) => void;
+  conditions: QueryCondition[];
+  onConditionsChange: (conditions: QueryCondition[]) => void;
+  createdDays: string;
+  onCreatedDaysChange: (days: string) => void;
+  idPrefix: string;
+}) {
+  const model = SERVICE_MODEL.find((m) => m.kind === entity);
+  const fields = model?.fields ?? [];
+  const rels = relationshipsOf(data).filter((r) => r.from === entity || r.to === entity);
+  const ownField = ownershipFieldFor(entity, data.ownershipConfig);
+  const caller = callerContextOf(data);
+  const setCond = (i: number, patch: Partial<QueryCondition>) => onConditionsChange(conditions.map((c, j) => (j === i ? { ...c, ...patch } : c)));
+  return (
+    <div>
+      <div className="flex flex-wrap gap-1.5" role="group" aria-label="Entity to query">
+        {SERVICE_MODEL.map((m) => (
+          <button
+            key={m.kind}
+            type="button"
+            aria-pressed={entity === m.kind}
+            onClick={() => onEntityChange(m.kind)}
+            className={`rounded-full px-3 py-1.5 text-sm ${entity === m.kind ? "bg-[var(--accent)] font-medium text-[var(--on-accent)]" : "border border-[var(--border)] bg-[var(--surface)]"}`}
+          >
+            {m.label}
+          </button>
+        ))}
+      </div>
+      <p className="mt-2 text-xs leading-relaxed text-[var(--dim)]">
+        <span className="font-medium text-[var(--text)]">{model?.label}</span> — fields: {fields.map((f) => f.label).join(", ") || "—"}
+        {rels.length > 0 && (
+          <>
+            {" "}· Relationships:{" "}
+            {rels.map((r) => `${SERVICE_MODEL.find((s) => s.kind === (r.from === entity ? r.to : r.from))?.label ?? (r.from === entity ? r.to : r.from)} (via ${r.via})`).join(", ")}
+          </>
+        )}
+        {" "}· Filter:{" "}
+        {caller.supervisor ? "none for you (supervisor — you see every record)" : ownField ? `your own records only (${fieldLabelFor(entity, ownField)} is you)` : "none configured for this entity"}
+      </p>
+      <div className="mt-3 space-y-2">
+        {conditions.map((c, i) => (
+          <div key={i} className="flex flex-wrap items-center gap-2">
+            <label className="sr-only" htmlFor={`${idPrefix}-field-${i}`}>
+              Condition {i + 1} field
+            </label>
+            <select
+              id={`${idPrefix}-field-${i}`}
+              value={c.field}
+              onChange={(e) => setCond(i, { field: e.target.value })}
+              className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-sm"
+            >
+              <option value="">Pick a field…</option>
+              {fields.map((f) => (
+                <option key={f.name} value={f.name}>
+                  {f.label}
+                </option>
+              ))}
+            </select>
+            <label className="sr-only" htmlFor={`${idPrefix}-op-${i}`}>
+              Condition {i + 1} comparison
+            </label>
+            <select
+              id={`${idPrefix}-op-${i}`}
+              value={c.op}
+              onChange={(e) => setCond(i, { op: e.target.value as QueryCondition["op"] })}
+              className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-sm"
+            >
+              {CONDITION_OPS.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+            {c.op !== "empty" && c.op !== "notempty" && (
+              <>
+                <label className="sr-only" htmlFor={`${idPrefix}-value-${i}`}>
+                  Condition {i + 1} value
+                </label>
+                <input
+                  id={`${idPrefix}-value-${i}`}
+                  value={c.value}
+                  onChange={(e) => setCond(i, { value: e.target.value })}
+                  placeholder="Value"
+                  className="min-w-32 flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-sm"
+                />
+              </>
+            )}
+            {conditions.length > 1 && (
+              <button
+                type="button"
+                aria-label={`Remove condition ${i + 1}`}
+                onClick={() => onConditionsChange(conditions.filter((_, j) => j !== i))}
+                className="rounded-lg border border-[var(--border)] px-2.5 py-1.5 text-xs font-medium"
+              >
+                Remove
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          aria-label="Add condition"
+          disabled={conditions.length >= 8}
+          onClick={() => onConditionsChange([...conditions, { field: "", op: "contains", value: "" }])}
+          className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium disabled:opacity-50"
+        >
+          + Add condition
+        </button>
+        <label htmlFor={`${idPrefix}-created`} className="font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">
+          Created
+        </label>
+        <select
+          id={`${idPrefix}-created`}
+          value={createdDays}
+          onChange={(e) => onCreatedDaysChange(e.target.value)}
+          className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-sm"
+        >
+          <option value="">Any time</option>
+          <option value="0">Today</option>
+          <option value="1">Yesterday</option>
+          <option value="2">2 days ago</option>
+          <option value="3">3 days ago</option>
+          <option value="5">5 days ago</option>
+          <option value="7">7 days ago</option>
+          <option value="30">30 days ago</option>
+        </select>
+      </div>
+    </div>
+  );
+}
+
+/** The per-panel query builder: opened from a panel's own controls
+ * ("Edit query"), it edits THAT panel's query — entity, conditions,
+ * created window, and whether the panel shows the results as a list
+ * or a chart. Saving binds the query to the panel (persisted in the
+ * user's own layout) and the panel updates from the edited query.
+ * A brand-new panel gets its query exactly the same way. */
+function PanelQueryDialog({
+  panel,
+  data,
+  onClose,
+  onSave,
+}: {
+  panel: Panel;
+  data: Data;
+  onClose: () => void;
+  onSave: (spec: QuerySpec) => void;
+}) {
+  const spec0 = panel.querySpec;
+  const initialEntity: RecordKind = spec0?.entity ?? (panel.entity === "transactions" ? "transaction" : panel.entity !== "none" ? panel.entity : "master");
+  const [entity, setEntity] = useState<RecordKind>(initialEntity);
+  const [conditions, setConditions] = useState<QueryCondition[]>(
+    spec0?.conditions && spec0.conditions.length > 0 ? spec0.conditions.map((c) => ({ ...c })) : [{ field: spec0?.field ?? "", op: "contains", value: spec0?.text ?? "" }],
+  );
+  const [createdDays, setCreatedDays] = useState(spec0?.createdDaysAgo != null ? String(spec0.createdDaysAgo) : "");
+  const [view, setView] = useState<"list" | "chart">(spec0?.view ?? (panel.type === "chart" || panel.type === "pie" ? "chart" : "list"));
+  const draft: QuerySpec = {
+    entity,
+    text: "",
+    field: "",
+    createdDaysAgo: createdDays === "" ? null : Number(createdDays),
+    view,
+    group: "",
+    sqlView: spec0?.sqlView ?? "",
+    related: spec0?.related ?? "",
+    savedView: spec0?.savedView ?? "",
+    conditions: conditions.filter((c) => c.field),
+  };
+  const previewCount = queryHitsFor(data, draft, scopedCaller(callerContextOf(data), panel.ownerScope ?? "")).length;
+  return (
+    <div className="window-backdrop fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label={`Query builder for panel ${panel.title}`}>
+      <div className="window-panel flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-b-none sm:rounded-b-[0.875rem]">
+        <div className="window-titlebar flex items-center gap-2.5 px-4 py-3">
+          <span className="min-w-0 flex-1">
+            <h2 className="truncate font-display text-base leading-tight font-semibold">Query builder — {panel.title}</h2>
+            <span className="block truncate font-mono text-[11px] text-[var(--dim)]">this panel shows the results of the query built here</span>
+          </span>
+          <button type="button" aria-label="Close query builder" onClick={onClose} className="shrink-0 rounded-lg border border-[var(--window-border)] bg-[var(--window-bg)] p-2">
+            <X size={16} aria-hidden />
+          </button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto p-4 pb-safe sm:p-5">
+          <QueryBuilderFields
+            data={data}
+            entity={entity}
+            onEntityChange={setEntity}
+            conditions={conditions}
+            onConditionsChange={setConditions}
+            createdDays={createdDays}
+            onCreatedDaysChange={setCreatedDays}
+            idPrefix="panel-query"
+          />
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <span className="font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">Show results as</span>
+            <div className="flex gap-1.5" role="group" aria-label="Panel result view">
+              <button type="button" aria-pressed={view === "list"} onClick={() => setView("list")} className={`rounded-full px-3 py-1.5 text-xs font-medium ${view === "list" ? "bg-[var(--accent)] text-[var(--on-accent)]" : "border border-[var(--border)] bg-[var(--surface)]"}`}>
+                List
+              </button>
+              <button type="button" aria-pressed={view === "chart"} onClick={() => setView("chart")} className={`rounded-full px-3 py-1.5 text-xs font-medium ${view === "chart" ? "bg-[var(--accent)] text-[var(--on-accent)]" : "border border-[var(--border)] bg-[var(--surface)]"}`}>
+                Chart
+              </button>
+            </div>
+            <p className="text-sm text-[var(--dim)]" role="status">
+              {previewCount} record{previewCount === 1 ? "" : "s"} match
+            </p>
+            <span className="ml-auto flex gap-2">
+              <button type="button" onClick={onClose} className="rounded-lg border border-[var(--border)] px-3.5 py-2 text-sm font-medium">
+                Cancel
+              </button>
+              <button
+                type="button"
+                aria-label={`Save query for panel ${panel.title}`}
+                onClick={() => onSave(draft)}
+                className="rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-medium text-[var(--on-accent)]"
+              >
+                Save query
+              </button>
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function QueryWindow({
   data,
   onClose,
@@ -8242,6 +8887,11 @@ function QueryWindow({
   const [viewRelated, setViewRelated] = useState("");
   const [activeViewName, setActiveViewName] = useState("");
   const [viewNote, setViewNote] = useState("");
+  // Query builder state: field conditions built by choosing (entity
+  // → field → comparison → value), plus whether the Save view form
+  // (up here by the query controls, not at the bottom) is open.
+  const [conditions, setConditions] = useState<QueryCondition[]>([{ field: initialField ?? "", op: "contains", value: initialQuery ?? "" }]);
+  const [saveOpen, setSaveOpen] = useState(false);
   const relatedOptions = relationshipsOf(data)
     .filter((r) => r.from === entity || r.to === entity)
     .map((r) => (r.from === entity ? r.to : r.from))
@@ -8255,7 +8905,8 @@ function QueryWindow({
     setCreatedDays(created);
     setViewRelated(v.related);
     setActiveViewName(v.name);
-    run(v.entity, v.text, v.field, created);
+    setConditions(v.conditions && v.conditions.length > 0 ? v.conditions.map((c) => ({ ...c })) : [{ field: v.field, op: "contains", value: v.text }]);
+    run(v.entity, v.text, v.field, created, v.conditions ?? []);
   };
 
   const saveCurrentAsView = () => {
@@ -8268,16 +8919,18 @@ function QueryWindow({
       setViewNote(`A saved view named “${name}” already exists — pick another name.`);
       return;
     }
+    const activeConditions = conditions.filter((c) => c.field);
     const view: SavedView = {
       id: `view-${Date.now().toString(36)}`,
       name,
       owner: caller.user,
       entity,
       related: viewRelated,
-      field,
-      text: queryText,
+      field: field || activeConditions[0]?.field || "",
+      text: queryText || activeConditions[0]?.value || "",
       createdDaysAgo: createdDays === "" ? null : Number(createdDays),
       sqlView: "",
+      conditions: activeConditions.map((c) => ({ ...c })),
     };
     onSavedViewsChange?.([...data.savedViews, view]);
     setViewName("");
@@ -8285,16 +8938,30 @@ function QueryWindow({
     setViewNote(`Saved “${name}” as a view in the configuration data — it opens as a view here whenever you need it, and you can promote it to a permanent panel from the list above.`);
   };
 
-  const run = (ent: RecordKind, text: string, fld: string = field, created: string = createdDays) => {
+  const run = (ent: RecordKind, text: string, fld: string = field, created: string = createdDays, conds: QueryCondition[] = conditions) => {
     let hits = created !== "" ? entityController.lookupCreated(data, ent, Number(created), callerContextOf(data)) : fld ? entityController.lookupField(data, ent, fld, text, callerContextOf(data)) : entityController.lookup(data, ent, text, callerContextOf(data));
     if (created !== "" && text.trim()) {
       const t = text.trim().toLowerCase();
       hits = hits.filter((h) => `${h.title} ${h.subtitle}`.toLowerCase().includes(t));
     }
+    // Query-builder conditions: every condition must match the
+    // record's declared field values (AND semantics).
+    const active = conds.filter((c) => c.field && (c.op === "empty" || c.op === "notempty" || c.value.trim() !== ""));
+    if (active.length > 0) {
+      const rowsById = new Map(panelModeRows(ent, data).map((r) => [r.id, r]));
+      hits = hits.filter((h) => {
+        const row = rowsById.get(h.id);
+        return row != null && applyQueryConditions([row], active).length === 1;
+      });
+    }
     setResults(hits);
     setSummary(
       [
-        text.trim() ? `${ENTITY_LABEL[ent]} matching “${text.trim()}”${fld ? ` on the ${fld} field` : ""}` : `All ${ENTITY_LABEL[ent].toLowerCase()}`,
+        active.length > 0
+          ? `${ENTITY_LABEL[ent]} matching ${active.map((c) => `${fieldLabelFor(ent, c.field)} ${c.op} “${c.value}”`).join(" and ")}`
+          : text.trim()
+            ? `${ENTITY_LABEL[ent]} matching “${text.trim()}”${fld ? ` on the ${fld} field` : ""}`
+            : `All ${ENTITY_LABEL[ent].toLowerCase()}`,
         created !== "" ? createdPhrase(Number(created)) : null,
       ]
         .filter(Boolean)
@@ -8349,71 +9016,109 @@ function QueryWindow({
           </div>
         )}
 
-        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Entity to query">
-          {SERVICE_MODEL.map((m) => (
-            <button
-              key={m.kind}
-              type="button"
-              aria-pressed={entity === m.kind}
-              onClick={() => {
-                setEntity(m.kind);
-                setField("");
-                run(m.kind, queryText, "");
-              }}
-              className={`rounded-full px-3 py-1.5 text-sm ${entity === m.kind ? "bg-[var(--accent)] font-medium text-[var(--on-accent)]" : "border border-[var(--border)] bg-[var(--surface)]"}`}
-            >
-              {m.label}
-            </button>
-          ))}
-        </div>
-
-        <form
-          className="mt-3 flex items-center gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            run(entity, queryText);
-          }}
-        >
-          <label htmlFor="query-text" className="sr-only">
-            Query text
-          </label>
-          <input
-            id="query-text"
-            {...FIELDS.saveLayout.panels.querySpec.text}
-            value={queryText}
-            onChange={(e) => setQueryText(e.target.value)}
-            placeholder={`Query ${ENTITY_LABEL[entity].toLowerCase()} by name, detail, or #key — blank returns all`}
-            className="min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm"
-          />
-          <button type="submit" className="shrink-0 rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-medium text-[var(--on-accent)]">
-            Run query
-          </button>
-        </form>
-
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <label htmlFor="query-created" className="font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">
-            Created
-          </label>
-          <select
-            id="query-created"
-            value={createdDays}
-            onChange={(e) => {
-              setCreatedDays(e.target.value);
-              run(entity, queryText, field, e.target.value);
+        <section aria-label="Query builder" className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5">
+          <h3 className="font-display text-sm font-semibold">Query builder</h3>
+          <p className="mt-0.5 mb-3 text-xs text-[var(--dim)]">Build the query by choosing — the entity, its fields, and its conditions are all listed here. Nothing to guess.</p>
+          <QueryBuilderFields
+            data={data}
+            entity={entity}
+            onEntityChange={(k) => {
+              setEntity(k);
+              setField("");
+              setConditions([{ field: "", op: "contains", value: "" }]);
+              run(k, queryText, "", createdDays, []);
             }}
-            className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-sm"
+            conditions={conditions}
+            onConditionsChange={setConditions}
+            createdDays={createdDays}
+            onCreatedDaysChange={(v) => {
+              setCreatedDays(v);
+              run(entity, queryText, field, v);
+            }}
+            idPrefix="query"
+          />
+          <form
+            className="mt-3 flex flex-wrap items-center gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              run(entity, queryText);
+            }}
           >
-            <option value="">Any time</option>
-            <option value="0">Today</option>
-            <option value="1">Yesterday</option>
-            <option value="2">2 days ago</option>
-            <option value="3">3 days ago</option>
-            <option value="5">5 days ago</option>
-            <option value="7">7 days ago</option>
-            <option value="30">30 days ago</option>
-          </select>
-          <span className="text-xs text-[var(--dim)]">The declared createdAt condition — the same one Ask fills in for “created five days ago”.</span>
-        </div>
+            <label htmlFor="query-text" className="sr-only">
+              Query text
+            </label>
+            <input
+              id="query-text"
+              {...FIELDS.saveLayout.panels.querySpec.text}
+              value={queryText}
+              onChange={(e) => setQueryText(e.target.value)}
+              placeholder={`Or search ${ENTITY_LABEL[entity].toLowerCase()} by name, detail, or #key — blank returns all`}
+              className="min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm"
+            />
+            <button type="submit" className="shrink-0 rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-medium text-[var(--on-accent)]">
+              Run query
+            </button>
+            {supervisor && onSavedViewsChange && (
+              <button
+                type="button"
+                aria-expanded={saveOpen}
+                aria-label="Save view — save the current query as a view"
+                onClick={() => setSaveOpen((v) => !v)}
+                className="shrink-0 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-sm font-medium"
+              >
+                Save view
+              </button>
+            )}
+          </form>
+          {supervisor && onSavedViewsChange && saveOpen && (
+            <form
+              className="mt-3 flex flex-wrap items-end gap-2 border-t border-[var(--border)] pt-3"
+              onSubmit={(e) => {
+                e.preventDefault();
+                saveCurrentAsView();
+              }}
+            >
+              <span className="min-w-44 flex-1">
+                <label htmlFor="saved-view-name" className="mb-1 block font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">
+                  View name
+                </label>
+                <input
+                  id="saved-view-name"
+                  value={viewName}
+                  onChange={(e) => setViewName(e.target.value)}
+                  placeholder="e.g. Orders awaiting payment, with their items"
+                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-sm"
+                />
+              </span>
+              <span>
+                <label htmlFor="saved-view-related" className="mb-1 block font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">
+                  Pull in through a relationship
+                </label>
+                <select id="saved-view-related" value={viewRelated} onChange={(e) => setViewRelated(e.target.value)} className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-sm">
+                  <option value="">No related entity</option>
+                  {relatedOptions.map((k) => (
+                    <option key={k} value={k}>
+                      {SERVICE_MODEL.find((sv) => sv.kind === k)?.label ?? k}
+                    </option>
+                  ))}
+                </select>
+              </span>
+              <button type="submit" className="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-sm font-semibold text-[var(--on-accent)]">
+                Save view
+              </button>
+              {viewNote && (
+                <p className="w-full text-xs" role="status">
+                  {viewNote}
+                </p>
+              )}
+            </form>
+          )}
+          {supervisor && viewNote && !saveOpen && (
+            <p className="mt-2 text-xs" role="status">
+              {viewNote}
+            </p>
+          )}
+        </section>
 
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <p className="font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase" role="status">
@@ -8504,7 +9209,7 @@ function QueryWindow({
             </p>
           )}
           {data.savedViews.length === 0 ? (
-            <p className="mt-2 text-sm text-[var(--dim)]">No saved views yet.{supervisor ? " Write a query above, then save it as a view below." : ""}</p>
+            <p className="mt-2 text-sm text-[var(--dim)]">No saved views yet.{supervisor ? " Build a query above, then use Save view next to Run query." : ""}</p>
           ) : (
             <ul className="mt-2 space-y-1.5">
               {data.savedViews.map((v) => (
@@ -8540,51 +9245,7 @@ function QueryWindow({
               ))}
             </ul>
           )}
-          {supervisor && onSavedViewsChange ? (
-            <form
-              className="mt-3 flex flex-wrap items-end gap-2"
-              onSubmit={(e) => {
-                e.preventDefault();
-                saveCurrentAsView();
-              }}
-            >
-              <span className="min-w-44 flex-1">
-                <label htmlFor="saved-view-name" className="mb-1 block font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">
-                  View name
-                </label>
-                <input
-                  id="saved-view-name"
-                  value={viewName}
-                  onChange={(e) => setViewName(e.target.value)}
-                  placeholder="e.g. Orders awaiting payment, with their items"
-                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-sm"
-                />
-              </span>
-              <span>
-                <label htmlFor="saved-view-related" className="mb-1 block font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">
-                  Pull in through a relationship
-                </label>
-                <select id="saved-view-related" value={viewRelated} onChange={(e) => setViewRelated(e.target.value)} className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-sm">
-                  <option value="">No related entity</option>
-                  {relatedOptions.map((k) => (
-                    <option key={k} value={k}>
-                      {SERVICE_MODEL.find((s) => s.kind === k)?.label ?? k}
-                    </option>
-                  ))}
-                </select>
-              </span>
-              <button type="submit" className="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-sm font-semibold text-[var(--on-accent)]">
-                Save current query as a view
-              </button>
-              {viewNote && (
-                <p className="w-full text-xs" role="status">
-                  {viewNote}
-                </p>
-              )}
-            </form>
-          ) : (
-            !supervisor && <p className="mt-2 text-xs text-[var(--dim)]">Saving and promoting views is a supervisor capability — the host app passes the supervisor flag with your role, and it isn&apos;t set for {caller.user} ({caller.role}).</p>
-          )}
+          {!supervisor && <p className="mt-2 text-xs text-[var(--dim)]">Saving and promoting views is a supervisor capability — the host app passes the supervisor flag with your role, and it isn&apos;t set for {caller.user} ({caller.role}).</p>}
         </section>
         </div>
       </div>
@@ -8742,10 +9403,21 @@ function appendAskMessages(...msgs: AskMessage[]) {
 }
 /** Record something that happened anywhere in the app in the shared
  * activity feed (kept to the latest 24 entries). */
-function pushActivity(text: string) {
+const askUndoHandlers = new Map<number, { label: string; run: () => void }>();
+function pushActivity(text: string, undo?: { label: string; run: () => void }) {
   askActivitySeq += 1;
+  if (undo) askUndoHandlers.set(askActivitySeq, undo);
   askSessionState.activity = [...askSessionState.activity.slice(-23), { id: askActivitySeq, text }];
   notifyAskSession();
+}
+/** Run the undo registered for an activity entry (the entry itself
+ * stays in the feed; a new entry records the undo). */
+function undoAskActivity(id: number) {
+  const h = askUndoHandlers.get(id);
+  if (!h) return;
+  askUndoHandlers.delete(id);
+  h.run();
+  pushActivity(`Undid: ${h.label}`);
 }
 /** Log a prompt Ask could not answer from the specified queries
  * into the prompt log — the candidates a supervisor folds into
@@ -9066,7 +9738,17 @@ function AskDockPrompt({ data, onAskSubmit }: { data: Data; onAskSubmit: (text: 
           {recent.map((entry) => (
             <li key={entry.id} className="flex gap-1.5 text-xs leading-snug text-[var(--dim)]">
               <span aria-hidden className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-[var(--accent)]" />
-              <span className="min-w-0">{entry.text}</span>
+              <span className="min-w-0 flex-1">{entry.text}</span>
+              {askUndoHandlers.has(entry.id) && (
+                <button
+                  type="button"
+                  aria-label={`Undo: ${entry.text}`}
+                  onClick={() => undoAskActivity(entry.id)}
+                  className="shrink-0 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--text)]"
+                >
+                  Undo
+                </button>
+              )}
             </li>
           ))}
         </ul>
@@ -9313,7 +9995,17 @@ function AskPanel(props: AskPanelProps) {
     // and navigation are untouched. In supervisor mode the flag
     // makes this gate inert and every command works as before.
     const updateIntent = parseAskUpdateIntent(q);
-    if (updateIntent && !supervisorModeEnabled()) return askQueryOnlyRefusal(updateIntent);
+    if (updateIntent && !supervisorModeEnabled()) {
+      // Exception: a field change aimed at the form that is OPEN in
+      // the layout only fills that form's own controls — nothing is
+      // posted until the form's own Save runs — so it is not the
+      // record mutation the guardrail refuses. It falls through to
+      // the open-form branch below, which targets the open (clicked /
+      // active) panel's form.
+      const fc = parseFieldChange(q);
+      const targetsOpenForm = !!currentOpenForm() && (!!fc || /^set (?:the )?.+? to .+$/i.test(q));
+      if (!targetsOpenForm) return askQueryOnlyRefusal(updateIntent);
+    }
 
     // ---- Spoken field navigation on the open form ----
     {
@@ -9518,8 +10210,13 @@ function AskPanel(props: AskPanelProps) {
           `The open form is “${of.title}” — I'm working alongside it, and its controls save through the form's own submit:\n` +
           ofields.map((f) => `• ${f.label}: ${of.getValues()[f.name] ? `“${of.getValues()[f.name]}”` : "(empty)"}`).join("\n") +
           `\nSay “set <field> to <value>” to fill one of its controls, or “save the form” and I'll save it from here.`;
-        const applyToOpenForm = (idx: number, value: string): string => {
+        const applyToOpenForm = (idx: number, rawValue: string): string => {
           const f = ofields[idx]!;
+          // A spoken date ("December 3") lands in the control in the
+          // control's own format (ISO for a date input) — resolved
+          // against the field and its current value; non-date values
+          // pass through unchanged.
+          const value = resolveFieldChangeValue(f, of.getValues()[f.name] ?? "", rawValue);
           of.setValue(f.name, value);
           const merged = { ...of.getValues(), [f.name]: value };
           const filled = ofields.filter((x) => (merged[x.name] ?? "") !== "").length;
@@ -9544,6 +10241,30 @@ function AskPanel(props: AskPanelProps) {
           const idx = ofields.findIndex((f) => !(of.getValues()[f.name] ?? ""));
           if (idx === -1) return `Every field on the open form (${of.title}) is filled — say “save the form” to save it, or “show the form” to review it.`;
           return applyToOpenForm(idx, fm[1].trim());
+        }
+        // A field change on the open panel — "change the date from
+        // December 2 to December 3", "change it to December 3": the
+        // target field is resolved against THIS form (the clicked /
+        // active panel's form) by name, by the value it currently
+        // holds, or as its date field, and the new value is written
+        // through the form's own controls in the control's format.
+        const fc = parseFieldChange(q);
+        if (fc) {
+          const idx = findFieldChangeTarget(ofields, of.getValues(), fc);
+          if (idx !== -1) {
+            const f = ofields[idx]!;
+            const before = of.getValues()[f.name] ?? "";
+            const value = resolveFieldChangeValue(f, before, fc.toValue);
+            of.setValue(f.name, value);
+            return `Done — changed ${f.label} from ${before ? `“${before}”` : "(empty)"} to “${value}” on the open panel (${of.title}). The form's control shows the new value now; nothing is saved until you say “save the form” or press Save in the form.`;
+          }
+          // A genuine change phrasing ("change …", "update …", or a
+          // from→to change) that matches nothing on this form is
+          // answered here. A plain "set …" naming no field of this
+          // form falls through (it may be a record command below,
+          // e.g. "set status of … to …").
+          if (/^(change|update)\b/i.test(q) || fc.fromValue)
+            return `I couldn't match that change to a field on the open form (${of.title}). Its fields are: ${ofields.map((f) => f.label).join(", ")} — name one of them, e.g. “change the ${ofields[0]?.label ?? "first field"} to …”.`;
         }
         fm = q.match(/^set (?:the )?(.+?) to (.+)$/i);
         if (fm?.[1] && fm[2]) {
@@ -9811,7 +10532,7 @@ function AskPanel(props: AskPanelProps) {
     // from the contract (small businesses = the master table) and the
     // condition from the declared createdAt field; the agent calls the
     // API controller's Lookup with createdDaysAgo filled in and
-    // delivers the result as a panel in the layout.
+    // shows the result in the Query View panel (no extra panel).
     const createdMatch = q.match(/created\s+(today|yesterday|(\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fourteen|thirty)\s+days?\s+ago)/i);
     if (createdMatch) {
       const whenWord = createdMatch[1]!.toLowerCase();
@@ -9826,10 +10547,9 @@ function AskPanel(props: AskPanelProps) {
       if (daysAgo == null) return guardrail(createdMatch[2] ?? whenWord);
       const hits = entityController.lookupCreated(data, kind, daysAgo, callerContextOf(data));
       const when = daysAgo === 0 ? "today" : daysAgo === 1 ? "yesterday" : `${daysAgo} days ago`;
-      const label = SERVICE_MODEL.find((s) => s.kind === kind)?.label ?? kind;
-      const ok = props.agent.addQueryPanel({ kind, text: "", field: "", createdDaysAgo: daysAgo, title: `${label} created ${when}`.slice(0, 80) });
+      const ok = props.agent.showQueryInViewPanel({ kind, text: "", field: "", createdDaysAgo: daysAgo });
       const list = hits.slice(0, 8).map((h) => `• ${h.title}`).join("\n");
-      return `Done — resolved against the contract: the ${kind} table, condition createdAt = ${when}, run through the API controller's Lookup (createdDaysAgo=${daysAgo}). ${hits.length} record${hits.length === 1 ? "" : "s"} matched${ok ? " — delivered as a panel in the layout: its grouped chart and list toggle both ways there, and the Excel export is on the panel" : " (the layout already holds twelve panels, so I couldn't add the result panel — the list is here)"}:${list ? `\n${list}` : " none"}`;
+      return `Done — resolved against the contract: the ${kind} table, condition createdAt = ${when}, run through the API controller's Lookup (createdDaysAgo=${daysAgo}). ${hits.length} record${hits.length === 1 ? "" : "s"} matched${ok ? " — shown in the Query View panel on the desktop: its grouped chart and list toggle both ways there, and the Excel export is on the panel" : ""}:${list ? `\n${list}` : " none"}`;
     }
     // Deliver a table's results as a panel in the layout (the list /
     // grouped chart pair, with the export on the panel).
@@ -10403,8 +11123,20 @@ interface MenuBarProps {
   // each has its own toggle in the View menu.
   treeOpen: boolean;
   onToggleTree: () => void;
+  /** Demo testing toggle: switch supervisor mode on/off in this
+   * demo copy (see the demo-supervisor note in the controller).
+   * `supervisorToggleEnabled` comes from the library's internal
+   * behavior config: the demo enables it; a deployed host leaves
+   * it off and the menu item is then a read-only status line
+   * showing the supervisor status from the host's sign-in. */
+  supervisorOn: boolean;
+  supervisorToggleEnabled: boolean;
+  onToggleSupervisor: () => void;
   queryOpen: boolean;
   onToggleQuery: () => void;
+  /** Open or close a panel by id — a panel is open or closed;
+   * closed panels reopen here (there is no hidden-panels list). */
+  onTogglePanelVisible: (id: string, visible: boolean) => void;
   onLookupOpen: (kind: RecordKind, id: number) => void;
   // Window management lives in the menu (and in Settings), not on the
   // overlap desktop: the desktop itself stays clear for the forms.
@@ -10619,9 +11351,17 @@ function MenuBar(props: MenuBarProps) {
           {menuBtn("view", "View")}
           {dropdown("view", (
             <>
-              <p className="px-3 pt-1.5 pb-1 font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">Panels — show or hide</p>
-              {item("Data Tree", props.onToggleTree, { checked: props.treeOpen, hint: props.treeOpen ? "docked left · hide" : "show" })}
-              {item("Query View", props.onToggleQuery, { checked: props.queryOpen, hint: props.queryOpen ? "on the desktop · hide" : "show" })}
+              <p className="px-3 pt-1.5 pb-1 font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">Panels — open or closed</p>
+              {item("Data Tree", props.onToggleTree, { checked: props.treeOpen, hint: props.treeOpen ? "docked left · close" : "open" })}
+              {item("Query View", props.onToggleQuery, { checked: props.queryOpen, hint: props.queryOpen ? "on the desktop · close" : "open" })}
+              {data.panels
+                .filter((pn) => pn.type !== "query")
+                .map((pn) =>
+                  item(pn.title, () => props.onTogglePanelVisible(pn.id, !pn.visible), {
+                    checked: pn.visible,
+                    hint: pn.visible ? "open · close" : "closed · reopen",
+                  }),
+                )}
               {item("Example Form", props.onOpenExampleForm, { hint: "all field types" })}
               {sep}
               <p className="px-3 pt-1.5 pb-1 font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">Density</p>
@@ -10636,6 +11376,20 @@ function MenuBar(props: MenuBarProps) {
               {sep}
               {item(props.customizing ? "Done customizing" : "Customize layout", props.onToggleCustomize, { checked: props.customizing, hint: "also in Settings" })}
               {item("Add a panel…", props.onAddPanel, { hint: "also in Settings" })}
+              {sep}
+              <p className="px-3 pt-1.5 pb-1 font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">Testing</p>
+              {props.supervisorToggleEnabled ? (
+                item(props.supervisorOn ? "Supervisor mode: On" : "Supervisor mode: Off", props.onToggleSupervisor, {
+                  checked: props.supervisorOn,
+                  hint: "demo toggle — tap to switch role",
+                })
+              ) : (
+                <p className="flex w-full items-center gap-2 px-3 py-2 text-sm text-[var(--dim)]" role="menuitem" aria-disabled="true">
+                  <span className="w-4 shrink-0">{props.supervisorOn ? <Check size={14} aria-hidden className="text-[var(--accent)]" /> : null}</span>
+                  <span className="flex-1">Supervisor mode: {props.supervisorOn ? "On" : "Off"}</span>
+                  <span className="font-mono text-[11px]">from sign-in</span>
+                </p>
+              )}
             </>
           ), false, true)}
         </div>
@@ -10655,23 +11409,18 @@ function MenuBar(props: MenuBarProps) {
                   {item("Tile windows", props.onTileWindows)}
                 </>
               )}
-              {props.windows
-                .filter((w) => w.open)
-                .map((w) =>
-                  item(w.title, () => props.onFocusWindow(w.id), {
-                    hint: w.minimized ? "minimized" : `${w.screens.length} view${w.screens.length === 1 ? "" : "s"}`,
-                  }),
-                )}
-              {props.windows.filter((w) => w.open).length === 0 && (
-                <p className="px-3 py-2 text-sm text-[var(--dim)]">No windows open yet — add one in Settings → Windows, or click a record and its form opens as a new panel on the desktop.</p>
+              {props.windows.map((w) =>
+                item(w.title, () => props.onFocusWindow(w.id), {
+                  hint: !w.open ? "closed · reopen" : w.minimized ? "minimized" : `${w.screens.length} view${w.screens.length === 1 ? "" : "s"}`,
+                }),
+              )}
+              {props.windows.length === 0 && (
+                <p className="px-3 py-2 text-sm text-[var(--dim)]">No windows yet — add one in Settings → Windows, or click a record and its form opens as a new panel on the desktop.</p>
               )}
             </>
           ), true)}
         </div>
 
-        <span className="ml-auto hidden font-mono text-[11px] text-[var(--dim)] lg:block">
-          {data.panels.filter((pn) => pn.visible).length} panels open · scroll to see them all
-        </span>
       </div>
     </div>
   );

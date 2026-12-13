@@ -120,6 +120,65 @@ export function navigateView<S extends NavigableScreen>(
   return { screens: nextScreens, history: nextHistory, activeKey: next.key };
 }
 
+/**
+ * Dock a dragged panel to the LEFT or RIGHT of a target panel:
+ * the new panel order after dropping `draggedId` on the left half
+ * (dock before the target) or the right half (dock after it) of
+ * `targetId`. Dropping a panel on itself, or an unknown id, is a
+ * no-op (the input order, copied). Pure — the layout saves the
+ * returned order as the panels' new positions.
+ */
+export function dockPanelOrder(ids: string[], draggedId: string, targetId: string, side: "left" | "right"): string[] {
+  if (draggedId === targetId) return [...ids];
+  const from = ids.indexOf(draggedId);
+  const to = ids.indexOf(targetId);
+  if (from === -1 || to === -1) return [...ids];
+  const next = [...ids];
+  next.splice(from, 1);
+  const targetAt = next.indexOf(targetId);
+  next.splice(side === "left" ? targetAt : targetAt + 1, 0, draggedId);
+  return next;
+}
+
+/** One query-builder condition: a declared field, a comparison,
+ * and the value it is compared against (blank for empty checks). */
+export interface QueryCondition {
+  field: string;
+  op: "contains" | "equals" | "starts" | "notcontains" | "empty" | "notempty";
+  value: string;
+}
+
+/** Apply query-builder conditions to rows (AND semantics): every
+ * condition must hold for a row to stay. Comparisons are
+ * case-insensitive over the row's declared field values; a
+ * condition naming a field the row doesn't carry only holds for
+ * the "empty" check. Pure — the Query view's builder runs this
+ * over the entity's rows and shows what survives. */
+export function applyQueryConditions<T extends { values: Record<string, string> }>(rows: T[], conditions: QueryCondition[]): T[] {
+  const active = conditions.filter((c) => c.field && (c.op === "empty" || c.op === "notempty" || c.value.trim() !== ""));
+  if (active.length === 0) return rows;
+  return rows.filter((row) =>
+    active.every((c) => {
+      const v = (row.values[c.field] ?? "").trim().toLowerCase();
+      const want = c.value.trim().toLowerCase();
+      switch (c.op) {
+        case "contains":
+          return v.includes(want);
+        case "equals":
+          return v === want;
+        case "starts":
+          return v.startsWith(want);
+        case "notcontains":
+          return !v.includes(want);
+        case "empty":
+          return v === "";
+        case "notempty":
+          return v !== "";
+      }
+    }),
+  );
+}
+
 /** Back inside one panel: pop the most recent closed view off the
  * panel's history and reopen it as the active view; with no history
  * left, return to the panel's first (home) view. Back never closes

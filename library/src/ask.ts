@@ -80,6 +80,139 @@ export function matchSetField(text: string): { field: string; value: string } | 
   return m?.[1] && m[2] ? { field: m[1].trim(), value: m[2].trim() } : null;
 }
 
+// ------------------------------------------------------------
+// Field changes on the open / active panel's form.
+//
+// "Change the date from December 2 to December 3" is the natural
+// way to ask for a field change — but the interpreter historically
+// only understood "set <field> to <value>", and it applied the
+// value verbatim, so a spoken date ("December 3") never landed in
+// a date control (which stores ISO) or matched the value it was
+// meant to replace. The helpers below close that gap:
+//
+// - `parseFieldChange` recognizes change / update / set phrasings,
+//   with or without the "from <old value>" part, and the pronoun
+//   form ("change it to …").
+// - `parseSpokenDate` reads a spoken/written date (month names,
+//   ISO, or numeric) into its parts.
+// - `resolveFieldChangeValue` turns the spoken target value into
+//   the value the FIELD stores: ISO for a date-typed field, the
+//   field's own current format otherwise (a text field showing
+//   "December 2" gets "December 3").
+// - `findFieldChangeTarget` resolves which field the change hits:
+//   the named declared field, or — for "it" — the field whose
+//   current value matches the "from" value, else the form's date
+//   field.
+
+/** A field change asked for in words: which field (null for the
+ * pronoun "it"), the value it should change FROM (when named),
+ * and the value it should change TO (as spoken). */
+export interface FieldChange {
+  field: string | null;
+  fromValue: string | null;
+  toValue: string;
+}
+
+/** Parse "change the date from December 2 to December 3",
+ * "change the date to December 3", "update <field> to <value>",
+ * "change it to December 3", and the plain "set … to …" form. */
+export function parseFieldChange(text: string): FieldChange | null {
+  const q = text.trim().replace(/[.!?]+$/, "");
+  let m = q.match(/^(?:change|update|set)\s+(?:the\s+)?(.+?)\s+from\s+(.+?)\s+to\s+(.+)$/i);
+  if (m?.[1] && m[2] && m[3]) return { field: m[1].trim(), fromValue: m[2].trim(), toValue: m[3].trim() };
+  m = q.match(/^(?:change|update)\s+it\s+to\s+(.+)$/i);
+  if (m?.[1]) return { field: null, fromValue: null, toValue: m[1].trim() };
+  m = q.match(/^(?:change|update)\s+(?:the\s+)?(.+?)\s+to\s+(.+)$/i);
+  if (m?.[1] && m[2]) return { field: m[1].trim(), fromValue: null, toValue: m[2].trim() };
+  const set = matchSetField(q);
+  if (set) return { field: set.field, fromValue: null, toValue: set.value };
+  return null;
+}
+
+const MONTHS: Record<string, number> = {
+  january: 1, jan: 1, february: 2, feb: 2, march: 3, mar: 3, april: 4, apr: 4, may: 5, june: 6, jun: 6,
+  july: 7, jul: 7, august: 8, aug: 8, september: 9, sep: 9, sept: 9, october: 10, oct: 10, november: 11, nov: 11, december: 12, dec: 12,
+};
+const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/** Read a date out of spoken/written text: "December 3",
+ * "Dec 3, 2026", "3 December 2026", "2026-12-03", "12/3/2026".
+ * Returns its parts (year only when stated), or null. */
+export function parseSpokenDate(text: string): { year: number | null; month: number; day: number } | null {
+  const t = text.trim().replace(/,/g, " ").replace(/\s+/g, " ");
+  let m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (m) return { year: Number(m[1]), month: Number(m[2]), day: Number(m[3]) };
+  m = t.match(/^([A-Za-z]+)\.?\s+(\d{1,2})(?:\s+(\d{4}))?$/);
+  if (m && MONTHS[m[1]!.toLowerCase()]) return { year: m[3] ? Number(m[3]) : null, month: MONTHS[m[1]!.toLowerCase()]!, day: Number(m[2]) };
+  m = t.match(/^(\d{1,2})\s+([A-Za-z]+)\.?(?:\s+(\d{4}))?$/);
+  if (m && MONTHS[m[2]!.toLowerCase()]) return { year: m[3] ? Number(m[3]) : null, month: MONTHS[m[2]!.toLowerCase()]!, day: Number(m[1]) };
+  m = t.match(/^(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?$/);
+  if (m) return { year: m[3] ? Number(m[3]) : null, month: Number(m[1]), day: Number(m[2]) };
+  return null;
+}
+
+const isoOf = (year: number, month: number, day: number): string =>
+  `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+
+/** The value a field change should write into the field: when the
+ * spoken target is a date, it is written the way the field stores
+ * dates — ISO (`YYYY-MM-DD`) for a date-typed field or an ISO
+ * current value; the "Month D" style when the current value is in
+ * that style (a text date field); the year comes from the spoken
+ * date, else from the current value, else the current year.
+ * Non-date targets pass through as spoken. */
+export function resolveFieldChangeValue(
+  field: { name: string; label: string; type?: string },
+  currentValue: string,
+  spoken: string,
+  now: Date = new Date(),
+): string {
+  const target = parseSpokenDate(spoken);
+  if (!target) return spoken.trim();
+  const current = parseSpokenDate(currentValue.trim());
+  const year = target.year ?? current?.year ?? now.getFullYear();
+  if (field.type === "date" || /^\d{4}-\d{1,2}-\d{1,2}$/.test(currentValue.trim())) return isoOf(year, target.month, target.day);
+  if (/^[A-Za-z]+\.?\s+\d{1,2}/.test(currentValue.trim())) {
+    const name = MONTH_NAMES[target.month - 1]!;
+    return current?.year != null || target.year != null ? `${name} ${target.day}, ${year}` : `${name} ${target.day}`;
+  }
+  return spoken.trim();
+}
+
+/** Which declared field a field change hits: the named field
+ * (by name/label, via findFieldIndex); for the pronoun form, the
+ * field whose current value IS the "from" value (dates compared
+ * as dates, so "December 2" matches a stored "2026-12-02"); else
+ * the form's first date field. -1 when nothing matches. */
+export function findFieldChangeTarget(
+  fields: { name: string; label: string; type?: string }[],
+  values: Record<string, string>,
+  change: FieldChange,
+): number {
+  if (change.field) {
+    const named = findFieldIndex(fields, change.field);
+    if (named !== -1) return named;
+  }
+  if (change.fromValue) {
+    const fromDate = parseSpokenDate(change.fromValue);
+    const hit = fields.findIndex((f) => {
+      const v = (values[f.name] ?? "").trim();
+      if (!v) return false;
+      if (v.toLowerCase() === change.fromValue!.toLowerCase()) return true;
+      const vd = parseSpokenDate(v);
+      return !!(fromDate && vd && vd.month === fromDate.month && vd.day === fromDate.day && (fromDate.year == null || vd.year == null || vd.year === fromDate.year));
+    });
+    if (hit !== -1) return hit;
+  }
+  if (!change.field) {
+    const dateHit = fields.findIndex(
+      (f) => f.type === "date" || /date|when/i.test(f.name) || /date|when/i.test(f.label),
+    );
+    if (dateHit !== -1) return dateHit;
+  }
+  return -1;
+}
+
 /** "type <value> in the next text box" — fills the next empty field. */
 export function matchTypeInNextBox(text: string): string | null {
   const m = text.trim().match(/^type (.+?) in(?:to)? (?:the )?next(?: text)? ?box[.!]?$/i);
@@ -217,6 +350,7 @@ export function parseAskUpdateIntent(text: string): string | null {
   if (/^add\s+(?:a\s+)?transaction[:\s]+/i.test(q)) return "add a record";
   if (/^add\s+(?:an\s+)?activity(?:\s+entry)?[:\s]+/i.test(q)) return "add a record";
   if (/^(?:apply|load|use)(?: the)? \w+ role template$/i.test(q) || /^role template (?:for (?:the )?)?\w+$/i.test(q)) return "apply a role template (it creates sample records)";
+  if (parseFieldChange(q) && !matchSetField(q)) return "change a field on the open panel";
   if (matchSetField(q)) return "set a form field";
   if (matchTypeInNextBox(q) != null) return "type into a form field";
   if (matchMakeSelected(q) != null) return "select a form field value";

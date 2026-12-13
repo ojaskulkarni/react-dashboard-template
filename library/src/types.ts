@@ -53,6 +53,14 @@ export interface QuerySpec {
    * ("" / absent = not promoted). The view itself stays in the
    * configuration data; the panel only remembers its name. */
   savedView?: string;
+  /** Query-builder conditions (declared field / comparison / value)
+   * built in the per-panel query builder; every condition must
+   * match (AND semantics). Absent/empty = no conditions. */
+  conditions?: Array<{
+    field: string;
+    op: "contains" | "equals" | "starts" | "notcontains" | "empty" | "notempty";
+    value: string;
+  }>;
 }
 
 export type Accent = "indigo" | "teal" | "amber" | "rose" | "slate";
@@ -224,6 +232,12 @@ export interface SavedView {
   text: string;
   createdDaysAgo: number | null;
   sqlView: string;
+  /** Query-builder conditions the view was built with (AND semantics). */
+  conditions?: Array<{
+    field: string;
+    op: "contains" | "equals" | "starts" | "notcontains" | "empty" | "notempty";
+    value: string;
+  }>;
 }
 
 /** A relationship mapping as stored in the configuration data:

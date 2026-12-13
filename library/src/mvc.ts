@@ -726,6 +726,15 @@ export const DASHBOARD_BEHAVIOR = {
     enabled: false,
     flag: "supervisorMode",
     /**
+     * Whether the menu's supervisor item is an interactive
+     * toggle. TRUE only in the demo copy, for testing both roles.
+     * A deployed host leaves it FALSE: the menu item then renders
+     * as a read-only status line showing the supervisor status
+     * that arrived with the host's sign-in claims, and no user
+     * can flip it. Internal behavior config — not a user setting.
+     */
+    demoToggle: true,
+    /**
      * Roles (from the host's user → role table) whose callers the
      * HOST passes as supervisors (CallerContext.supervisor) when it
      * applies its own rule — the demo host passes supervisor=true
@@ -764,7 +773,57 @@ export type DashboardBehavior = typeof DASHBOARD_BEHAVIOR;
  * DASHBOARD_BEHAVIOR.supervisor). One flag, three effects: Ask
  * updates, the all-entities master view, and panel provenance. */
 export function supervisorModeEnabled(): boolean {
-  return DASHBOARD_BEHAVIOR.supervisor.enabled;
+  const override = demoSupervisorOverride();
+  return override ?? DASHBOARD_BEHAVIOR.supervisor.enabled;
+}
+
+// ------------------------------------------------------------
+// The DEMO supervisor toggle (testing only).
+//
+// The demo copy carries a View-menu toggle that switches
+// supervisor mode on/off so both roles can be tested in the
+// demo: supervisor-only surfaces (Save view, the all-entities
+// tree, panel provenance, Ask updates) appear and disappear with
+// it. The choice is kept in the browser's local storage, for the
+// demo copy only. THIS IS NOT the production mechanism: in a
+// real host the supervisor flag arrives with the signed-in
+// user's claims (CallerContext.supervisor, passed by the host's
+// sign-in) and no menu can switch it — see INTEGRATION.md.
+
+const DEMO_SUPERVISOR_KEY = "rdt-demo-supervisor";
+let demoSupervisorCache: boolean | null | undefined;
+
+/** Whether the menu's supervisor item may be flipped by the
+ * user: the library's internal behavior config decides — the
+ * demo enables it for testing; deployed hosts leave it off and
+ * the item is a read-only status line there. */
+export function demoSupervisorToggleEnabled(): boolean {
+  return DASHBOARD_BEHAVIOR.supervisor.demoToggle;
+}
+
+/** The demo toggle's current choice: true / false once the user
+ * has used the toggle, null while it has never been touched. */
+export function demoSupervisorOverride(): boolean | null {
+  if (demoSupervisorCache !== undefined) return demoSupervisorCache;
+  try {
+    const raw = globalThis.localStorage?.getItem(DEMO_SUPERVISOR_KEY);
+    demoSupervisorCache = raw === "on" ? true : raw === "off" ? false : null;
+  } catch {
+    demoSupervisorCache = null;
+  }
+  return demoSupervisorCache;
+}
+
+/** Set (or clear, with null) the demo supervisor toggle choice. */
+export function setDemoSupervisorOverride(value: boolean | null): void {
+  demoSupervisorCache = value;
+  try {
+    if (value == null) globalThis.localStorage?.removeItem(DEMO_SUPERVISOR_KEY);
+    else globalThis.localStorage?.setItem(DEMO_SUPERVISOR_KEY, value ? "on" : "off");
+  } catch {
+    // storage unavailable — the in-memory choice still applies
+    // for this session.
+  }
 }
 
 /** Whether an entity shows in the master data view: supervisor

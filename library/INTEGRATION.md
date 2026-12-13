@@ -729,6 +729,48 @@ setting:
   off the supervisor role passed from the library config, not off
   anything a user can toggle. It is off by default and is a
   deliberate, later step — not the priority.
+- **The demo's View-menu supervisor toggle is a testing affordance
+  only.** The demo copy carries a "Supervisor mode" item in its
+  View menu that flips the flag locally so both roles can be
+  tested (supervisor-only surfaces — Save view in the Query view,
+  the all-entities tree, panel provenance strips — appear and
+  disappear with it). Its interactivity is gated by
+  `DASHBOARD_BEHAVIOR.supervisor.demoToggle` in the library's
+  internal behavior config: the demo enables it; **a deployed host
+  leaves it off**, and the menu item then renders as a read-only
+  status line ("Supervisor mode: On/Off · from sign-in") that
+  cannot be flipped. In production the flag arrives with the
+  caller's sign-in claims (`CallerContext.supervisor`, §6) — do
+  not mistake the demo toggle for the production mechanism, and do
+  not wire a user-facing switch to the flag in a real host.
+
+**Queries, panels, and click-through.** Every query-bound panel
+(query / chart / pie) carries its query in the layout: its own
+controls offer **Edit query**, which opens the query builder for
+that panel — the declared entities with their relationships and
+filters listed, field conditions built by choosing — and saving
+rebinds the panel to the edited query (per user, persisted in
+their layout; a brand-new panel gets its query the same way). The
+Query view runs the same builder; running a query there never
+spawns a panel — a panel appears only when a supervisor promotes
+a saved view ("Add as panel") or the user adds one deliberately.
+Chart click-through is record-first: a chart item that maps to a
+record opens that record (its form, in a panel or a new window per
+the entity's configured open mode); an item that maps to no single
+record falls back to the entity's search screen (the Query view).
+New-window opening applies only where an MVC link or a configured
+form URL exists for the entity: a table-only / SQL entity has no
+MVC link, so its click-through target loads in the same window as
+an extra panel on the dashboard instead — never a browser window,
+never a replacement of the current view.
+
+**Contract reminder.** The dashboard discovers everything through
+the static host contract (`SERVICE_MODEL`): entities, fields,
+forms, and controller actions. **Any time you add a new controller
+action (or entity, field, or form) to the host, add it to the
+contract too** — the UI picks it up automatically at runtime;
+anything not in the contract is invisible to the dashboard, the
+Query builder, and Ask.
 
 **Keeping the query set current.** The query metadata (declared
 entities/fields, the SQL entity config, the Ask-only queries) is

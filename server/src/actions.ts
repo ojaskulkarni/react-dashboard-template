@@ -61,6 +61,20 @@ const querySpecSchema = z.object({
   // the configuration data (dashboard_state.saved_views); the panel
   // only remembers its name.
   savedView: z.string().max(80).default(""),
+  // Query-builder conditions (field / comparison / value) built in
+  // the per-panel query builder: every condition must match (AND).
+  // The panel's results are its query's results — editing the
+  // conditions in the panel's builder updates the panel.
+  conditions: z
+    .array(
+      z.object({
+        field: z.string().max(40),
+        op: z.enum(["contains", "equals", "starts", "notcontains", "empty", "notempty"]),
+        value: z.string().max(120),
+      }),
+    )
+    .max(8)
+    .default([]),
 });
 
 export const panelSchema = z.object({
@@ -504,6 +518,19 @@ const savedViewSchema = z.object({
   text: z.string().max(120).default(""),
   createdDaysAgo: z.number().int().min(0).max(3650).nullable().default(null),
   sqlView: z.string().max(40).default(""),
+  // Query-builder conditions the view was built with (AND
+  // semantics) — opening the view rebuilds the same query, and
+  // promoting it to a panel carries the conditions into the panel.
+  conditions: z
+    .array(
+      z.object({
+        field: z.string().max(40),
+        op: z.enum(["contains", "equals", "starts", "notcontains", "empty", "notempty"]),
+        value: z.string().max(120),
+      }),
+    )
+    .max(8)
+    .default([]),
 });
 export type SavedView = z.infer<typeof savedViewSchema>;
 function parseSavedViews(json: string): SavedView[] {
@@ -529,17 +556,55 @@ const BUILTIN_TEMPLATES: BuiltinTemplate[] = [
     // The start layout — the main dashboard: the Data Tree docked on
     // the left as a thin menu (the dock is part of the dashboard, not
     // a panel), and the desktop on the right holding the panels. The
-    // Query View is a default panel of its own on the desktop,
-    // present from the start like the Data Tree dock; both can be
-    // hidden and reopened from the View menu. It is the fallback
-    // template, so a fresh copy and a reset land here.
+    // first screen is useful on its own: a row of four chart panels
+    // with sensible defaults (each bound to a declared entity, each
+    // clickable through to the underlying records), then the Query
+    // View panel. Both the tree and the panels can be hidden and
+    // reopened from the View menu. It is the fallback template, so a
+    // fresh copy and a reset land here.
     key: "desktop-start",
     name: "Desktop — Start",
     description:
-      "The main dashboard: the Data Tree docked on the left as a thin menu, the desktop on the right, and the Query View panel on the desktop by default. Open a record in the Data Tree and its form opens on the desktop; hide the Data Tree or the Query View and reopen either from the View menu.",
-    panelCount: 1,
+      "The main dashboard: the Data Tree docked on the left as a thin menu, the desktop on the right opening on a row of four charts — records per master, transaction amounts, transactions by status, and activity over time — each clickable through to its records, with the Query View panel below. Hide the Data Tree or any panel and reopen it from the View menu.",
+    panelCount: 5,
     colorScheme: "indigo",
     panels: [
+      p({
+        id: "ds-pie-masters",
+        type: "pie",
+        title: "Records by master",
+        span: 1,
+        accent: "indigo",
+        entity: "master",
+        body: "Linked records + transactions per master record, computed live. Click a slice to open the master record.",
+      }),
+      p({
+        id: "ds-chart-transactions",
+        type: "chart",
+        title: "Transaction amounts",
+        span: 1,
+        accent: "teal",
+        entity: "transactions",
+        body: "One bar per transaction, from the amount on each record. Click a bar to open the transaction.",
+      }),
+      p({
+        id: "ds-pie-status",
+        type: "pie",
+        title: "Transactions by status",
+        span: 1,
+        accent: "amber",
+        entity: "transactions",
+        body: "Transactions grouped by their status. Click a slice to open the record behind it.",
+      }),
+      p({
+        id: "ds-chart-activity",
+        type: "chart",
+        title: "Activity over time",
+        span: 1,
+        accent: "rose",
+        entity: "activity",
+        body: "Activity entries grouped by when they happened. Click a bar to open the entry.",
+      }),
       p({
         id: "ds-query",
         type: "query",
@@ -547,7 +612,7 @@ const BUILTIN_TEMPLATES: BuiltinTemplate[] = [
         span: 2,
         accent: "teal",
         body: "The Query View — a panel of its own on the desktop. Search any declared table here and open records from the results; their forms open on the desktop.",
-        querySpec: { entity: "master", text: "", field: "", createdDaysAgo: null, view: "list" as const, group: "", sqlView: "", related: "", savedView: "" },
+        querySpec: { entity: "master", text: "", field: "", createdDaysAgo: null, view: "list" as const, group: "", sqlView: "", related: "", savedView: "", conditions: [] },
       }),
     ],
   },
