@@ -2778,6 +2778,17 @@ export interface PanelEngineFacade {
   /** Close a panel: it leaves the engine's layout; the dashboard's
    * own record of the panel (visible: false) is the caller's side. */
   closePanel: (panelId: string) => boolean;
+  /** Close EVERY open panel (0.8.2): each close goes through
+   * closePanel — the same path as a panel's own close control, with
+   * the same activity entries and state cleanup — never a bulk
+   * removal beside it. Returns the ids that were closed, in open
+   * order. The target set is panelIdsForCloseAll. */
+  closeAllPanels: () => string[];
+  /** Close every open panel EXCEPT keepPanelId (0.8.2), each
+   * through closePanel like closeAllPanels. Returns the ids that
+   * were closed, in open order. The target set is
+   * panelIdsForCloseOthers. */
+  closeOtherPanels: (keepPanelId: string) => string[];
   /** The active panel's id, from the engine's active-panel event. */
   activePanelId: () => string | null;
   /** Cascade the floating groups: staggered offsets, restored sizes. */
@@ -3171,11 +3182,23 @@ export function recordPanelAction(openPanelIds: readonly string[], kind: string,
 // group to exactly the size it had); only its position staggers from
 // the origin by the step, wrapping after `wrapAfter` groups so a
 // long cascade stays on the desktop.
+//
+// With a viewport (0.8.2), each cascaded position is additionally
+// CLAMPED so the whole group lies inside the visible dashboard
+// area: a cascade always brings every floating panel fully into
+// view, however far out a saved position had drifted (a layout
+// saved on a wider screen, a group dragged past the edge). Without
+// a viewport the historical slot math applies unchanged.
 
 export interface CascadeOptions {
   originPx: number;
   stepPx: number;
   wrapAfter: number;
+  /** The visible dashboard area's width, when known: cascaded
+   * groups are clamped fully inside it (see the note above). */
+  viewportWidth?: number;
+  /** The visible dashboard area's height, when known. */
+  viewportHeight?: number;
 }
 
 export const CASCADE_DEFAULTS: CascadeOptions = { originPx: 24, stepPx: 36, wrapAfter: 6 };
@@ -3183,8 +3206,107 @@ export const CASCADE_DEFAULTS: CascadeOptions = { originPx: 24, stepPx: 36, wrap
 export function cascadeFloatingGroups<T extends FloatingGroupGeometry>(groups: readonly T[], options: CascadeOptions = CASCADE_DEFAULTS): T[] {
   return groups.map((g, i) => {
     const slot = i % Math.max(1, options.wrapAfter);
-    return { ...g, x: options.originPx + slot * options.stepPx, y: options.originPx + slot * options.stepPx };
+    const placed = { ...g, x: options.originPx + slot * options.stepPx, y: options.originPx + slot * options.stepPx };
+    if (options.viewportWidth != null || options.viewportHeight != null) {
+      return clampFloatingGeometry(placed, { width: options.viewportWidth ?? 0, height: options.viewportHeight ?? 0 });
+    }
+    return placed;
   });
+}
+
+// ------------------------------------------- floating viewport geometry
+// The geometry rules for floating groups against the visible
+// dashboard area (0.8.2). The engine's own maximize covers GRID
+// groups only — for a floating group it is a no-op — so a floating
+// panel's maximize / restore is the dashboard's own geometry pair,
+// built on these pure rules:
+//
+//   - maximize: the group fills the whole dashboard area exactly
+//     (maximizedFloatingGeometry) — its header, and with it the
+//     close control, sits at the area's top edge, always reachable.
+//   - restore: the group returns to the EXACT geometry it had
+//     before maximizing (restoredFloatingGeometry), clamped into
+//     view only if the area has shrunk since it was saved.
+//   - neither direction ever writes the panel's saved geometry:
+//     the pre-maximize geometry is held by the caller for the
+//     duration of the maximized state, exactly like the grid
+//     engine's maximize keeps its own restore state.
+
+/** A floating group's position + size, without its identity. */
+export interface FloatingGeometry {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** The visible dashboard area a floating group lives in. */
+export interface FloatingViewport {
+  width: number;
+  height: number;
+}
+
+/** Clamp a floating geometry so the whole group lies inside the
+ * viewport: the position moves the minimum amount needed (a group
+ * hanging off the right / bottom edge is pulled back; a negative
+ * position returns to 0). Sizes are NEVER changed — a group wider
+ * or taller than the viewport keeps its size and pins to the
+ * origin on that axis (the closest "fully inside" placement there
+ * is). A non-positive viewport dimension leaves that axis
+ * untouched, so callers without a measured area get the input
+ * back unchanged on that axis. Pure. */
+export function clampFloatingGeometry<T extends FloatingGeometry>(geometry: T, viewport: FloatingViewport): T {
+  const clampAxis = (pos: number, size: number, span: number): number => {
+    if (!(span > 0)) return pos;
+    return Math.min(Math.max(0, pos), Math.max(0, span - size));
+  };
+  return {
+    ...geometry,
+    x: clampAxis(geometry.x, geometry.width, viewport.width),
+    y: clampAxis(geometry.y, geometry.height, viewport.height),
+  };
+}
+
+/** The geometry of a maximized floating group: it fills the whole
+ * dashboard area — origin 0,0 at the area's full size, so the
+ * group's header (and its close control) is at the top of the
+ * area, inside the visible dashboard by construction. */
+export function maximizedFloatingGeometry(viewport: FloatingViewport): FloatingGeometry {
+  return { x: 0, y: 0, width: Math.max(0, viewport.width), height: Math.max(0, viewport.height) };
+}
+
+/** The geometry Restore returns a floating group to: the exact
+ * position and size it had before maximizing, clamped into the
+ * current viewport (a no-op clamp when the area is unchanged, so
+ * restore is exact; a real clamp only when the area shrank while
+ * the group was maximized). */
+export function restoredFloatingGeometry<T extends FloatingGeometry>(saved: T, viewport: FloatingViewport): T {
+  return clampFloatingGeometry(saved, viewport);
+}
+
+// --------------------------------------------- close all / close others
+// The target sets for the bulk closes (0.8.2), as pure functions
+// over the open panel ids, in open order. Every entry point — the
+// View menu's "Close all panels", the Data Tree's "Open forms"
+// Close all, a tab's right-click "Close others" / "Close all" —
+// resolves its target set here and then closes each id through
+// the facade's closePanel, so a bulk close produces exactly the
+// per-panel close's activity entries and state cleanup, and the
+// open-forms list empties by construction.
+
+/** Close-all's target set: every open panel id, in open order.
+ * Returns a fresh array; the input is never mutated. */
+export function panelIdsForCloseAll(openPanelIds: readonly string[]): string[] {
+  return [...openPanelIds];
+}
+
+/** Close-others' target set: every open panel id except the one
+ * being kept (the tab the context menu was opened on), in open
+ * order. A keep id that is not open keeps nothing — every open
+ * panel is a target. Returns a fresh array; the input is never
+ * mutated. */
+export function panelIdsForCloseOthers(openPanelIds: readonly string[], keepPanelId: string): string[] {
+  return openPanelIds.filter((id) => id !== keepPanelId);
 }
 
 // --------------------------------------------- hierarchy title (forms)
