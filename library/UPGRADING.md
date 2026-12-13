@@ -14,6 +14,15 @@ The two markers always match. Check this file for the notes on your
 version jump before rebuilding; contract changes are called out
 explicitly, and anything not mentioned here is additive or internal.
 
+## 0.8.1 — Dead-code removal (CI typecheck fix)
+
+The library ships as source, as before; copy the new source over
+the old and rebuild. Nothing changes for a host: this patch only
+removes an unused helper (`descriptorForLegacyScreen`) and its
+sole-purpose type alias from the client app, so the repo's client
+typecheck (`noUnusedLocals`) passes. No API, contract, or behavior
+changes.
+
 ## 0.8.0 — Workspace windows onto Dockview
 
 The library ships as source, as before; copy the new source over

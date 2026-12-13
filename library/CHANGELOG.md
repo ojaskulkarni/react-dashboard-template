@@ -1,5 +1,19 @@
 # Changelog — @ojaskulkarni/dashboard-ui
 
+## 0.8.1 — 2026-12-13
+
+Patch release: dead-code removal so the repo's CI typecheck stage
+passes. No behavior change.
+
+- **Removed the unused `descriptorForLegacyScreen` helper** from the
+  demo/space client (`client/src/App.tsx`), along with the
+  `WorkspaceScreen` type alias that existed only to type its
+  parameter. The helper had no call sites — saved legacy workspace
+  state migrates through `migrateWorkspaceToFormPanels` — but the
+  repo's client tsconfig enables `noUnusedLocals`, so the dead
+  declaration failed `tsc --noEmit` with TS6133 and blocked CI.
+  The client now typechecks clean under the stricter settings.
+
 ## 0.8.0 — 2026-12-13
 
 The workspace-windows round: the forms that used to open into the

@@ -78,7 +78,6 @@ type DataTreeState = Data["dataTreeState"];
 // layout exactly like the panels.
 type WorkspaceState = Data["workspaceState"];
 type EntityGroups = Data["entityGroups"];
-type WorkspaceScreen = WorkspaceState["windows"][number]["screens"][number];
 // The signed-in user and their role, from the user → role table in
 // Settings. Roles filter which entity groups appear in the layout (the
 // data tree and Lookup) — they do not lock any function or record.
@@ -434,7 +433,7 @@ function xlsxBlob(rows: (string | number)[][], sheetName: string): Blob {
 // map and controller actions, the data contract, and the persistence
 // rules.
 const LIBRARY_NAME = "@ojaskulkarni/dashboard-ui";
-const LIBRARY_VERSION = "0.8.0";
+const LIBRARY_VERSION = "0.8.1";
 
 const CRC_TABLE = (() => {
   const t = new Int32Array(256);
@@ -1235,27 +1234,6 @@ function addFormPanelInto(api: DockviewApi, fp: FormPanelDescriptor, index: numb
       height: DASHBOARD_BEHAVIOR.overlap.defaultPanelHeightPx,
     });
   }
-}
-
-// Map a legacy workspace screen (the pre-0.8.0 shape, still used by
-// a few internal call sites while they migrate) to the form-panel
-// descriptor that replaces it. Identity comes from the screen's
-// content — the same rule migrateWorkspaceToFormPanels applies to
-// saved state.
-function descriptorForLegacyScreen(screen: WorkspaceScreen): FormPanelDescriptor {
-  if (screen.kind === "record" && screen.recordKind && screen.recordId != null) return formPanelForRecord(screen.recordKind, screen.recordId, screen.title);
-  if (screen.kind === "form" && screen.form) return formPanelForForm(screen.form.entity, screen.form.action, screen.title);
-  if (screen.kind === "settings") return formPanelForSettings(screen.title || "Settings");
-  if (screen.kind === "query")
-    return {
-      id: `form-query-${screen.key}`.slice(0, 80),
-      kind: "query",
-      title: screen.title,
-      ...(screen.query ? { query: { entity: screen.query.entity, text: screen.query.text, field: screen.query.field } } : {}),
-    };
-  if (screen.kind === "tree") return { id: "form-tree", kind: "tree", title: screen.title };
-  if (screen.kind === "panel" && screen.panelId) return { id: `form-panel-${screen.panelId}`, kind: "panel", title: screen.title, panelId: screen.panelId };
-  return { id: `form-screen-${screen.key}`.slice(0, 80), kind: "panel", title: screen.title };
 }
 
 // ------------------------------------------------------------------ app
