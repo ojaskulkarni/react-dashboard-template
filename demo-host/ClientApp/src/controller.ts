@@ -1149,6 +1149,17 @@ export function mergeViewsImport(
   };
 }
 
+/** Delete one saved view from the configuration (0.8.6): the
+ * list without the view of the given id, in the original order.
+ * An id that is not in the list returns the list unchanged in
+ * content. The input is never mutated — the caller persists the
+ * returned list through the normal layout save, so the deletion
+ * lands in the persisted savedViews exactly like an import's
+ * additions do. Pure. */
+export function removeSavedView(savedViews: readonly SavedView[], viewId: string): SavedView[] {
+  return savedViews.filter((v) => v.id !== viewId);
+}
+
 /**
  * Layout profiles — exportable / importable between users as a JSON
  * file. A profile is the whole layout state: panels (with modes and
@@ -3716,6 +3727,82 @@ export function floatingGeometryMatchesArea(measuredOverlay: FloatingGeometry, a
 export function nextMaximizeCorrection<T extends FloatingGeometry>(requested: T, measuredOverlay: FloatingGeometry, targetArea: DesktopArea, tolerancePx = 1): T | null {
   if (floatingGeometryMatchesArea(measuredOverlay, targetArea, tolerancePx)) return null;
   return correctedFloatingGeometry(requested, measuredOverlay, targetArea);
+}
+
+// --------------------------------- maximize session + resize (0.8.6)
+// A floating maximize is a SESSION: the panel's id, the EXACT
+// geometry Restore returns it to (captured at the moment of
+// maximizing, in desktop-area space), and the desktop area's size
+// at capture. Through 0.8.5 the fill was computed ONCE from that
+// session's area and never re-applied: closing the data tree (or
+// resizing the window) widened the shell, and the maximized panel
+// kept its old width — the live demo measured the panel at ~1250
+// wide against a shell widened to ~1563. The session rules below
+// are what a host drives on container resize:
+//
+//   - `remaximizedRequest` — while the session is live, EVERY
+//     container resize re-derives the fill from the CURRENT shell
+//     box, so the maximized panel tracks the shell on all four
+//     edges (it is `maximizedRequestGeometry` over the fresh
+//     boxes: when the shell fills its container, target and
+//     engine area are the same box and the request is the plain
+//     {0, 0, width, height} fill of the NEW box).
+//   - `sessionRestoreGeometry` — Restore is unaffected by any
+//     number of resizes: it returns the captured geometry
+//     EXACTLY while the area's size is the size at capture, and
+//     clamps it into the area only when the area has a DIFFERENT
+//     size at restore time (the panel still lands fully inside
+//     the desktop it returns to; its size is never changed).
+//   - neither direction ever writes the panel's saved geometry:
+//     the session is held by the caller for the duration of the
+//     maximized state, exactly as before. Pure.
+
+/** One floating-maximize session (0.8.6): which panel is
+ * maximized, the exact geometry Restore returns it to (in
+ * desktop-area space, captured at maximize time), and the
+ * desktop area's size at capture. */
+export interface FloatingMaximizeSession {
+  panelId: string;
+  restore: FloatingGeometry;
+  areaWidth: number;
+  areaHeight: number;
+}
+
+/** Open a maximize session: capture the panel's pre-maximize
+ * geometry (desktop-area space) and the area's size at capture. */
+export function floatingMaximizeSession(panelId: string, restore: FloatingGeometry, area: FloatingViewport): FloatingMaximizeSession {
+  return { panelId, restore: { ...restore }, areaWidth: area.width, areaHeight: area.height };
+}
+
+/** The fill request for a live session against the CURRENT
+ * boxes (0.8.6): re-derived on every container resize, so a
+ * maximized panel tracks the shell box it must fill — the data
+ * tree closing beside it widens the shell and the panel widens
+ * with it, on all four edges. Pure. */
+export function remaximizedRequest(session: FloatingMaximizeSession, targetArea: DesktopArea, engineArea: DesktopArea): FloatingGeometry {
+  void session;
+  return maximizedRequestGeometry(targetArea, engineArea);
+}
+
+/** Whether the desktop area's size differs from the size the
+ * session captured at maximize time (0.8.6) — the one condition
+ * under which Restore clamps instead of returning the captured
+ * geometry unchanged. Pure. */
+export function sessionAreaResized(session: FloatingMaximizeSession, area: FloatingViewport): boolean {
+  return area.width !== session.areaWidth || area.height !== session.areaHeight;
+}
+
+/** The geometry Restore returns the session's panel to, in
+ * desktop-area space (0.8.6): the EXACT captured geometry while
+ * the area still has its capture size — any resizes in between
+ * (each re-applied to the fill by `remaximizedRequest`) leave
+ * it untouched — and the captured geometry clamped into the
+ * area, via a page-space round trip against the current area,
+ * only when the area's size at restore time differs from the
+ * capture size. Pure. */
+export function sessionRestoreGeometry(session: FloatingMaximizeSession, area: DesktopArea): FloatingGeometry {
+  if (!sessionAreaResized(session, area)) return { ...session.restore };
+  return desktopSpaceGeometry(restoredFloatingGeometryInArea(pageSpaceGeometry(session.restore, area), area), area);
 }
 
 // --------------------------------------------- close all / close others
