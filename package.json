@@ -1,9 +1,9 @@
 {
   "dependencies": {
-    "@hatch/space-sdk": "file:/opt/hatch/skills/spaces/ts-runtime/dist/space-sdk.tgz",
+    "@hatch/space-sdk": "file:./vendor/space-sdk.tgz",
     "@tanstack/react-query": "5.100.10",
     "drizzle-orm": "0.45.2",
-    "lucide-react": "file:/home/hatch/workspace/space-deps/react-dashboard-template/dbcbef5279ca43f741c22090b70270ed06ae62713bc9dd82ca9e2d4d3269be0957e043296df95c74182b813a17da3ef507762fba02bf347dc119493e13fa7f17.tgz",
+    "lucide-react": "0.469.0",
     "react": "19.2.5",
     "react-dom": "19.2.5",
     "recharts": "2.15.3",
