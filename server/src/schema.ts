@@ -114,6 +114,14 @@ export const dashboardState = sqliteTable("dashboard_state", {
   relationships: text("relationships").notNull().default(""),
   ownershipConfig: text("ownership_config").notNull().default("{}"),
   savedViews: text("saved_views").notNull().default("[]"),
+  // The Ask prompt configuration (JSON AskPromptConfig): the
+  // templates, included context, and rule settings for the prompts
+  // Ask builds (web search, pasted-image questions, feed
+  // distillation), edited in Settings → Ask prompt configuration
+  // and applied by the server's prompt builder under
+  // ASK_PROMPT_RULES. "" means "not configured" — the declared
+  // defaults apply.
+  askPromptConfig: text("ask_prompt_config").notNull().default(""),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),

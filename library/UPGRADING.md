@@ -14,6 +14,39 @@ The two markers always match. Check this file for the notes on your
 version jump before rebuilding; contract changes are called out
 explicitly, and anything not mentioned here is additive or internal.
 
+## 0.4.1 — Prompt configuration in Settings; Ask panel on the window standard
+
+Additive; no breaking changes. Copy the new source over and rebuild.
+
+- **New action (demo hosts)**: `saveAskPromptConfig` persists the
+  `AskPromptConfig` with the dashboard state (the demo stores it in
+  a new `ask_prompt_config` column — migration 0019); the server's
+  prompt builder reads the stored configuration for every prompt.
+  Hosts that configure prompts only through the contract document
+  do not need the action.
+- **Ask panel chrome**: the panel renders with the standard window
+  classes; no contract change.
+
+## 0.4.0 — UI standards, the standard task set, paste, the client cache, prompt configuration
+
+Additive; no breaking changes. Copy the new source over and rebuild.
+
+- **New contract surface (all optional)**: the `Ask.*` agent
+  methods (omit any from your contract document's `agentMethods`
+  to withhold that standard task) and the contract document's
+  `askPromptConfig` (partial; merged over the defaults by
+  `parseContractDocument`). Hosts that serve the demo's action
+  names add `askWebSearch` / `askAboutImage` routes for the two
+  server-side tasks, or omit their methods instead.
+- **New exports**: `ASK_STANDARD_TASKS`, `standardTaskEnabled`,
+  `askTaskUnavailable`, `parseWebSearchRequest`,
+  `ASK_WEB_SEARCH_OFFLINE`, `ASK_PROMPT_RULES`,
+  `AskPromptConfig`, `DEFAULT_ASK_PROMPT_CONFIG`,
+  `mergeAskPromptConfig`, `buildAskPrompt` (all from `src/ask.ts`).
+- **Styling**: the demo app's theme gains the `ui-*` standard
+  classes; hosts restyle through tokens as before (§8's scoping
+  rule now names the `ui-*` namespace).
+
 ## 0.3.2 — compile-time optimization and diagrams
 
 No behavior or contract changes — copy the new source over and

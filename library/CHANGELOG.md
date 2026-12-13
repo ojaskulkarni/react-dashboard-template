@@ -1,5 +1,69 @@
 # Changelog — @ojaskulkarni/dashboard-ui
 
+## 0.4.1 — 2026-12-13
+
+The prompt feature is configurable in the app, and the Ask panel
+takes the standard window chrome.
+
+- **Prompt configuration in Settings**: the demo's Settings gains
+  an "Ask — standard tasks & prompt configuration" section — the
+  standard task set with each task's availability in the copy, the
+  declared prompt rules, and the full `AskPromptConfig` as an
+  editable form (the three templates, the include toggles, the
+  verbatim-URL and declared-context rules, the item cap). Saving
+  persists it server-side (the new `saveAskPromptConfig` action,
+  stored with the dashboard state) and every prompt the server
+  builds — web search, pasted image, feed distillation — is built
+  from it. Reset restores the declared defaults. A deployed host
+  can still supply the same configuration through its contract
+  document instead; the two paths write the same shape.
+- **Ask panel on the window standard**: the Ask panel now uses
+  the same window chrome as every other window (`.window-panel`
+  body, `.window-titlebar` + `ui-titlebar` header, standard dots),
+  its speaker and microphone toggles are the standard icon button,
+  its per-answer Copy / Export / Speak tools are the standard
+  small secondary action, and its draft-form fields are the
+  standard field box. The panel also gains a "Standard tasks &
+  prompt rules" section listing the task set with availability,
+  the prompt rules, and the configuration currently in force.
+
+## 0.4.0 — 2026-12-13
+
+UI standards for similar surfaces, the Ask standard task set,
+paste, the client cache, and configurable prompt engineering.
+
+- **UI standards**: one standard for every similar surface,
+  defined as `ui-*` component classes in the theme — one primary
+  and one secondary action, ghost/danger variants, one icon
+  button, one field box (`ui-input`) for inputs/selects/textareas,
+  one toggle pill (`ui-chip`), one micro-label (`ui-label`), one
+  toolbar bar, one section card, and one window title bar
+  (standard dots + icon-only Maximize/Close) shared by sheets,
+  the Query window, the query builder, workspace windows, views,
+  and the Ask panel. Settings carries a live "Interface
+  standards" specimen section.
+- **The standard task set** (`ASK_STANDARD_TASKS`, declared in
+  `AGENT_METHODS`): web search (`Ask.WebSearch`, online-gated,
+  sources shown, repeats within the hour served from the client
+  cache), form handling (`Ask.FormHandling`, supervisor gate on
+  updates), dictation (`Ask.Dictation`), export (`Ask.Export`),
+  and pasted image questions (`Ask.ReadPastedImage`). A host
+  controls availability by listing or omitting each method in
+  its contract document.
+- **Paste**: the Ask prompt accepts pasted text (into the box)
+  and pasted images (attached, downscaled, read on Send).
+- **The client cache**: prompt history, pasted items, and recent
+  results in the browser's local storage, on the device only —
+  reusable from the panel's cache section, ↑ / ↓ walks history.
+- **Prompt engineering, declared and configurable**:
+  `ASK_PROMPT_RULES` (instruction first, declared context only,
+  labeled sections, constrained output, grounded uncertainty)
+  and `buildAskPrompt`; a host adjusts templates, included
+  context, and rule settings through its contract document's
+  `askPromptConfig` (`AskPromptConfig`, merged over the
+  defaults) — no code change. INTEGRATION.md §6e documents the
+  set.
+
 ## 0.3.2 — 2026-12-13
 
 Compile-time optimization and integration diagrams. No behavior

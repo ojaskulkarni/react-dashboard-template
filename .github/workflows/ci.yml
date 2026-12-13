@@ -1,0 +1,137 @@
+# CI for the React Dashboard Template.
+#
+# The dashboard is still under development — this pipeline exists to show
+# exactly what is failing and to confirm each fix as it lands. The stages
+# follow the agreed order:
+#   1. Resolve compilation errors (TypeScript first)
+#   2. Fix the package build and exports, so the library can be consumed
+#   3. Build the React frontend and the ASP.NET Core MVC host together
+#   4. Run automated tests and confirm the builds are reproducible
+#   5. Validate integration (API endpoints, authentication surface, dashboard)
+#
+# The jobs are deliberately independent (no `needs:` chain): every stage
+# runs on every push even while errors remain in another stage, so the
+# Actions tab is a clear record of what fails and when each fix works.
+# Do not declare the dashboard integration-ready until this pipeline is
+# green end to end and the security checks are complete.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  # Stage 1 — compilation errors, including TypeScript.
+  compile:
+    name: "1 · Compilation (TypeScript)"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - name: Install dependencies
+        run: bun install
+      - name: Typecheck app (client + server)
+        run: bun run typecheck
+      - name: Typecheck library
+        working-directory: library
+        run: bun run typecheck
+
+  # Stage 2 — package build and exports: the reusable library must build
+  # and pack so other applications can consume it.
+  package:
+    name: "2 · Library package build & exports"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - name: Install dependencies
+        run: bun install
+      - name: Build the library package
+        working-directory: library
+        run: bun run build:lib
+      - name: Verify the packed package is consumable
+        working-directory: library
+        run: |
+          npm pack --dry-run
+          test -f dist/index.js
+          test -f dist/index.d.ts
+
+  # Stage 3 — React frontend and ASP.NET Core MVC host built together.
+  build-host:
+    name: "3 · Frontend + MVC host build"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - name: Install dependencies
+        run: bun install
+      - name: Build the React frontend and server
+        run: bun run build
+      - name: Build the .NET library project
+        run: dotnet build library/dotnet/OjasKulkarni.Dashboard/OjasKulkarni.Dashboard.csproj -c Release
+      - name: Build the sample MVC host
+        run: dotnet build library/sample-host/SampleHost.csproj -c Release
+
+  # Stage 4 — automated tests, and the library build run twice to prove
+  # the output is reproducible.
+  test:
+    name: "4 · Tests & reproducible build"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - name: Install dependencies
+        run: bun install
+      - name: Run the library test suite
+        working-directory: library
+        run: bun run test
+      - name: Rebuild and compare (reproducibility)
+        working-directory: library
+        run: |
+          bun run build:lib
+          find dist -type f -exec sha256sum {} + | sort > /tmp/build1.sha
+          rm -rf dist
+          bun run build:lib
+          find dist -type f -exec sha256sum {} + | sort > /tmp/build2.sha
+          diff /tmp/build1.sha /tmp/build2.sha
+
+  # Stage 5 — integration smoke validation: the sample host serves the
+  # dashboard contract endpoint and the dashboard page. Authentication in
+  # a real host comes from the host's own sign-in; here we verify the
+  # contract endpoint answers and the dashboard shell loads.
+  integration:
+    name: "5 · Integration validation (smoke)"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - name: Install dependencies
+        run: bun install
+      - name: Build the React frontend into the host
+        run: bun run build
+      - name: Run the sample host and probe the contract endpoint
+        run: |
+          dotnet run --project library/sample-host/SampleHost.csproj -c Release --urls http://localhost:5080 &
+          HOST_PID=$!
+          trap "kill $HOST_PID || true" EXIT
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:5080/api/dashboard/contract > /tmp/contract.json; then break; fi
+            sleep 2
+          done
+          test -s /tmp/contract.json
+          curl -sf http://localhost:5080/ > /tmp/dashboard.html
+          test -s /tmp/dashboard.html

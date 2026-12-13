@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
-import { AGENT_METHODS, appendPromptCandidate, applyQueryConditions, askQueryOnlyRefusal, buildLayoutProfile, buildViewsExport, callerContextOf, canAuthorViews, DASHBOARD_BEHAVIOR, dashboardController, demoSupervisorToggleEnabled, dockPanelOrder, entityController, entityShowsInMasterView, fieldLabelFor, filterRowsByOwnership, findFieldChangeTarget, formOpenTargetFor, formUrlTemplateFor, gridEngineAvailable, isWalkthroughSave, isWalkthroughSkip, isWalkthroughStart, isWalkthroughStop, mergeViewsImport, ownershipFieldFor, PANEL_MODES, matchAskOnlyQuery, parseAskUpdateIntent, parseFieldChange, parseFieldNavigation, parseSettingsFile, parseViewsExport, relationshipsOf, resolveFieldChangeValue, resolveFormUrl, scopedCaller, SCREEN_FORMS, serializeSettingsFile, SERVICE_MODEL, setDemoSupervisorOverride, supervisorModeEnabled, type AskPromptCandidate, type CallerContext, type DashboardData, type EntityFormUrlConfig, type FormEntity, type LayoutProfile, type LookupHit, type OwnershipConfig, type QueryCondition, type RelationshipMapping, type SavedView, type ScreenForm, type ScreenFormField } from "./controller";
+import { AGENT_METHODS, appendPromptCandidate, applyQueryConditions, askQueryOnlyRefusal, ASK_PROMPT_RULES, ASK_STANDARD_TASKS, ASK_WEB_SEARCH_OFFLINE, askTaskUnavailable, DEFAULT_ASK_PROMPT_CONFIG, buildLayoutProfile, buildViewsExport, callerContextOf, canAuthorViews, DASHBOARD_BEHAVIOR, dashboardController, demoSupervisorToggleEnabled, dockPanelOrder, entityController, entityShowsInMasterView, fieldLabelFor, filterRowsByOwnership, findFieldChangeTarget, formOpenTargetFor, formUrlTemplateFor, gridEngineAvailable, isWalkthroughSave, isWalkthroughSkip, isWalkthroughStart, isWalkthroughStop, mergeViewsImport, ownershipFieldFor, PANEL_MODES, matchAskOnlyQuery, parseAskUpdateIntent, parseFieldChange, parseFieldNavigation, parseSettingsFile, parseViewsExport, parseWebSearchRequest, relationshipsOf, resolveFieldChangeValue, resolveFormUrl, scopedCaller, SCREEN_FORMS, serializeSettingsFile, SERVICE_MODEL, setDemoSupervisorOverride, standardTaskEnabled, supervisorModeEnabled, type AskPromptCandidate, type AskPromptConfig, type CallerContext, type DashboardData, type EntityFormUrlConfig, type FormEntity, type LayoutProfile, type LookupHit, type OwnershipConfig, type QueryCondition, type RelationshipMapping, type SavedView, type ScreenForm, type ScreenFormField } from "./controller";
 import {
 AppWindow,
 ArrowDown,
@@ -474,7 +474,7 @@ function xlsxBlob(rows: (string | number)[][], sheetName: string): Blob {
 // map and controller actions, the data contract, and the persistence
 // rules.
 const LIBRARY_NAME = "@ojaskulkarni/dashboard-ui";
-const LIBRARY_VERSION = "0.3.2";
+const LIBRARY_VERSION = "0.4.1";
 
 const CRC_TABLE = (() => {
   const t = new Int32Array(256);
@@ -1132,7 +1132,7 @@ export function App() {
         <SafeAreaTopScrim backgroundColor="var(--bg)" />
         <div className="px-5 py-10">
           <p className="font-medium">The dashboard couldn't load.</p>
-          <button type="button" className="mt-4 rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-medium text-[var(--on-accent)]" onClick={() => dash.refetch()}>
+          <button type="button" className="mt-4 ui-btn-primary" onClick={() => dash.refetch()}>
             Try again
           </button>
         </div>
@@ -2235,7 +2235,7 @@ export function App() {
             Settings menu; the top stays clean. */}
         <div className="mx-auto flex max-w-[1560px] items-center gap-2 px-4 py-1.5 sm:px-6">
           <p className="min-w-0 flex-1 truncate text-sm">
-            <span className="font-mono text-[11px] tracking-widest whitespace-nowrap text-[var(--dim)] uppercase">Active template · </span>
+            <span className="ui-label whitespace-nowrap">Active template · </span>
             <span className="font-display font-semibold">{data.activeTemplateName}</span>
           </p>
           {data.deploymentMode === "login" && (
@@ -2249,7 +2249,7 @@ export function App() {
                 }
                 setSignedIn(false);
               }}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-xs font-medium"
+              className="ui-btn-secondary ui-btn-sm shrink-0 gap-1.5"
             >
               Sign out
             </button>
@@ -2276,7 +2276,7 @@ export function App() {
         ) : (
           <>
           {data.layoutFilter.trim() && (
-            <div className="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2" role="status">
+            <div className="mb-4 ui-toolbar" role="status">
               <span className="text-sm">
                 Layout filter: <span className="font-medium">“{data.layoutFilter}”</span>
                 <span className="text-[var(--dim)]"> — applied to the record lists in the panels and the data tree.</span>
@@ -2287,7 +2287,7 @@ export function App() {
                 onClick={() =>
                   saveLayout.mutate({ panels, density: data.density, panelCount: data.panelCount, markCustomized: false, layoutFilter: "" })
                 }
-                className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-2.5 py-1.5 text-xs font-medium"
+                className="ml-auto ui-btn-secondary ui-btn-sm gap-1.5"
               >
                 <X size={13} aria-hidden /> Clear filter
               </button>
@@ -2317,7 +2317,7 @@ export function App() {
                   panels reopen from the View menu / Settings. */}
               {maximizedWindow && !maximizedWindow.minimized && data.dataTreeOpen ? (
                 <div role="dialog" aria-label={`${maximizedWindow.title} maximized — docked on the right, beside the Data Tree`}>
-                  <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
+                  <div className="mb-3 ui-toolbar">
                     <span className="font-display text-sm font-semibold">{maximizedWindow.title} — maximized</span>
                     <span className="text-sm text-[var(--dim)]">Docked on the right — the Data Tree stays visible on the left.</span>
                     <span className="ml-auto flex flex-wrap gap-2">
@@ -2325,7 +2325,7 @@ export function App() {
                         type="button"
                         aria-label={`Restore ${maximizedWindow.title}`}
                         onClick={() => workspaceActions.toggleMaximizeWindow(maximizedWindow.id)}
-                        className="inline-flex items-center gap-2 rounded-lg bg-[var(--accent)] px-3.5 py-2 text-sm font-medium text-[var(--on-accent)]"
+                        className="ui-btn-primary gap-2"
                       >
                         <Minimize size={15} aria-hidden /> Restore window
                       </button>
@@ -2334,7 +2334,7 @@ export function App() {
                         aria-label={`Close ${maximizedWindow.title}`}
                         title="Close — back to the dashboard"
                         onClick={() => workspaceActions.closeWindow(maximizedWindow.id)}
-                        className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-[var(--dim)] hover:text-[var(--text)]"
+                        className="ui-btn-ghost ui-btn-sm gap-1.5"
                       >
                         <X size={14} aria-hidden /> Close
                       </button>
@@ -2345,7 +2345,7 @@ export function App() {
               ) : maximizedPanel && data.dataTreeOpen ? (
                 <div role="dialog" aria-label={`${maximizedPanel.title} maximized — docked on the right, beside the Data Tree`}>
                   <div
-                    className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2"
+                    className="mb-3 ui-toolbar"
                     onDoubleClick={(e) => {
                       if ((e.target as HTMLElement).closest("button")) return;
                       setMaximizedId(null);
@@ -2367,7 +2367,7 @@ export function App() {
                         type="button"
                         aria-label={`Export ${maximizedPanel.title}`}
                         onClick={() => exportPanel(maximizedPanel, data)}
-                        className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2"
+                        className="ui-btn-icon"
                       >
                         <Download size={15} aria-hidden />
                       </button>
@@ -2375,7 +2375,7 @@ export function App() {
                         type="button"
                         aria-label={`Restore ${maximizedPanel.title}`}
                         onClick={() => setMaximizedId(null)}
-                        className="inline-flex items-center gap-2 rounded-lg bg-[var(--accent)] px-3.5 py-2 text-sm font-medium text-[var(--on-accent)]"
+                        className="ui-btn-primary gap-2"
                       >
                         <Minimize size={15} aria-hidden /> Restore
                       </button>
@@ -2384,13 +2384,13 @@ export function App() {
                         aria-label={`Close ${maximizedPanel.title} maximized view`}
                         title="Close the maximized view"
                         onClick={() => setMaximizedId(null)}
-                        className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2"
+                        className="ui-btn-icon"
                       >
                         <X size={15} aria-hidden />
                       </button>
                     </span>
                   </div>
-                  <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 sm:p-7">
+                  <div className="ui-section-card p-5 sm:p-7">
                     <SupervisorMetaStrip panel={maximizedPanel} />
                     <PanelBody
                       panel={maximizedPanel}
@@ -2482,7 +2482,7 @@ export function App() {
                 </div>
               )}
               {shownPanels.length === 0 && openWindows.filter((w) => !w.minimized).length === 0 && (
-                <div className="rounded-xl border border-dashed border-[var(--border)] bg-[var(--surface)] px-5 py-10 text-center">
+                <div className="ui-section-card px-5 py-10 text-center">
                   <p className="font-display text-lg font-semibold">The desktop is empty</p>
                   <p className="mx-auto mt-1 max-w-md text-sm text-[var(--dim)]">
                     Pick a record in the Data Tree dock on the left and its form opens here as a panel. The Query View panel can be shown again from the View menu.
@@ -2500,7 +2500,7 @@ export function App() {
               )}
               {customizing && (
                 <div className="mt-4 flex flex-wrap items-center gap-3">
-                  <button type="button" onClick={() => setAddOpen(true)} className="inline-flex items-center gap-2 rounded-lg bg-[var(--accent)] px-4 py-2.5 text-sm font-medium text-[var(--on-accent)]">
+                  <button type="button" onClick={() => setAddOpen(true)} className="ui-btn-primary gap-2">
                     <Plus size={16} aria-hidden /> Add panel
                   </button>
                 </div>
@@ -2511,8 +2511,8 @@ export function App() {
           </div>
 
                     {openWindows.some((w) => w.minimized) && (
-            <div aria-label="Minimized windows taskbar" className="sticky bottom-2 z-30 mt-6 flex flex-wrap items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 shadow-lg">
-              <span className="font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">Minimized</span>
+            <div aria-label="Minimized windows taskbar" className="sticky bottom-2 z-30 mt-6 ui-toolbar shadow-lg">
+              <span className="ui-label">Minimized</span>
               {openWindows
                 .filter((w) => w.minimized)
                 .map((w) => (
@@ -2525,7 +2525,7 @@ export function App() {
                       workspaceActions.toggleMinimize(w.id);
                       requestAnimationFrame(() => document.getElementById(`window-${w.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" }));
                     }}
-                    className="inline-flex items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-alt)] px-3 py-1.5 text-sm font-medium"
+                    className="ui-btn-secondary gap-2 bg-[var(--surface-alt)]"
                   >
                     <AppWindow size={14} aria-hidden className="text-[var(--accent)]" />
                     {w.title}
@@ -2541,7 +2541,7 @@ export function App() {
       {maximizedWindow && !maximizedWindow.minimized && !data.dataTreeOpen && (
         <div className="fixed inset-0 z-[80] overflow-y-auto bg-[var(--bg)] pt-safe" role="dialog" aria-modal="true" aria-label={`${maximizedWindow.title} maximized`}>
           <div className="mx-auto max-w-[1560px] px-4 py-4 sm:px-6">
-            <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
+            <div className="mb-3 ui-toolbar">
               <span className="font-display text-sm font-semibold">{maximizedWindow.title} — maximized to full screen</span>
               <span className="text-sm text-[var(--dim)]">This panel is maximized to full screen. Restore returns it to the desktop; Close closes it and takes you back to the dashboard.</span>
               <span className="ml-auto flex flex-wrap gap-2">
@@ -2549,7 +2549,7 @@ export function App() {
                   type="button"
                   aria-label={`Restore ${maximizedWindow.title}`}
                   onClick={() => workspaceActions.toggleMaximizeWindow(maximizedWindow.id)}
-                  className="inline-flex items-center gap-2 rounded-lg bg-[var(--accent)] px-3.5 py-2 text-sm font-medium text-[var(--on-accent)]"
+                  className="ui-btn-primary gap-2"
                 >
                   <Minimize size={15} aria-hidden /> Restore window
                 </button>
@@ -2558,7 +2558,7 @@ export function App() {
                   aria-label={`Close ${maximizedWindow.title}`}
                   title="Close — back to the dashboard"
                   onClick={() => workspaceActions.closeWindow(maximizedWindow.id)}
-                  className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-[var(--dim)] hover:text-[var(--text)]"
+                  className="ui-btn-ghost ui-btn-sm gap-1.5"
                 >
                   <X size={14} aria-hidden /> Close
                 </button>
@@ -2582,7 +2582,7 @@ export function App() {
                   persist([...panels, makePanel(t)]);
                   setAddOpen(false);
                 }}
-                className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-3 text-left"
+                className="ui-section-card px-3 py-3 text-left"
               >
                 <span className="font-display text-sm font-semibold">{TYPE_LABEL[t]}</span>
                 <span className="mt-0.5 block font-mono text-[11px] text-[var(--dim)]">{t}</span>
@@ -2606,7 +2606,7 @@ export function App() {
                 <span aria-hidden className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: ACCENT_HEX[maximizedPanel.accent] }} />
                 <div className="min-w-0">
                   <h2 className="truncate font-display text-lg leading-tight font-semibold">{maximizedPanel.title}</h2>
-                  <p className="font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">{TYPE_LABEL[maximizedPanel.type]} · maximized{panelModeEntity(maximizedPanel) ? ` · Mode: ${panelModeLabel(maximizedPanel)}` : ""}</p>
+                  <p className="ui-label">{TYPE_LABEL[maximizedPanel.type]} · maximized{panelModeEntity(maximizedPanel) ? ` · Mode: ${panelModeLabel(maximizedPanel)}` : ""}</p>
                 </div>
               </div>
               {panelModeEntity(maximizedPanel) && (
@@ -2619,14 +2619,14 @@ export function App() {
                   type="button"
                   aria-label={`Export ${maximizedPanel.title}`}
                   onClick={() => exportPanel(maximizedPanel, data)}
-                  className="pointer-events-auto rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2 shadow-md"
+                  className="pointer-events-auto ui-btn-icon shadow-md"
                 >
                   <Download size={16} aria-hidden />
                 </button>
                 <button
                   type="button"
                   onClick={() => setMaximizedId(null)}
-                  className="pointer-events-auto inline-flex items-center gap-2 rounded-lg bg-[var(--accent)] px-3.5 py-2 text-sm font-medium text-[var(--on-accent)] shadow-md"
+                  className="pointer-events-auto ui-btn-primary gap-2 shadow-md"
                 >
                   <Minimize size={15} aria-hidden /> Restore
                 </button>
@@ -2635,7 +2635,7 @@ export function App() {
                   aria-label={`Close ${maximizedPanel.title} maximized view`}
                   title="Close the maximized view"
                   onClick={() => setMaximizedId(null)}
-                  className="pointer-events-auto rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2 shadow-md"
+                  className="pointer-events-auto ui-btn-icon shadow-md"
                 >
                   <X size={16} aria-hidden />
                 </button>
@@ -2643,7 +2643,7 @@ export function App() {
             </div>
           </div>
           <div className="h-full overflow-y-auto px-4 pt-28 pb-8 sm:px-6">
-            <div className="mx-auto w-full max-w-7xl rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 sm:p-7">
+            <div className="mx-auto w-full max-w-7xl ui-section-card p-5 sm:p-7">
               <div className="mx-auto max-w-4xl text-base">
                 <SupervisorMetaStrip panel={maximizedPanel} />
                 <PanelBody
@@ -2731,7 +2731,7 @@ export function App() {
           type="button"
           aria-label="Open Ask panel"
           onClick={() => setAskOpen(true)}
-          className="fixed right-4 bottom-safe-offset-4 z-[90] inline-flex items-center gap-2 rounded-full bg-[var(--accent)] px-4 py-3 text-sm font-medium text-[var(--on-accent)] shadow-lg"
+          className="fixed right-4 bottom-safe-offset-4 z-[90] ui-btn-primary gap-2 rounded-full shadow-lg"
         >
           <MessageCircle size={17} aria-hidden /> Ask
         </button>
@@ -2855,7 +2855,7 @@ function PanelCard(props: PanelCardProps) {
   };
   const accent = ACCENT_HEX[panel.accent];
   const bodyPad = data.density === "compact" ? "px-3.5 pb-3.5" : "px-5 pb-5";
-  const chipCls = "pointer-events-auto shrink-0 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2 shadow-md";
+  const chipCls = "ui-btn-icon pointer-events-auto shadow-md";
   return (
     <article
       id={`panel-${panel.id}`}
@@ -2909,7 +2909,7 @@ function PanelCard(props: PanelCardProps) {
           <span aria-hidden className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: accent }} />
           <div className="min-w-0">
             <h2 className="truncate font-display text-base leading-tight font-semibold">{panel.title}</h2>
-            <p className="truncate font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">
+            <p className="truncate ui-label">
               {TYPE_LABEL[panel.type]} · {panel.span === 2 ? "wide" : "standard"} · {panel.height}
               {panel.entity !== "none" && <> · source: {entityLabel(panel.entity)}</>}
               {panelModeEntity(panel) && <> · Mode: {panelModeLabel(panel)}</>}
@@ -3019,7 +3019,7 @@ function PanelCard(props: PanelCardProps) {
 
 function ToolBtn({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
   return (
-    <button type="button" aria-label={label} title={label} onClick={onClick} className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
+    <button type="button" aria-label={label} title={label} onClick={onClick} className="ui-btn-icon">
       {children}
     </button>
   );
@@ -3231,7 +3231,7 @@ function FeedPanel({
           type="button"
           onClick={() => refresh.mutate()}
           disabled={refresh.isPending}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-xs font-medium disabled:opacity-50"
+          className="ui-btn-secondary ui-btn-sm shrink-0 gap-1.5 disabled:opacity-50"
         >
           <RefreshCw size={12} aria-hidden className={refresh.isPending ? "animate-spin" : undefined} />
           {refresh.isPending ? "Refreshing…" : "Refresh"}
@@ -3297,9 +3297,9 @@ function FeedTopicEditor({
         onChange={(e) => onChange(e.target.value)}
         placeholder="Feed topic — e.g. ODA food safety"
         {...FIELDS.saveLayout.panels.feedTopic}
-        className="min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-sm"
+        className="min-w-0 flex-1 ui-input"
       />
-      <button type="submit" className="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-sm font-semibold text-[var(--on-accent)]">
+      <button type="submit" className="ui-btn-primary">
         Set topic
       </button>
     </form>
@@ -3335,7 +3335,7 @@ function ItineraryPanel({
         <p className="text-sm text-[var(--dim)]">No stops in this itinerary yet.{customizing ? " Add the first stop below." : " Turn on Customize to add stops."}</p>
       ) : (
         <div className="overflow-hidden rounded-xl border border-[var(--border)]">
-          <div className="grid grid-cols-[minmax(6rem,10rem)_1fr_auto] gap-2 border-b border-[var(--border)] bg-[var(--surface-alt)] px-3 py-2 font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase" aria-hidden>
+          <div className="grid grid-cols-[minmax(6rem,10rem)_1fr_auto] gap-2 border-b border-[var(--border)] bg-[var(--surface-alt)] px-3 py-2 ui-label" aria-hidden>
             <span>When</span>
             <span>Stop</span>
             <span />
@@ -3349,7 +3349,7 @@ function ItineraryPanel({
                   type="button"
                   aria-label={`Remove itinerary stop ${e.text}`}
                   onClick={() => onPanelChange({ ...panel, entries: entries.filter((_, xi) => xi !== i) })}
-                  className="rounded-lg border border-[var(--border)] px-2 py-1 text-xs"
+                  className="ui-btn-secondary ui-btn-sm"
                 >
                   Remove
                 </button>
@@ -3378,7 +3378,7 @@ function ItineraryPanel({
             value={when}
             onChange={(e) => setWhen(e.target.value)}
             placeholder="Day 1 · 09:00"
-            className="w-36 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-sm"
+            className="w-36 ui-input"
           />
           <label className="sr-only" htmlFor={`itin-stop-${panel.id}`}>Stop</label>
           <input
@@ -3387,9 +3387,9 @@ function ItineraryPanel({
             value={stop}
             onChange={(e) => setStop(e.target.value)}
             placeholder="Stop — place, activity, or leg"
-            className="min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-sm"
+            className="min-w-0 flex-1 ui-input"
           />
-          <button type="submit" className="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-sm font-semibold text-[var(--on-accent)]">
+          <button type="submit" className="ui-btn-primary">
             Add stop
           </button>
         </form>
@@ -3444,8 +3444,7 @@ function QueryResultPanel({
   ]
     .filter(Boolean)
     .join(" · ");
-  const toggleBtn = (active: boolean) =>
-    `rounded-full px-3 py-1.5 text-xs font-medium ${active ? "bg-[var(--accent)] text-[var(--on-accent)]" : "border border-[var(--border)] bg-[var(--surface)]"}`;
+  const toggleBtn = (_active: boolean) => "ui-chip";
   return (
     <div>
       <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -3497,7 +3496,7 @@ function QueryResultPanel({
             for (const h of hits) rows.push([spec.entity, h.id, h.title, h.subtitle, h.badge]);
             downloadBlob(`${spec.entity}-query-results.xlsx`, xlsxBlob(rows, spec.entity));
           }}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium"
+          className="ui-btn-secondary ui-btn-sm shrink-0 gap-1.5"
         >
           <Download size={13} aria-hidden /> Export (Excel)
         </button>
@@ -3744,7 +3743,7 @@ function SqlViewSelect({ kind, value, onChange, id, purpose = "lookup" }: { kind
   return (
     <div className="mb-2 flex flex-wrap items-center gap-2">
       <label className="text-xs font-medium" htmlFor={id}>View</label>
-      <select id={id} value={current} onChange={(e) => onChange(e.target.value)} className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm">
+      <select id={id} value={current} onChange={(e) => onChange(e.target.value)} className="ui-input">
         {views.map((v) => (
           <option key={v.key} value={v.key}>{v.label}</option>
         ))}
@@ -3786,7 +3785,7 @@ function PanelModeBar({
             aria-pressed={panel.mode === m.mode}
             title={m.description}
             onClick={() => onPanelChange?.({ ...panel, mode: m.mode })}
-            className={`rounded-full px-2.5 py-1 text-xs font-medium ${panel.mode === m.mode ? "bg-[var(--accent)] text-[var(--on-accent)]" : "border border-[var(--border)] bg-[var(--surface)] text-[var(--dim)]"}`}
+            className="ui-chip"
           >
             {m.label}
           </button>
@@ -3815,7 +3814,7 @@ function GridEngineControl({ panel, onPanelChange }: { panel: Panel; onPanelChan
     <div className="mb-2">
       {onPanelChange && (
         <div className="flex flex-wrap items-center gap-1" role="group" aria-label={`Grid engine for panel ${panel.title}`}>
-          <span className="mr-1 font-mono text-[10px] tracking-wider text-[var(--dim)] uppercase">Grid</span>
+          <span className="mr-1 ui-label">Grid</span>
           {(
             [
               { e: "list", label: "Regular list" },
@@ -3827,7 +3826,7 @@ function GridEngineControl({ panel, onPanelChange }: { panel: Panel; onPanelChan
               type="button"
               aria-pressed={engine === o.e}
               onClick={() => onPanelChange({ ...panel, gridEngine: o.e })}
-              className={`rounded-full px-2.5 py-1 text-xs font-medium ${engine === o.e ? "bg-[var(--accent)] text-[var(--on-accent)]" : "border border-[var(--border)] text-[var(--dim)]"}`}
+              className="ui-chip"
             >
               {o.label}
             </button>
@@ -3865,7 +3864,7 @@ function OwnerScopeSelect({
   const value = panel.ownerScope ? panel.ownerScope : caller.supervisor ? "all" : caller.user;
   return (
     <div className="mb-2 flex flex-wrap items-center gap-2">
-      <label htmlFor={`owner-scope-${panel.id}`} className="font-mono text-[10px] tracking-wider text-[var(--dim)] uppercase">
+      <label htmlFor={`owner-scope-${panel.id}`} className="ui-label">
         User scope
       </label>
       <select
@@ -3874,7 +3873,7 @@ function OwnerScopeSelect({
         value={value}
         disabled={!onPanelChange}
         onChange={(e) => onPanelChange?.({ ...panel, ownerScope: e.target.value })}
-        className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm disabled:opacity-70"
+        className="ui-input disabled:opacity-70"
       >
         <option value="all">All users</option>
         {users.map((u) => (
@@ -3956,7 +3955,7 @@ function PanelLookupMode({
             setField(e.target.value);
             if (panel && onPanelChange) onPanelChange({ ...panel, lookupField: e.target.value });
           }}
-          className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm"
+          className="ui-input"
         >
           {fields.map((f) => (
             <option key={f.name} value={f.name}>{f.label}</option>
@@ -3972,7 +3971,7 @@ function PanelLookupMode({
             if (panel && onPanelChange && term !== panel.lookupText) onPanelChange({ ...panel, lookupText: term });
           }}
           placeholder={`Value in ${activeField?.label ?? "field"}…`}
-          className="min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-sm"
+          className="min-w-0 flex-1 ui-input"
         />
       </div>
       <p className="mt-2 font-mono text-[11px] text-[var(--dim)]">{hits.length} of {rows.length} records</p>
@@ -4055,7 +4054,7 @@ function PanelGraphMode({ kind, data, panel, onPanelChange }: { kind: RecordKind
             setField(e.target.value);
             if (panel && onPanelChange) onPanelChange({ ...panel, graphField: e.target.value });
           }}
-          className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm"
+          className="ui-input"
         >
           {fields.map((f) => (
             <option key={f.name} value={f.name}>{f.label}</option>
@@ -4071,7 +4070,7 @@ function PanelGraphMode({ kind, data, panel, onPanelChange }: { kind: RecordKind
                 setChart(c);
                 if (panel && onPanelChange) onPanelChange({ ...panel, graphStyle: c });
               }}
-              className={`rounded-full px-2.5 py-1 text-xs font-medium ${chart === c ? "bg-[var(--accent)] text-[var(--on-accent)]" : "border border-[var(--border)] text-[var(--dim)]"}`}
+              className="ui-chip"
             >
               {c === "pie" ? "Pie" : "Bars"}
             </button>
@@ -4153,7 +4152,7 @@ function RelatedPanels({
               key={`${r.from}-${r.to}`}
               type="button"
               onClick={() => onOpenRelatedPanel?.(other)}
-              className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] px-2.5 py-1 text-xs hover:bg-[var(--surface-alt)]"
+              className="ui-btn-secondary ui-btn-sm gap-1.5 rounded-full hover:bg-[var(--surface-alt)]"
               aria-label={`Look up related ${SERVICE_MODEL.find((sv) => sv.kind === other)?.label ?? other} in this panel`}
             >
               <Link2 size={11} aria-hidden className="text-[var(--dim)]" />
@@ -4208,7 +4207,7 @@ function PanelBody({
         <PanelModeBar panel={panel} onPanelChange={onPanelChange} />
         {onPanelChange && (
           <div className="mb-3 flex flex-wrap items-center gap-1" role="group" aria-label={`Entity for panel ${panel.title}`}>
-            <span className="mr-1 font-mono text-[10px] tracking-wider text-[var(--dim)] uppercase">Entity</span>
+            <span className="mr-1 ui-label">Entity</span>
             {SERVICE_MODEL.map((sv) => {
               const ent: EntityKind = sv.kind === "transaction" ? "transactions" : (sv.kind as EntityKind);
               const activeEnt: EntityKind = panel.entity !== "none" ? panel.entity : modeEntity === "transaction" ? "transactions" : modeEntity;
@@ -4219,7 +4218,7 @@ function PanelBody({
                   aria-pressed={activeEnt === ent}
                   aria-label={`Toggle panel entity to ${sv.label}`}
                   onClick={() => onPanelChange({ ...panel, entity: ent, lookupField: "", lookupText: "", sqlView: "" })}
-                  className={`rounded-full px-2.5 py-1 text-xs font-medium ${activeEnt === ent ? "bg-[var(--accent)] text-[var(--on-accent)]" : "border border-[var(--border)] text-[var(--dim)]"}`}
+                  className="ui-chip"
                 >
                   {sv.label}
                 </button>
@@ -4393,7 +4392,7 @@ function PanelViewContent({
                   <span className="min-w-0">
                     <span className="block truncate text-sm">{t.label}</span>
                     {t.status && (
-                      <span className="mt-0.5 inline-block rounded-full bg-[var(--surface-alt)] px-2 py-0.5 font-mono text-[10px] tracking-wide text-[var(--dim)] uppercase">{t.status}</span>
+                      <span className="mt-0.5 inline-block rounded-full bg-[var(--surface-alt)] px-2 py-0.5 ui-label tracking-wide">{t.status}</span>
                     )}
                   </span>
                   <span className="font-mono text-sm">{t.amount}</span>
@@ -4582,7 +4581,7 @@ function PanelViewContent({
       return (
         <div>
           <p className="font-display text-4xl font-bold tracking-tight" style={{ color: ACCENT_HEX[panel.accent] }}>{count != null ? count : panel.metric || "—"}</p>
-          {count != null && <p className="mt-1 font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">{entityLabel(panel.entity)} in the API</p>}
+          {count != null && <p className="mt-1 ui-label">{entityLabel(panel.entity)} in the API</p>}
           {panel.body && <p className="mt-2 text-sm text-[var(--dim)]">{panel.body}</p>}
         </div>
       );
@@ -4722,10 +4721,10 @@ function AddRecordForm({ kind }: { kind: "master" | "transaction" | "activity" }
     value,
     onChange: (e: React.ChangeEvent<HTMLInputElement>) => setValue(e.target.value),
     placeholder: label,
-    className: "min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm",
+    className: "min-w-0 flex-1 ui-input",
   };
-  const extraCls = "w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm";
-  const extraLabelCls = "block font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase mb-1";
+  const extraCls = "w-full ui-input";
+  const extraLabelCls = "block ui-label mb-1";
   const set = (name: string) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
     setExtra((prev) => ({ ...prev, [name]: e.target.value }));
   return (
@@ -4743,11 +4742,11 @@ function AddRecordForm({ kind }: { kind: "master" | "transaction" | "activity" }
           aria-expanded={expanded}
           aria-label={expanded ? "Hide the extra fields" : "Show more fields for the new record"}
           onClick={() => setExpanded((v) => !v)}
-          className="shrink-0 rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-medium"
+          className="shrink-0 ui-btn-secondary"
         >
           {expanded ? "Fewer fields" : "More fields"}
         </button>
-        <button type="submit" className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-2 text-sm font-medium text-[var(--on-accent)]">
+        <button type="submit" className="ui-btn-primary shrink-0 gap-1">
           <Plus size={14} aria-hidden /> Add
         </button>
       </div>
@@ -4904,11 +4903,11 @@ function RecordPage({
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex flex-wrap items-center gap-2">
           <BackButton onBack={onBack} label={embedded ? "Back" : undefined} />
-          <button type="button" aria-label="Close — back to the dashboard" title="Close this form and return to the dashboard" onClick={() => (onClose ?? onBack)()} className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm font-medium">
+          <button type="button" aria-label="Close — back to the dashboard" title="Close this form and return to the dashboard" onClick={() => (onClose ?? onBack)()} className="ui-btn-secondary gap-1.5">
             <X size={15} aria-hidden /> Close
           </button>
         </div>
-          <button type="button" aria-label="Close — back to the dashboard" title="Close this form and return to the dashboard" onClick={() => (onClose ?? onBack)()} className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm font-medium">
+          <button type="button" aria-label="Close — back to the dashboard" title="Close this form and return to the dashboard" onClick={() => (onClose ?? onBack)()} className="ui-btn-secondary gap-1.5">
             <X size={15} aria-hidden /> Close
           </button>
         </div>
@@ -4929,13 +4928,13 @@ function RecordPage({
   return (
     <div className="mx-auto max-w-3xl" id="record-layout">
       <BackButton onBack={onBack} label={embedded ? "Back" : undefined} />
-      <p className="mt-5 font-mono text-[11px] tracking-widest text-[var(--dim)] uppercase">
+      <p className="mt-5 ui-label">
         {kindLabel} · {focusForm ? "opened to the form" : "layout for the form"}
       </p>
       <h2 className="mt-1 font-display text-2xl font-bold">{title}</h2>
       {meta && <p className="mt-1 font-mono text-sm text-[var(--dim)]">{meta}</p>}
       <p className="mt-2 flex flex-wrap items-center gap-2 text-sm">
-        <span className="font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">Form URL · MVC action</span>
+        <span className="ui-label">Form URL · MVC action</span>
         {formTarget === "window" ? (
           <a href={formUrl} target="_blank" rel="noreferrer" aria-label={`Open the form for ${title} in a new window`} className="font-mono text-xs break-all text-[var(--accent)] underline">
             {formUrl}
@@ -4959,7 +4958,7 @@ function RecordPage({
             target="_blank"
             rel="noreferrer"
             aria-label={`Print ${title} — open the print URL in a new window`}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-xs font-medium"
+            className="ui-btn-secondary ui-btn-sm gap-1.5"
           >
             <Printer size={13} aria-hidden /> Print
           </a>
@@ -4970,7 +4969,7 @@ function RecordPage({
       {master && master.linked.length > 0 && (
         <section className="mt-6">
           <h3 className="font-display text-base font-semibold">Linked records</h3>
-          <ul className="mt-2 divide-y divide-[var(--border)] rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4">
+          <ul className="mt-2 divide-y divide-[var(--border)] ui-section-card px-4">
             {master.linked.map((l) => (
               <li key={l.id}>
                 <button type="button" className="flex w-full items-center gap-2 py-3 text-left text-sm" onClick={() => onOpen("linked", l.id)} aria-label={`Open linked record ${l.label}`}>
@@ -5005,7 +5004,7 @@ function RecordPage({
       {linkedTxns.length > 0 && (
         <section className="mt-6">
           <h3 className="font-display text-base font-semibold">Transactions under this record</h3>
-          <ul className="mt-2 divide-y divide-[var(--border)] rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4">
+          <ul className="mt-2 divide-y divide-[var(--border)] ui-section-card px-4">
             {linkedTxns.map((t) => (
               <li key={t.id}>
                 <button type="button" className="flex w-full items-baseline gap-2 py-3 text-left text-sm" onClick={() => onOpen("transaction", t.id)} aria-label={`Open transaction ${t.label}`}>
@@ -5028,7 +5027,7 @@ function RecordPage({
           />
         </div>
       ) : (
-        <div className="mt-8 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4">
+        <div className="mt-8 ui-section-card p-4">
           <h3 className="font-display text-base font-semibold">Edit this record</h3>
           <p className="mt-1 text-sm text-[var(--dim)]">
             You landed on the layout for this record's form — its details and related records above. The form itself is closed; open it when you're ready to change something.
@@ -5037,7 +5036,7 @@ function RecordPage({
             type="button"
             onClick={() => setFormOpen(true)}
             aria-label={`Open the edit form for ${title}`}
-            className="mt-3 inline-flex items-center gap-2 rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-medium text-[var(--on-accent)]"
+            className="mt-3 ui-btn-primary gap-2"
           >
             <Pencil size={15} aria-hidden /> Open the form
           </button>
@@ -5049,15 +5048,15 @@ function RecordPage({
         {confirmingDelete ? (
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm">Delete this record{selected.kind === "master" ? " and its linked records" : ""}?</span>
-            <button type="button" className="rounded-lg bg-red-600 px-3 py-2 text-sm font-medium text-white" onClick={() => del.mutate()} disabled={del.isPending}>
+            <button type="button" className="ui-btn-danger" onClick={() => del.mutate()} disabled={del.isPending}>
               Yes, delete
             </button>
-            <button type="button" className="rounded-lg border border-[var(--border)] px-3 py-2 text-sm" onClick={() => setConfirmingDelete(false)}>
+            <button type="button" className="ui-btn-secondary" onClick={() => setConfirmingDelete(false)}>
               Keep it
             </button>
           </div>
         ) : (
-          <button type="button" className="inline-flex items-center gap-2 rounded-lg border border-[var(--border)] px-3 py-2 text-sm text-red-600" onClick={() => setConfirmingDelete(true)}>
+          <button type="button" className="ui-btn-danger-ghost gap-2" onClick={() => setConfirmingDelete(true)}>
             <Trash2 size={14} aria-hidden /> Delete this record
           </button>
         )}
@@ -5068,7 +5067,7 @@ function RecordPage({
 
 function BackButton({ onBack, label = "Back to dashboard" }: { onBack: () => void; label?: string }) {
   return (
-    <button type="button" onClick={onBack} className="inline-flex items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-sm font-medium">
+    <button type="button" onClick={onBack} className="ui-btn-secondary gap-2">
       <ArrowLeft size={16} aria-hidden /> {label}
     </button>
   );
@@ -5244,11 +5243,11 @@ function RecordEditForm({
     document.getElementById("rec-name")?.focus({ preventScroll: true });
   }, []);
 
-  const inputCls = "w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm";
-  const labelCls = "block font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase mb-1";
+  const inputCls = "w-full ui-input";
+  const labelCls = "block ui-label mb-1";
 
   return (
-    <form id="record-edit-form" onSubmit={submit} className="mt-8 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4">
+    <form id="record-edit-form" onSubmit={submit} className="mt-8 ui-section-card p-4">
       <h3 className="font-display text-base font-semibold">Edit this record</h3>
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
         <div className="sm:col-span-2">
@@ -5300,7 +5299,7 @@ function RecordEditForm({
           )}
         </div>
       </div>
-      <button type="submit" className="mt-3 inline-flex items-center gap-2 rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-medium text-[var(--on-accent)]">
+      <button type="submit" className="mt-3 ui-btn-primary gap-2">
         <Save size={15} aria-hidden /> Save changes
       </button>
     </form>
@@ -5308,6 +5307,53 @@ function RecordEditForm({
 }
 
 // ------------------------------------------------------------------ sheet
+
+/**
+ * The standard window dots — the same three controls, in the same
+ * order and size, on every window: red closes, yellow collapses to
+ * the title bar, green maximizes / restores. One component so a
+ * sheet, the Query window, the query builder, and the Ask panel can
+ * never drift apart (the UI standard for similar surfaces).
+ */
+function WindowDots({
+  title,
+  onClose,
+  collapsed,
+  onToggleCollapse,
+  full,
+  onToggleFull,
+}: {
+  title: string;
+  onClose: () => void;
+  collapsed?: boolean;
+  onToggleCollapse?: () => void;
+  full?: boolean;
+  onToggleFull?: () => void;
+}) {
+  return (
+    <span className="flex shrink-0 items-center gap-1.5">
+      <button type="button" aria-label={`Close ${title} (red window dot)`} title="Close" onClick={onClose} className="ui-dot bg-[#e0655a]" />
+      {onToggleCollapse && (
+        <button
+          type="button"
+          aria-label={collapsed ? `Restore ${title} (yellow window dot)` : `Collapse ${title} to its title bar (yellow window dot)`}
+          title={collapsed ? "Restore" : "Collapse to title bar"}
+          onClick={onToggleCollapse}
+          className="ui-dot bg-[#e8b64c]"
+        />
+      )}
+      {onToggleFull && (
+        <button
+          type="button"
+          aria-label={full ? `Restore ${title} to window size (green window dot)` : `Maximize ${title} to fill the screen (green window dot)`}
+          title={full ? "Restore size" : "Maximize"}
+          onClick={onToggleFull}
+          className="ui-dot bg-[#5cb85c]"
+        />
+      )}
+    </span>
+  );
+}
 
 function Sheet({
   title,
@@ -5337,17 +5383,13 @@ function Sheet({
   return (
     <div className={`window-backdrop fixed inset-0 z-50 flex items-end justify-center sm:items-center ${full ? "sm:p-0" : "sm:p-4"}`} role="dialog" aria-modal="true" aria-label={title}>
       <div className={`window-panel flex w-full flex-col overflow-hidden rounded-b-none sm:rounded-b-[0.875rem] ${full ? "h-full max-h-none max-w-none sm:rounded-none" : `max-h-[92dvh] ${wide ? "max-w-2xl" : "max-w-lg"}`}`}>
-        <div className="window-titlebar flex items-center gap-2.5 px-4 py-3">
-          <span className="flex shrink-0 items-center gap-1.5">
-            <button type="button" aria-label={`Close ${title} (red window dot)`} title="Close" onClick={onClose} className="h-3 w-3 rounded-full bg-[#e0655a] ring-1 ring-black/10" />
-            <button type="button" aria-label={collapsed ? `Restore ${title} (yellow window dot)` : `Collapse ${title} to its title bar (yellow window dot)`} title={collapsed ? "Restore" : "Collapse to title bar"} onClick={() => setCollapsed((v) => !v)} className="h-3 w-3 rounded-full bg-[#e8b64c] ring-1 ring-black/10" />
-            <button type="button" aria-label={full ? `Restore ${title} to window size (green window dot)` : `Maximize ${title} to fill the screen (green window dot)`} title={full ? "Restore size" : "Maximize"} onClick={() => setFull((v) => !v)} className="h-3 w-3 rounded-full bg-[#5cb85c] ring-1 ring-black/10" />
-          </span>
+        <div className="window-titlebar ui-titlebar">
+          <WindowDots title={title} onClose={onClose} collapsed={collapsed} onToggleCollapse={() => setCollapsed((v) => !v)} full={full} onToggleFull={() => setFull((v) => !v)} />
           <span className="min-w-0 flex-1">
-            <h2 className="truncate font-display text-base leading-tight font-semibold">{title}</h2>
-            {subtitle && <span className="block truncate font-mono text-[11px] text-[var(--dim)]">{subtitle}</span>}
+            <h2 className="ui-title truncate">{title}</h2>
+            {subtitle && <span className="ui-subtitle">{subtitle}</span>}
           </span>
-          <button type="button" aria-label={`Close ${title}`} onClick={onClose} className="shrink-0 rounded-lg border border-[var(--window-border)] bg-[var(--window-bg)] p-2">
+          <button type="button" aria-label={`Close ${title}`} onClick={onClose} className="ui-btn-icon">
             <X size={16} aria-hidden />
           </button>
         </div>
@@ -5358,6 +5400,143 @@ function Sheet({
 }
 
 // --------------------------------------------------------------- settings
+
+// Settings → Ask prompt configuration: the prompt feature's
+// configuration surface in the app itself. Ask's model prompts
+// (web-search distillation, pasted-image questions, feed
+// distillation) are built by buildAskPrompt under ASK_PROMPT_RULES;
+// the templates, the included context, and the rule settings below
+// are the configuration that builder reads. Saving persists the
+// configuration server-side (the saveAskPromptConfig action, on the
+// dashboard state) and it applies to the next prompt Ask builds —
+// no code change. A deployed host can supply the same configuration
+// through its contract document's askPromptConfig instead.
+function AskPromptConfigSection({ data }: { data: Data }) {
+  const saved = data.askPromptConfig;
+  const [draft, setDraft] = useState<AskPromptConfig>(saved);
+  const [dirty, setDirty] = useState(false);
+  const dirtyRef = useRef(false);
+  const [note, setNote] = useState("");
+  const [error, setError] = useState("");
+  // Keep the form on the saved configuration when it changes
+  // elsewhere — never over unsaved edits, and never over a form
+  // that was just saved (the refetch lands a moment later with the
+  // same values; syncing on the dirty flag's change would flash
+  // the old values back first).
+  const savedJson = JSON.stringify(saved);
+  useEffect(() => {
+    if (!dirtyRef.current) setDraft(JSON.parse(savedJson) as AskPromptConfig);
+  }, [savedJson]);
+  const save = useMutation({
+    mutationFn: async (config: AskPromptConfig) => await dashboardController.saveAskPromptConfig({ config }),
+    onError: (e) => {
+      setNote("");
+      setError(e.message);
+    },
+    onSuccess: () => {
+      setError("");
+      dirtyRef.current = false;
+      setDirty(false);
+      setNote("Saved — the next prompt Ask builds (web search, pasted image, feed) uses this configuration.");
+    },
+  });
+  const set = (next: AskPromptConfig) => {
+    setDraft(next);
+    dirtyRef.current = true;
+    setDirty(true);
+    setNote("");
+    setError("");
+  };
+  const toggle = (label: string, value: boolean, apply: (v: boolean) => AskPromptConfig) => (
+    <button type="button" aria-pressed={value} aria-label={label} onClick={() => set(apply(!value))} className="ui-chip">
+      {label}: {value ? "on" : "off"}
+    </button>
+  );
+  return (
+    <section>
+      <h3 className="ui-label">Ask — standard tasks &amp; prompt configuration</h3>
+      <p className="mt-1 text-sm text-[var(--dim)]">
+        Ask ships a standard task set, like a standard library — each task is declared in the contract (its <span className="font-mono text-xs">Ask.*</span> method), and a host
+        offers exactly the tasks it declares:
+      </p>
+      <ul className="mt-2 space-y-1.5">
+        {ASK_STANDARD_TASKS.map((t) => (
+          <li key={t.id} className="flex flex-wrap items-baseline gap-x-2 text-sm">
+            <span className="font-medium">{t.label}</span>
+            <span className="font-mono text-[11px] text-[var(--dim)]">{t.method}</span>
+            <span className="text-xs text-[var(--dim)]">
+              {standardTaskEnabled(AGENT_METHODS, t.id) ? "available in this copy" : "not declared in this copy"}
+              {t.gate === "online" ? " · needs a connection" : t.gate === "supervisor-for-updates" ? " · updates carry the supervisor gate" : ""}
+            </span>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-3 text-sm text-[var(--dim)]">
+        Every prompt Ask sends to a model is built under the prompt-engineering rules — and the templates and rule settings under them are configuration, edited here:
+      </p>
+      <ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-[var(--dim)]">
+        {ASK_PROMPT_RULES.map((r) => (
+          <li key={r.id}>{r.rule}</li>
+        ))}
+      </ul>
+      <form
+        className="mt-3 space-y-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!draft.templates.webSearch.trim() || !draft.templates.feedDistill.trim() || !draft.templates.imageQuestion.trim()) {
+            setError("Each template needs its instruction sentence — a template can't be blank.");
+            return;
+          }
+          save.mutate(draft);
+        }}
+      >
+        <div>
+          <label htmlFor="apc-web" className="mb-1 block ui-label">Web search template — {"{topic}"} is the search topic</label>
+          <textarea id="apc-web" {...FIELDS.saveAskPromptConfig.config.templates.webSearch} rows={2} value={draft.templates.webSearch} onChange={(e) => set({ ...draft, templates: { ...draft.templates, webSearch: e.target.value } })} className="w-full ui-input" />
+        </div>
+        <div>
+          <label htmlFor="apc-feed" className="mb-1 block ui-label">Feed template — {"{topic}"} is the feed topic</label>
+          <textarea id="apc-feed" {...FIELDS.saveAskPromptConfig.config.templates.feedDistill} rows={2} value={draft.templates.feedDistill} onChange={(e) => set({ ...draft, templates: { ...draft.templates, feedDistill: e.target.value } })} className="w-full ui-input" />
+        </div>
+        <div>
+          <label htmlFor="apc-image" className="mb-1 block ui-label">Pasted-image template — the caller&apos;s question rides along as its own section</label>
+          <textarea id="apc-image" {...FIELDS.saveAskPromptConfig.config.templates.imageQuestion} rows={2} value={draft.templates.imageQuestion} onChange={(e) => set({ ...draft, templates: { ...draft.templates, imageQuestion: e.target.value } })} className="w-full ui-input" />
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {toggle("Include source text", draft.include.sourceText, (v) => ({ ...draft, include: { ...draft.include, sourceText: v } }))}
+          {toggle("Include the caller's question", draft.include.userQuestion, (v) => ({ ...draft, include: { ...draft.include, userQuestion: v } }))}
+          {toggle("Require verbatim URLs", draft.rules.requireVerbatimUrls, (v) => ({ ...draft, rules: { ...draft.rules, requireVerbatimUrls: v } }))}
+          {toggle("Declared context only", draft.rules.declaredContextOnly, (v) => ({ ...draft, rules: { ...draft.rules, declaredContextOnly: v } }))}
+          <span className="inline-flex items-center gap-2">
+            <label htmlFor="apc-max" className="ui-label">Max items</label>
+            <input id="apc-max" {...FIELDS.saveAskPromptConfig.config.rules.maxItems} type="number" value={draft.rules.maxItems} onChange={(e) => set({ ...draft, rules: { ...draft.rules, maxItems: Math.min(20, Math.max(1, Number(e.target.value) || 1)) } })} className="w-20 ui-input" />
+          </span>
+        </div>
+        {error && (
+          <p role="alert" className="text-sm text-red-600">{error}</p>
+        )}
+        {note && (
+          <p role="status" className="text-sm text-[var(--dim)]">{note}</p>
+        )}
+        <div className="flex flex-wrap gap-2">
+          <button type="submit" disabled={save.isPending || !dirty} className="ui-btn-primary disabled:opacity-50">
+            {save.isPending ? "Saving…" : "Save prompt configuration"}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              set(DEFAULT_ASK_PROMPT_CONFIG);
+              setNote("Defaults restored in the form — Save to apply them.");
+            }}
+            className="ui-btn-secondary"
+          >
+            Reset to defaults
+          </button>
+        </div>
+      </form>
+    </section>
+  );
+}
 
 function SettingsSheet({
   data,
@@ -5512,7 +5691,7 @@ function SettingsSheet({
     },
   });
 
-  const sectionTitle = "font-mono text-[11px] tracking-widest text-[var(--dim)] uppercase";
+  const sectionTitle = "ui-label";
 
   // Entity groups & roles helpers (this section's data is one saved
   // setting: groups, record assignments, and the user → role table).
@@ -5538,7 +5717,7 @@ function SettingsSheet({
             <button
               type="button"
               onClick={onOpenAsPanel}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-sm font-semibold text-[var(--on-accent)]"
+              className="ui-btn-primary shrink-0 gap-1.5"
             >
               <LayoutPanelLeft size={15} aria-hidden /> Open Settings as its own panel
             </button>
@@ -5558,11 +5737,11 @@ function SettingsSheet({
             >
               <LayoutGrid size={14} aria-hidden /> {customizing ? "Done customizing" : "Customize layout"}
             </button>
-            <button type="button" onClick={onAddPanel} className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-sm font-medium">
+            <button type="button" onClick={onAddPanel} className="ui-btn-secondary gap-1.5">
               <Plus size={14} aria-hidden /> Add a panel…
             </button>
           </div>
-          <div className="mt-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5">
+          <div className="mt-3 ui-section-card p-3.5">
             <h4 className="font-display text-sm font-semibold">Add a new panel — dynamically, from here</h4>
             <p className="mt-0.5 text-sm text-[var(--dim)]">
               Pick a panel type and add it without leaving Settings. It becomes <span className="font-medium text-[var(--text)]">its own separate panel</span> in
@@ -5572,7 +5751,7 @@ function SettingsSheet({
             </p>
             <div className="mt-2.5 flex flex-wrap items-end gap-2">
               <span className="min-w-44 flex-1">
-                <label htmlFor="settings-new-panel-type" className="mb-1 block font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">
+                <label htmlFor="settings-new-panel-type" className="mb-1 block ui-label">
                   Panel type
                 </label>
                 <select
@@ -5580,7 +5759,7 @@ function SettingsSheet({
                   aria-label="Type of the new panel"
                   value={newPanelType}
                   onChange={(e) => setNewPanelType(e.target.value as PanelType)}
-                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm"
+                  className="w-full ui-input"
                 >
                   {(Object.keys(TYPE_LABEL) as PanelType[]).map((t) => (
                     <option key={t} value={t}>
@@ -5596,7 +5775,7 @@ function SettingsSheet({
                   onAddPanelOfType(newPanelType);
                   setAddedPanelNote(`Added a separate ${TYPE_LABEL[newPanelType]} panel — it's in the list below and on the dashboard, saved with your settings.`);
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-2 text-sm font-medium text-[var(--on-accent)]"
+                className="ui-btn-primary gap-1.5"
               >
                 <Plus size={14} aria-hidden /> Add panel
               </button>
@@ -5660,7 +5839,7 @@ function SettingsSheet({
                 ))}
               </div>
               <div className="flex flex-1 flex-wrap content-start gap-1.5 p-2">
-                <span className="w-full font-mono text-[10px] tracking-wider text-[var(--dim)] uppercase">Desktop — panels rearrange here</span>
+                <span className="w-full ui-label">Desktop — panels rearrange here</span>
                 {data.panels.filter((pn) => pn.visible).slice(0, 4).map((pn) => (
                   <span key={pn.id} className="rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-1 text-[10px] font-medium">{pn.title}</span>
                 ))}
@@ -5792,13 +5971,13 @@ function SettingsSheet({
             showing through it. This preview is live: it uses the same background scheme as the window you're reading.
           </p>
           <div className="window-panel mt-3 overflow-hidden" aria-hidden>
-            <div className="window-titlebar flex items-center gap-2 px-3 py-2">
+            <div className="window-titlebar ui-titlebar-sm">
               <span className="flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-full bg-[#e0655a]" />
-                <span className="h-2.5 w-2.5 rounded-full bg-[#e8b64c]" />
-                <span className="h-2.5 w-2.5 rounded-full bg-[#5cb85c]" />
+                <span className="ui-dot bg-[#e0655a]" />
+                <span className="ui-dot bg-[#e8b64c]" />
+                <span className="ui-dot bg-[#5cb85c]" />
               </span>
-              <span className="font-display text-xs font-semibold">Window preview — {COLOR_SCHEMES.find((s) => s.key === data.colorScheme)?.label ?? "Indigo"} scheme</span>
+              <span className="ui-title-sm">Window preview — {COLOR_SCHEMES.find((s) => s.key === data.colorScheme)?.label ?? "Indigo"} scheme</span>
             </div>
             <div className="flex flex-wrap gap-x-4 gap-y-1.5 px-3 py-2.5 font-mono text-[11px] text-[var(--dim)]">
               <span className="inline-flex items-center gap-1.5"><span className="h-3 w-3 rounded border border-[var(--window-border)] bg-[var(--window-bg)]" /> window background</span>
@@ -5809,6 +5988,59 @@ function SettingsSheet({
           </div>
           <p className="mt-2 text-xs text-[var(--dim)]">Pick a different background or color scheme above and the window background, title bars, accents, and this preview all follow it — the 3D window look (tinted title bar, strong border, deep shadow) stays in both backgrounds.</p>
         </section>
+
+        <section>
+          <h3 className={sectionTitle}>Interface standards</h3>
+          <p className="mt-1 text-sm text-[var(--dim)]">
+            One standard for every similar surface, so the same kind of element looks and behaves the same everywhere it appears: the one accent action and the one bordered action below are the
+            same buttons on every panel, window, sheet, and form; every text field is the same box; every toggle is the same pill (accent when on); every micro-label is the same mono uppercase
+            label; and every window carries the same title bar — the three dots (red closes, yellow collapses, green maximizes), the same title size, and the same square icon controls for
+            Maximize / Restore and Close, in the same order.
+          </p>
+          <div className="ui-section-card mt-3 space-y-3 p-3.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="ui-btn-primary">Primary action</span>
+              <span className="ui-btn-secondary">Secondary action</span>
+              <span className="ui-btn-ghost">Ghost</span>
+              <span className="ui-btn-danger">Delete</span>
+              <span className="ui-btn-icon" aria-hidden>
+                <X size={15} aria-hidden />
+              </span>
+              <span className="ui-btn-primary ui-btn-sm">Small primary</span>
+              <span className="ui-btn-secondary ui-btn-sm">Small secondary</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" aria-pressed="true" className="ui-chip">
+                Toggle on
+              </button>
+              <button type="button" aria-pressed="false" className="ui-chip">
+                Toggle off
+              </button>
+              <input aria-label="Standard text field" placeholder="The standard text field" className="ui-input min-w-0 flex-1" />
+            </div>
+            <div className="window-panel overflow-hidden" aria-hidden>
+              <div className="window-titlebar ui-titlebar-sm">
+                <span className="flex items-center gap-1.5">
+                  <span className="ui-dot bg-[#e0655a]" />
+                  <span className="ui-dot bg-[#e8b64c]" />
+                  <span className="ui-dot bg-[#5cb85c]" />
+                </span>
+                <span className="ui-title-sm">The standard title bar</span>
+                <span className="ui-subtitle">subtitle in mono</span>
+                <span className="ui-btn-icon ui-btn-icon-sm ml-auto">
+                  <Expand size={14} aria-hidden />
+                </span>
+                <span className="ui-btn-icon ui-btn-icon-sm">
+                  <X size={14} aria-hidden />
+                </span>
+              </div>
+              <p className="px-3 py-2 text-xs text-[var(--dim)]">Sheets, the Query window, the query builder, workspace windows, views, and the Ask panel all use this bar — only the title changes.</p>
+            </div>
+            <p className="ui-label">The standard micro-label — field labels and section titles</p>
+          </div>
+        </section>
+
+        <AskPromptConfigSection data={data} />
 
         <section>
           <h3 className={sectionTitle}>Entity form URLs</h3>
@@ -5825,7 +6057,7 @@ function SettingsSheet({
               return (
                 <form
                   key={`${sv.kind}-${current.url}-${current.open}-${current.printUrl ?? ""}`}
-                  className="flex flex-wrap items-end gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5"
+                  className="flex flex-wrap items-end gap-2 ui-section-card px-3 py-2.5"
                   onSubmit={(e) => {
                     e.preventDefault();
                     const fd = new FormData(e.currentTarget);
@@ -5836,21 +6068,21 @@ function SettingsSheet({
                   }}
                 >
                   <span className="min-w-32 flex-1">
-                    <label htmlFor={`form-url-${sv.kind}`} className="mb-1 block font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">{sv.label} — form URL template</label>
-                    <input id={`form-url-${sv.kind}`} name="url" defaultValue={current.url} placeholder="/Controller/Edit/{id}" className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 font-mono text-xs" />
+                    <label htmlFor={`form-url-${sv.kind}`} className="mb-1 block ui-label">{sv.label} — form URL template</label>
+                    <input id={`form-url-${sv.kind}`} name="url" defaultValue={current.url} placeholder="/Controller/Edit/{id}" className="w-full ui-input font-mono" />
                   </span>
                   <span className="min-w-40 flex-1">
-                    <label htmlFor={`print-url-${sv.kind}`} className="mb-1 block font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">{sv.label} — print URL template (optional)</label>
-                    <input id={`print-url-${sv.kind}`} name="printUrl" defaultValue={current.printUrl ?? ""} placeholder="/Controller/Print/{id}" className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 font-mono text-xs" />
+                    <label htmlFor={`print-url-${sv.kind}`} className="mb-1 block ui-label">{sv.label} — print URL template (optional)</label>
+                    <input id={`print-url-${sv.kind}`} name="printUrl" defaultValue={current.printUrl ?? ""} placeholder="/Controller/Print/{id}" className="w-full ui-input font-mono" />
                   </span>
                   <span>
-                    <label htmlFor={`form-open-${sv.kind}`} className="mb-1 block font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">Opens in</label>
-                    <select id={`form-open-${sv.kind}`} name="open" defaultValue={current.open} aria-label={`Where the ${sv.label} form opens`} className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2 text-sm">
+                    <label htmlFor={`form-open-${sv.kind}`} className="mb-1 block ui-label">Opens in</label>
+                    <select id={`form-open-${sv.kind}`} name="open" defaultValue={current.open} aria-label={`Where the ${sv.label} form opens`} className="ui-input">
                       <option value="panel">Panel</option>
                       <option value="window">New window</option>
                     </select>
                   </span>
-                  <button type="submit" aria-label={`Save the ${sv.label} form URL`} className="rounded-lg bg-[var(--accent)] px-3.5 py-2 text-sm font-medium text-[var(--on-accent)]">Save</button>
+                  <button type="submit" aria-label={`Save the ${sv.label} form URL`} className="ui-btn-primary">Save</button>
                 </form>
               );
             })}
@@ -5868,7 +6100,7 @@ function SettingsSheet({
           </p>
           <div className="mt-3 space-y-2">
             {relationshipsOf(data).map((r) => (
-              <div key={r.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5">
+              <div key={r.id} className="ui-toolbar">
                 <span className="min-w-0 flex-1">
                   <span className="block text-sm font-medium">
                     {SERVICE_MODEL.find((s) => s.kind === r.from)?.label ?? r.from} → {SERVICE_MODEL.find((s) => s.kind === r.to)?.label ?? r.to}
@@ -5883,7 +6115,7 @@ function SettingsSheet({
                     onRelationships(relationshipsOf(data).filter((x) => x.id !== r.id));
                     setRelNote(`Removed the ${r.from} → ${r.to} mapping. Panels and supervisor queries that used it fall back to the remaining mappings.`);
                   }}
-                  className="rounded-lg border border-[var(--border)] px-2.5 py-1.5 text-xs font-medium"
+                  className="ui-btn-secondary ui-btn-sm"
                 >
                   Remove
                 </button>
@@ -5916,15 +6148,15 @@ function SettingsSheet({
             }}
           >
             <span>
-              <label htmlFor="rel-from" className="mb-1 block font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">From entity</label>
-              <select id="rel-from" value={relFrom} onChange={(e) => setRelFrom(e.target.value as RecordKind)} className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2 text-sm">
+              <label htmlFor="rel-from" className="mb-1 block ui-label">From entity</label>
+              <select id="rel-from" value={relFrom} onChange={(e) => setRelFrom(e.target.value as RecordKind)} className="ui-input">
                 {SERVICE_MODEL.map((s) => (
                   <option key={s.kind} value={s.kind}>{s.label}</option>
                 ))}
               </select>
             </span>
             <span>
-              <label htmlFor="rel-to" className="mb-1 block font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">To entity</label>
+              <label htmlFor="rel-to" className="mb-1 block ui-label">To entity</label>
               <select
                 id="rel-to"
                 value={relTo}
@@ -5934,7 +6166,7 @@ function SettingsSheet({
                   const firstField = SERVICE_MODEL.find((s) => s.kind === to)?.fields[0]?.name ?? "";
                   if (firstField) setRelVia(firstField);
                 }}
-                className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2 text-sm"
+                className="ui-input"
               >
                 {SERVICE_MODEL.map((s) => (
                   <option key={s.kind} value={s.kind}>{s.label}</option>
@@ -5942,18 +6174,18 @@ function SettingsSheet({
               </select>
             </span>
             <span>
-              <label htmlFor="rel-via" className="mb-1 block font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">Via field (on the To entity)</label>
-              <select id="rel-via" value={relVia} onChange={(e) => setRelVia(e.target.value)} className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2 text-sm">
+              <label htmlFor="rel-via" className="mb-1 block ui-label">Via field (on the To entity)</label>
+              <select id="rel-via" value={relVia} onChange={(e) => setRelVia(e.target.value)} className="ui-input">
                 {(SERVICE_MODEL.find((s) => s.kind === relTo)?.fields ?? []).map((f) => (
                   <option key={f.name} value={f.name}>{f.label} ({f.name})</option>
                 ))}
               </select>
             </span>
             <span className="min-w-44 flex-1">
-              <label htmlFor="rel-desc" className="mb-1 block font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">Description</label>
-              <input id="rel-desc" value={relDesc} onChange={(e) => setRelDesc(e.target.value)} placeholder="What this relationship means" className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2 text-sm" />
+              <label htmlFor="rel-desc" className="mb-1 block ui-label">Description</label>
+              <input id="rel-desc" value={relDesc} onChange={(e) => setRelDesc(e.target.value)} placeholder="What this relationship means" className="w-full ui-input" />
             </span>
-            <button type="submit" className="rounded-lg bg-[var(--accent)] px-3.5 py-2 text-sm font-medium text-[var(--on-accent)]">
+            <button type="submit" className="ui-btn-primary">
               Add mapping
             </button>
           </form>
@@ -5968,7 +6200,7 @@ function SettingsSheet({
               const resolved = ownershipFieldFor(sv.kind, data.ownershipConfig);
               const savedField = data.ownershipConfig[sv.kind]?.field;
               return (
-                <div key={sv.kind} className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5">
+                <div key={sv.kind} className="ui-toolbar">
                   <span className="min-w-0 flex-1">
                     <span className="block font-display text-sm font-semibold">{sv.label}</span>
                     <span className="block font-mono text-[11px] text-[var(--dim)]">
@@ -5983,7 +6215,7 @@ function SettingsSheet({
                       onOwnershipConfig({ ...data.ownershipConfig, [sv.kind]: { field: e.target.value } });
                       setRelNote(e.target.value ? `${sv.label}: the ownership filter now uses the ${e.target.value} field.` : `${sv.label}: the ownership filter is removed — non-supervisor results for this entity are unfiltered.`);
                     }}
-                    className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2 text-sm"
+                    className="ui-input"
                   >
                     <option value="">No ownership filter</option>
                     {sv.fields.map((f) => (
@@ -6017,11 +6249,11 @@ function SettingsSheet({
                 URL.revokeObjectURL(url);
                 setRelNote(`Exported ${exp.relationships.length} relationship mapping(s), the filter configuration, and ${exp.savedViews.length} saved view(s) — another user can import the file into their copy.`);
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-sm font-semibold text-[var(--on-accent)]"
+              className="ui-btn-primary gap-1.5"
             >
               <Download size={15} aria-hidden /> Export mappings, filters &amp; views (JSON)
             </button>
-            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-sm font-medium">
+            <label className="ui-btn-secondary cursor-pointer gap-1.5">
               <Upload size={15} aria-hidden /> Import…
               <input
                 type="file"
@@ -6065,7 +6297,7 @@ function SettingsSheet({
           </p>
           <div className="mt-3 space-y-2">
             {data.panels.map((pn) => (
-              <div key={pn.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5">
+              <div key={pn.id} className="ui-toolbar">
                 <span aria-hidden className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: ACCENT_HEX[pn.accent] }} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-display text-sm font-semibold">{pn.title}</span>
@@ -6075,7 +6307,7 @@ function SettingsSheet({
                   aria-label={`Entity for panel ${pn.title}`}
                   value={pn.entity}
                   onChange={(e) => onPanelEntity(pn.id, e.target.value as EntityKind)}
-                  className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2 text-sm"
+                  className="ui-input"
                 >
                   {ENTITY_OPTIONS.map((o) => (
                     <option key={o.value} value={o.value}>{o.label}</option>
@@ -6102,20 +6334,20 @@ function SettingsSheet({
             Windows are the panels on the desktop — records and forms you open. They get the same management as panels: close a window here or from its own Close button and it stays saved with its views; reopen it here any time. Closing a master record's window also closes the panels opened from its linked records. Minimized windows wait on the taskbar at the bottom of the layout.
           </p>
           <div className="mt-2 flex flex-wrap gap-2">
-            <button type="button" onClick={onNewWindow} className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-2 text-sm font-medium text-[var(--on-accent)]">
+            <button type="button" onClick={onNewWindow} className="ui-btn-primary gap-1.5">
               <Plus size={14} aria-hidden /> New window
             </button>
             {data.workspaceState.windows.some((w) => w.open) && (
-              <button type="button" onClick={onCloseAllWindows} className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-sm font-medium" aria-label="Close all open windows">
+              <button type="button" onClick={onCloseAllWindows} className="ui-btn-secondary gap-1.5" aria-label="Close all open windows">
                 Close all windows
               </button>
             )}
             {(layoutModeOf(data.layoutMode) === "desktop" || layoutModeOf(data.layoutMode) === "overlap") && data.workspaceState.windows.filter((w) => w.open).length > 1 && (
               <>
-                <button type="button" onClick={onCascadeWindows} className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-sm font-medium" aria-label="Cascade windows from Settings">
+                <button type="button" onClick={onCascadeWindows} className="ui-btn-secondary gap-1.5" aria-label="Cascade windows from Settings">
                   Cascade windows
                 </button>
-                <button type="button" onClick={onTileWindows} className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-sm font-medium" aria-label="Tile windows from Settings">
+                <button type="button" onClick={onTileWindows} className="ui-btn-secondary gap-1.5" aria-label="Tile windows from Settings">
                   Tile windows
                 </button>
               </>
@@ -6124,7 +6356,7 @@ function SettingsSheet({
           <p className="mt-2 text-xs text-[var(--dim)]">Switch between open windows by title: “Switch to” brings that window to the front. Forgotten windows are never closed for you — close them here, from their own title bar (red dot or Close), or with Close all windows.</p>
           <div className="mt-3 max-h-80 space-y-2 overflow-y-auto pr-1">
             {data.workspaceState.windows.map((w) => (
-              <div key={w.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5">
+              <div key={w.id} className="ui-toolbar">
                 <AppWindow size={15} aria-hidden className="shrink-0 text-[var(--accent)]" />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-display text-sm font-semibold">{w.title}</span>
@@ -6140,7 +6372,7 @@ function SettingsSheet({
                     type="button"
                     aria-label={`Switch to window ${w.title}`}
                     onClick={() => onWindowToggle(w.id, true)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-2 text-sm"
+                    className="ui-btn-secondary gap-1.5"
                   >
                     Switch to
                   </button>
@@ -6191,9 +6423,9 @@ function SettingsSheet({
               value={newGroupName}
               onChange={(e) => setNewGroupName(e.target.value)}
               placeholder="New group name (e.g. Sales, Operations)"
-              className="min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm"
+              className="min-w-0 flex-1 ui-input"
             />
-            <button type="submit" className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-2 text-sm font-medium text-[var(--on-accent)]">
+            <button type="submit" className="ui-btn-primary shrink-0 gap-1.5">
               <Plus size={14} aria-hidden /> Create group
             </button>
           </form>
@@ -6203,7 +6435,7 @@ function SettingsSheet({
             {eg.groups.map((g) => {
               const members = Object.values(eg.assignments).filter((gid) => gid === g.id).length;
               return (
-                <div key={g.id} className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5">
+                <div key={g.id} className="ui-section-card px-3 py-2.5">
                   {renamingGroupId === g.id ? (
                     <form
                       className="flex gap-2"
@@ -6214,9 +6446,9 @@ function SettingsSheet({
                         setRenamingGroupId(null);
                       }}
                     >
-                      <input aria-label="Group name" value={groupRenameName} onChange={(e) => setGroupRenameName(e.target.value)} className="min-w-0 flex-1 rounded-lg border border-[var(--border)] px-3 py-2 text-sm" />
-                      <button type="submit" className="rounded-lg bg-[var(--accent)] px-3 py-2 text-sm font-medium text-[var(--on-accent)]">Save name</button>
-                      <button type="button" className="rounded-lg border border-[var(--border)] px-3 py-2 text-sm" onClick={() => setRenamingGroupId(null)}>Cancel</button>
+                      <input aria-label="Group name" value={groupRenameName} onChange={(e) => setGroupRenameName(e.target.value)} className="min-w-0 flex-1 ui-input" />
+                      <button type="submit" className="ui-btn-primary">Save name</button>
+                      <button type="button" className="ui-btn-secondary" onClick={() => setRenamingGroupId(null)}>Cancel</button>
                     </form>
                   ) : (
                     <div className="flex flex-wrap items-center gap-2">
@@ -6224,12 +6456,12 @@ function SettingsSheet({
                         <span className="block truncate font-display text-sm font-semibold">{g.name}</span>
                         <span className="block font-mono text-[11px] text-[var(--dim)]">{members} record{members === 1 ? "" : "s"} · {g.roles.length === 0 ? "all roles" : `roles: ${g.roles.join(", ")}`}</span>
                       </span>
-                      <button type="button" className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm" onClick={() => { setRenamingGroupId(g.id); setGroupRenameName(g.name); }}>
+                      <button type="button" className="ui-btn-secondary" onClick={() => { setRenamingGroupId(g.id); setGroupRenameName(g.name); }}>
                         Rename
                       </button>
                       <button
                         type="button"
-                        className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm text-red-600"
+                        className="ui-btn-danger-ghost"
                         onClick={() =>
                           saveGroups({
                             ...eg,
@@ -6243,7 +6475,7 @@ function SettingsSheet({
                     </div>
                   )}
                   <label className="mt-2 block">
-                    <span className="mb-1 block font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">Visible to roles (comma-separated, blank = all roles)</span>
+                    <span className="mb-1 block ui-label">Visible to roles (comma-separated, blank = all roles)</span>
                     <input
                       aria-label={`Roles that see group ${g.name}`}
                       defaultValue={g.roles.join(", ")}
@@ -6253,7 +6485,7 @@ function SettingsSheet({
                         if (roles.join(",") !== g.roles.join(",")) saveGroups({ ...eg, groups: eg.groups.map((x) => (x.id === g.id ? { ...x, roles } : x)) });
                       }}
                       placeholder="e.g. Admin, Manager"
-                      className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm"
+                      className="w-full ui-input"
                     />
                   </label>
                 </div>
@@ -6264,7 +6496,7 @@ function SettingsSheet({
 
           {eg.groups.length > 0 && (
             <>
-              <h4 className="mt-4 font-mono text-[11px] tracking-widest text-[var(--dim)] uppercase">Assign records to groups</h4>
+              <h4 className="mt-4 ui-label">Assign records to groups</h4>
               <div className="mt-2 max-h-72 space-y-1 overflow-y-auto pr-1">
                 {allRecords.map((r) => (
                   <div key={r.key} className="flex items-center gap-2 rounded-lg px-1 py-1">
@@ -6281,7 +6513,7 @@ function SettingsSheet({
                         else delete next[r.key];
                         saveGroups({ ...eg, assignments: next });
                       }}
-                      className="shrink-0 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-sm"
+                      className="shrink-0 ui-input"
                     >
                       <option value="">Ungrouped</option>
                       {eg.groups.map((g) => (
@@ -6294,7 +6526,7 @@ function SettingsSheet({
             </>
           )}
 
-          <h4 className="mt-5 font-mono text-[11px] tracking-widest text-[var(--dim)] uppercase">Users & roles</h4>
+          <h4 className="mt-5 ui-label">Users & roles</h4>
           <p className="mt-1 text-sm text-[var(--dim)]">One user is added by default. Each user has a role; the signed-in user's role decides which groups the layout shows.</p>
           <div className="mt-2 space-y-1.5">
             {effectiveUsers.map((u, i) => (
@@ -6311,14 +6543,14 @@ function SettingsSheet({
                     const role = e.target.value.trim();
                     if (role && role !== u.role) saveGroups({ ...eg, users: effectiveUsers.map((x, xi) => (xi === i ? { ...x, role } : x)) });
                   }}
-                  className="w-32 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-sm"
+                  className="w-32 ui-input"
                 />
                 <button
                   type="button"
                   aria-label={`Remove user ${u.username}`}
                   disabled={effectiveUsers.length <= 1}
                   onClick={() => saveGroups({ ...eg, users: effectiveUsers.filter((_, xi) => xi !== i) })}
-                  className="rounded-lg border border-[var(--border)] px-2.5 py-1.5 text-sm text-red-600 disabled:opacity-40"
+                  className="ui-btn-danger-ghost ui-btn-sm disabled:opacity-40"
                 >
                   Remove
                 </button>
@@ -6345,9 +6577,9 @@ function SettingsSheet({
               setNewUserRole("");
             }}
           >
-            <input aria-label="New user username" value={newUserName} onChange={(e) => setNewUserName(e.target.value)} placeholder="Username" className="min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm" />
-            <input aria-label="New user role" value={newUserRole} onChange={(e) => setNewUserRole(e.target.value)} placeholder="Role (e.g. Manager)" className="w-36 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm" />
-            <button type="submit" className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-2 text-sm font-medium text-[var(--on-accent)]">
+            <input aria-label="New user username" value={newUserName} onChange={(e) => setNewUserName(e.target.value)} placeholder="Username" className="min-w-0 flex-1 ui-input" />
+            <input aria-label="New user role" value={newUserRole} onChange={(e) => setNewUserRole(e.target.value)} placeholder="Role (e.g. Manager)" className="w-36 ui-input" />
+            <button type="submit" className="ui-btn-primary gap-1.5">
               <Plus size={14} aria-hidden /> Add user
             </button>
           </form>
@@ -6381,7 +6613,7 @@ function SettingsSheet({
                     type="button"
                     disabled={active}
                     onClick={() => onApplyRoleTemplate(rt.role)}
-                    className="mt-2 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-sm font-semibold text-[var(--on-accent)] disabled:opacity-50"
+                    className="mt-2 ui-btn-primary disabled:opacity-50"
                   >
                     {active ? "Active" : `Apply ${rt.role} template`}
                   </button>
@@ -6415,11 +6647,11 @@ function SettingsSheet({
                 URL.revokeObjectURL(url);
                 setProfileNote(`Exported the settings file for “${profile.name}” — ${profile.panels.length} panels, layout mode ${profile.layoutMode ?? "docked"}.`);
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-sm font-semibold text-[var(--on-accent)]"
+              className="ui-btn-primary gap-1.5"
             >
               <Download size={15} aria-hidden /> Export settings file (JSON)
             </button>
-            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-sm font-medium">
+            <label className="ui-btn-secondary cursor-pointer gap-1.5">
               <Upload size={15} aria-hidden /> Import settings file…
               <input
                 type="file"
@@ -6460,7 +6692,7 @@ function SettingsSheet({
               <span className="min-w-0 flex-1 text-sm">
                 Active: <span className="font-medium">{data.activeTemplateName}</span>
               </span>
-              <button type="button" onClick={onUnload} className="shrink-0 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-sm font-medium">
+              <button type="button" onClick={onUnload} className="shrink-0 ui-btn-secondary">
                 Unload template
               </button>
             </div>
@@ -6479,12 +6711,12 @@ function SettingsSheet({
                   {active ? (
                     <span className="mt-2 inline-flex flex-wrap items-center gap-2">
                       <span className="inline-flex items-center gap-1 font-mono text-[11px] text-[var(--accent)] uppercase"><Check size={13} aria-hidden /> Active</span>
-                      <button type="button" className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm" onClick={onUnload}>
+                      <button type="button" className="ui-btn-secondary" onClick={onUnload}>
                         Unload
                       </button>
                     </span>
                   ) : (
-                    <button type="button" className="mt-2 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-sm font-medium text-[var(--on-accent)]" onClick={() => onApplyBuiltin(t.key)}>
+                    <button type="button" className="mt-2 ui-btn-primary" onClick={() => onApplyBuiltin(t.key)}>
                       Load template
                     </button>
                   )}
@@ -6520,8 +6752,8 @@ function SettingsSheet({
                             setRenamingId(null);
                           }}
                         >
-                          <input {...FIELDS.updateTemplate.name} aria-label="New template name" value={renameName} onChange={(e) => setRenameName(e.target.value)} className="min-w-0 flex-1 rounded-lg border border-[var(--border)] px-3 py-2 text-sm" />
-                          <button type="submit" className="rounded-lg bg-[var(--accent)] px-3 py-2 text-sm font-medium text-[var(--on-accent)]">Save name</button>
+                          <input {...FIELDS.updateTemplate.name} aria-label="New template name" value={renameName} onChange={(e) => setRenameName(e.target.value)} className="min-w-0 flex-1 ui-input" />
+                          <button type="submit" className="ui-btn-primary">Save name</button>
                           {renameError && <span role="alert" className="w-full text-xs text-red-600">{renameError}</span>}
                         </form>
                       ) : (
@@ -6529,32 +6761,32 @@ function SettingsSheet({
                           {active ? (
                             <>
                               <span className="inline-flex items-center gap-1 py-1.5 font-mono text-[11px] text-[var(--accent)] uppercase"><Check size={13} aria-hidden /> Active</span>
-                              <button type="button" className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm" onClick={onUnload}>
+                              <button type="button" className="ui-btn-secondary" onClick={onUnload}>
                                 Unload
                               </button>
                             </>
                           ) : (
-                            <button type="button" className="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-sm font-medium text-[var(--on-accent)]" onClick={() => onApplyCustom(t.id)}>
+                            <button type="button" className="ui-btn-primary" onClick={() => onApplyCustom(t.id)}>
                               Load template
                             </button>
                           )}
-                          <button type="button" className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm" onClick={() => { setRenamingId(t.id); setRenameName(t.name); }}>
+                          <button type="button" className="ui-btn-secondary" onClick={() => { setRenamingId(t.id); setRenameName(t.name); }}>
                             Rename
                           </button>
-                          <button type="button" className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm" onClick={() => overwrite.mutate(t.id)}>
+                          <button type="button" className="ui-btn-secondary" onClick={() => overwrite.mutate(t.id)}>
                             Overwrite with current layout
                           </button>
                           {confirmDeleteId === t.id ? (
                             <>
-                              <button type="button" className="rounded-lg bg-red-600 px-3 py-1.5 text-sm font-medium text-white" onClick={() => { del.mutate(t.id); setConfirmDeleteId(null); }}>
+                              <button type="button" className="ui-btn-danger" onClick={() => { del.mutate(t.id); setConfirmDeleteId(null); }}>
                                 Confirm delete
                               </button>
-                              <button type="button" className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm" onClick={() => setConfirmDeleteId(null)}>
+                              <button type="button" className="ui-btn-secondary" onClick={() => setConfirmDeleteId(null)}>
                                 Keep
                               </button>
                             </>
                           ) : (
-                            <button type="button" className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm text-red-600" onClick={() => setConfirmDeleteId(t.id)}>
+                            <button type="button" className="ui-btn-danger-ghost" onClick={() => setConfirmDeleteId(t.id)}>
                               Delete
                             </button>
                           )}
@@ -6581,10 +6813,10 @@ function SettingsSheet({
               saveAs.mutate();
             }}
           >
-            <input {...FIELDS.saveAsTemplate.name} aria-label="Template name" value={tplName} onChange={(e) => setTplName(e.target.value)} placeholder="Template name" className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm" />
-            <input {...FIELDS.saveAsTemplate.description} aria-label="Template description" value={tplDesc} onChange={(e) => setTplDesc(e.target.value)} placeholder="What is this layout for? (optional)" className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm" />
+            <input {...FIELDS.saveAsTemplate.name} aria-label="Template name" value={tplName} onChange={(e) => setTplName(e.target.value)} placeholder="Template name" className="w-full ui-input" />
+            <input {...FIELDS.saveAsTemplate.description} aria-label="Template description" value={tplDesc} onChange={(e) => setTplDesc(e.target.value)} placeholder="What is this layout for? (optional)" className="w-full ui-input" />
             {tplError && <p role="alert" className="text-sm text-red-600">{tplError}</p>}
-            <button type="submit" disabled={saveAs.isPending} className="inline-flex items-center gap-2 rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-medium text-[var(--on-accent)]">
+            <button type="submit" disabled={saveAs.isPending} className="ui-btn-primary gap-2">
               <Save size={15} aria-hidden /> Save template
             </button>
           </form>
@@ -6605,7 +6837,7 @@ function SettingsSheet({
           <button
             type="button"
             onClick={onOpenExampleForm}
-            className="mt-3 inline-flex items-center gap-2 rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-medium text-[var(--on-accent)]"
+            className="mt-3 ui-btn-primary gap-2"
           >
             <ClipboardList size={15} aria-hidden /> Open the example form — try the interface
           </button>
@@ -6615,7 +6847,7 @@ function SettingsSheet({
           </p>
           <div className="mt-3 space-y-2">
             {SCREEN_FORMS.filter((f) => f.screen !== "Query").map((f) => (
-              <div key={f.screen} className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5">
+              <div key={f.screen} className="ui-section-card px-3 py-2.5">
                 <p className="font-mono text-sm font-semibold">
                   {f.screen} <span className="font-normal text-[var(--dim)]">· {f.action} · {f.fields.length} fields</span>
                 </p>
@@ -6641,7 +6873,7 @@ function SettingsSheet({
           </p>
           <div className="mt-3 space-y-2">
             {SERVICE_MODEL.map((m) => (
-              <div key={m.kind} className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5">
+              <div key={m.kind} className="ui-section-card px-3 py-2.5">
                 <p className="font-mono text-sm font-semibold">{m.controller}Controller <span className="font-normal text-[var(--dim)]">· {m.label}</span></p>
                 <ul className="mt-1 space-y-0.5 font-mono text-[11px] text-[var(--dim)]">
                   <li>View: {m.routes.view}</li>
@@ -6673,7 +6905,7 @@ function SettingsSheet({
           <button
             type="button"
             onClick={() => downloadBlob(`dashboard-ui-${LIBRARY_VERSION}-integration-pack.zip`, zipBlob(buildIntegrationPack(data)))}
-            className="mt-3 inline-flex items-center gap-2 rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-medium text-[var(--on-accent)]"
+            className="mt-3 ui-btn-primary gap-2"
           >
             <Download size={15} aria-hidden /> Download integration pack (.zip)
           </button>
@@ -6685,7 +6917,7 @@ function SettingsSheet({
             type="button"
             onClick={() => librarySource.mutate()}
             disabled={librarySource.isPending}
-            className="mt-4 inline-flex items-center gap-2 rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-medium text-[var(--on-accent)] disabled:opacity-50"
+            className="mt-4 ui-btn-primary gap-2 disabled:opacity-50"
           >
             <Download size={15} aria-hidden /> {librarySource.isPending ? "Reading the project source…" : "Download library source (ZIP)"}
           </button>
@@ -6721,7 +6953,7 @@ function SettingsSheet({
         </section>
 
         <section className="border-t border-[var(--border)] pt-4">
-          <button type="button" onClick={onReset} className="inline-flex items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-sm">
+          <button type="button" onClick={onReset} className="ui-btn-secondary gap-2">
             <RotateCcw size={15} aria-hidden /> Reset to a fresh copy of “{data.activeTemplateName.replace(/ · Customized$/, "")}”
           </button>
           <p className="mt-2 font-mono text-[11px] text-[var(--dim)]">Layout last saved {new Date(data.updatedAt).toLocaleString()}</p>
@@ -6769,8 +7001,8 @@ function EditPanelSheet({ panel, onClose, onSave }: { panel: Panel; onClose: () 
   const [feedTopic, setFeedTopic] = useState(panel.feedTopic);
   const [error, setError] = useState("");
 
-  const inputCls = "w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm";
-  const labelCls = "block font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase mb-1 mt-4";
+  const inputCls = "w-full ui-input";
+  const labelCls = "block ui-label mb-1 mt-4";
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -6917,7 +7149,7 @@ function EditPanelSheet({ panel, onClose, onSave }: { panel: Panel; onClose: () 
         )}
 
         {error && <p role="alert" className="mt-3 text-sm text-red-600">{error}</p>}
-        <button type="submit" className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--accent)] px-4 py-2.5 text-sm font-medium text-[var(--on-accent)]">
+        <button type="submit" className="mt-5 ui-btn-primary w-full gap-2">
           <Check size={16} aria-hidden /> Save panel
         </button>
       </form>
@@ -7019,7 +7251,7 @@ function DashboardTree({
       <ul>
         {visibleGroups.length > 0 && (
           <li className="mb-2">
-            <p className="px-2 py-1 font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">Groups · role {currentRoleOf(data)}</p>
+            <p className="px-2 py-1 ui-label">Groups · role {currentRoleOf(data)}</p>
             <ul className="space-y-0.5">
               {visibleGroups.map((g) => {
                 const gKey = `group-${g.id}`;
@@ -7042,7 +7274,7 @@ function DashboardTree({
                         {recs.map((r) => (
                           <li key={`${r.kind}-${r.id}`}>
                             <button type="button" className={leafCls(`${r.kind}-${r.id}`)} onClick={() => onOpen(r.kind, r.id)}>
-                              <span className="font-mono text-[10px] text-[var(--dim)] uppercase">{r.kind}</span>
+                              <span className="ui-label">{r.kind}</span>
                               <span className="flex-1 truncate">{r.title}</span>
                             </button>
                           </li>
@@ -7194,13 +7426,13 @@ function DashboardTree({
           <span className="font-display text-sm font-semibold whitespace-nowrap">Data Tree</span>
           <span className="font-mono text-[11px] whitespace-nowrap text-[var(--dim)]">{data.masterRecords.length} masters</span>
           <span className="ml-auto flex shrink-0 gap-1">
-            <button type="button" aria-label="Maximize Data Tree" title="Maximize the data tree" onClick={() => applyMaximized(true)} className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-1.5">
+            <button type="button" aria-label="Maximize Data Tree" title="Maximize the data tree" onClick={() => applyMaximized(true)} className="ui-btn-icon ui-btn-icon-sm">
               <Expand size={14} aria-hidden />
             </button>
-            <button type="button" aria-label="Export Data Tree" title="Export the data tree" onClick={exportTree} className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-1.5">
+            <button type="button" aria-label="Export Data Tree" title="Export the data tree" onClick={exportTree} className="ui-btn-icon ui-btn-icon-sm">
               <Download size={14} aria-hidden />
             </button>
-            <button type="button" aria-label="Close Data Tree" title="Hide the Data Tree dock — reopen it from the View menu" onClick={onClose} className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-xs font-medium">
+            <button type="button" aria-label="Close Data Tree" title="Hide the Data Tree dock — reopen it from the View menu" onClick={onClose} className="ui-btn-secondary ui-btn-sm gap-1">
               <X size={14} aria-hidden /> Close
             </button>
           </span>
@@ -7230,16 +7462,16 @@ function DashboardTree({
               <div className="pointer-events-auto flex items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 shadow-md">
                 <ListTree size={18} aria-hidden className="text-[var(--accent)]" />
                 <h2 className="font-display text-lg font-semibold">Data Tree</h2>
-                <span className="font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">maximized</span>
+                <span className="ui-label">maximized</span>
               </div>
               <div className="ml-auto flex shrink-0 gap-1.5">
-                <button type="button" aria-label="Export Data Tree" onClick={exportTree} className="pointer-events-auto rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2 shadow-md">
+                <button type="button" aria-label="Export Data Tree" onClick={exportTree} className="pointer-events-auto ui-btn-icon shadow-md">
                   <Download size={16} aria-hidden />
                 </button>
-                <button type="button" onClick={() => applyMaximized(false)} className="pointer-events-auto inline-flex items-center gap-2 rounded-lg bg-[var(--accent)] px-3.5 py-2 text-sm font-medium text-[var(--on-accent)] shadow-md">
+                <button type="button" onClick={() => applyMaximized(false)} className="pointer-events-auto ui-btn-primary gap-2 shadow-md">
                   <Minimize size={15} aria-hidden /> Restore
                 </button>
-                <button type="button" aria-label="Close Data Tree maximized view" title="Close the maximized view" onClick={() => applyMaximized(false)} className="pointer-events-auto rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2 shadow-md">
+                <button type="button" aria-label="Close Data Tree maximized view" title="Close the maximized view" onClick={() => applyMaximized(false)} className="pointer-events-auto ui-btn-icon shadow-md">
                   <X size={16} aria-hidden />
                 </button>
               </div>
@@ -7326,10 +7558,10 @@ function DeclaredFieldControl({
   onRemove?: () => void;
 }) {
   const id = `${idPrefix}-${field.name}`;
-  const inputCls = "w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm";
+  const inputCls = "w-full ui-input";
   const labelRow = (
     <span className="mb-1 flex items-baseline gap-2">
-      <label htmlFor={id} className="block font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">
+      <label htmlFor={id} className="block ui-label">
         {field.label}
         {field.required && <span aria-hidden className="text-red-600"> *</span>}
       </label>
@@ -7582,8 +7814,8 @@ function DemoFormScreen({
     },
     onSettled: invalidate,
   });
-  const inputCls = "w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm";
-  const labelCls = "block font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase mb-1";
+  const inputCls = "w-full ui-input";
+  const labelCls = "block ui-label mb-1";
   const idPrefix = `demo-${entity}-${action}`;
 
   // Ask bridge: while this form screen is open it registers itself, so
@@ -7699,7 +7931,7 @@ function DemoFormScreen({
 
       <div className="mb-4" role="group" aria-label="Form progress">
         <div className="flex items-baseline justify-between gap-2">
-          <span className="font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">
+          <span className="ui-label">
             {filledCount} of {fields.length} fields filled
           </span>
           <button
@@ -7730,7 +7962,7 @@ function DemoFormScreen({
               aria-expanded={searchOpen}
               aria-label={searchOpen ? "Hide the search panel" : "Show the search panel"}
               onClick={() => setSearchOpen((v) => !v)}
-              className="ml-auto rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium"
+              className="ml-auto ui-btn-secondary ui-btn-sm"
             >
               {searchOpen ? "Hide search" : "Show search"}
             </button>
@@ -7795,7 +8027,7 @@ function DemoFormScreen({
                       setSearchVals({});
                       setSearchDeleteId(null);
                     }}
-                    className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium"
+                    className="ui-btn-secondary ui-btn-sm"
                   >
                     Clear search
                   </button>
@@ -7829,7 +8061,7 @@ function DemoFormScreen({
                           setStatus(`Loaded “${r.title}” into the form — change what you need, then Add record posts it as a new record.`);
                         }
                       }}
-                      className="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-medium text-[var(--on-accent)]"
+                      className="ui-btn-primary ui-btn-sm"
                     >
                       Load
                     </button>
@@ -7840,11 +8072,11 @@ function DemoFormScreen({
                           aria-label={`Confirm delete ${r.title}`}
                           disabled={removeAny.isPending}
                           onClick={() => removeAny.mutate(r.id)}
-                          className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
+                          className="ui-btn-danger ui-btn-sm disabled:opacity-50"
                         >
                           Confirm delete
                         </button>
-                        <button type="button" onClick={() => setSearchDeleteId(null)} className="rounded-lg border border-[var(--border)] px-2.5 py-1.5 text-xs">
+                        <button type="button" onClick={() => setSearchDeleteId(null)} className="ui-btn-secondary ui-btn-sm">
                           Keep
                         </button>
                       </>
@@ -7897,7 +8129,7 @@ function DemoFormScreen({
       {formSections(fields).map((group) => (
         <fieldset key={group.section || "fields"} className="mb-5">
           {group.section && (
-            <legend className="mb-2 w-full border-b border-[var(--border)] pb-1 font-mono text-[11px] tracking-widest text-[var(--dim)] uppercase">
+            <legend className="mb-2 w-full border-b border-[var(--border)] pb-1 ui-label">
               {group.section}
             </legend>
           )}
@@ -7961,7 +8193,7 @@ function DemoFormScreen({
                 <option value="checkbox">Toggle</option>
               </select>
             </span>
-            <button type="button" onClick={addCustomField} className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-2 text-sm font-medium text-[var(--on-accent)]">
+            <button type="button" onClick={addCustomField} className="ui-btn-primary gap-1.5">
               <Plus size={14} aria-hidden /> Add field
             </button>
           </div>
@@ -7978,12 +8210,12 @@ function DemoFormScreen({
       {status && <p role="status" className="mt-3 text-sm text-[var(--dim)]">{status}</p>}
 
       {isExample && submitted && (
-        <div className="mt-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4" role="status" aria-label="Submitted values summary">
+        <div className="mt-4 ui-section-card p-4" role="status" aria-label="Submitted values summary">
           <h4 className="font-display text-sm font-semibold">What the submit carried</h4>
           <dl className="mt-2 grid gap-x-6 gap-y-1.5 sm:grid-cols-2">
             {fields.map((f) => (
               <div key={f.name} className="flex items-baseline gap-2 text-sm">
-                <dt className="shrink-0 font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">{f.label}</dt>
+                <dt className="shrink-0 ui-label">{f.label}</dt>
                 <dd className="min-w-0 flex-1 truncate font-medium">
                   {(submitted[f.name] ?? "") === "" ? <span className="font-normal text-[var(--dim)]">(empty)</span> : f.type === "checkbox" ? (submitted[f.name] === "true" ? "Yes" : "No") : submitted[f.name]}
                 </dd>
@@ -8003,12 +8235,12 @@ function DemoFormScreen({
               setSearchOpen(true);
               document.getElementById(`${idPrefix}-search-panel`)?.scrollIntoView({ behavior: "smooth", block: "start" });
             }}
-            className="inline-flex items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-sm font-medium"
+            className="ui-btn-secondary gap-2"
           >
             <ArrowLeft size={15} aria-hidden /> Back to search panel
           </button>
         )}
-        <button type="submit" disabled={!isExample && (save.isPending || (action === "edit" && !selected))} className="inline-flex items-center gap-2 rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-medium text-[var(--on-accent)] disabled:opacity-50">
+        <button type="submit" disabled={!isExample && (save.isPending || (action === "edit" && !selected))} className="ui-btn-primary gap-2 disabled:opacity-50">
           <Check size={15} aria-hidden /> {isExample ? "Submit preview" : action === "create" ? "Add record" : "Save changes"}
         </button>
         {!isExample &&
@@ -8020,11 +8252,11 @@ function DemoFormScreen({
                 aria-label={`Confirm delete ${selected?.title ?? "record"}`}
                 disabled={remove.isPending}
                 onClick={() => remove.mutate()}
-                className="inline-flex items-center gap-2 rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+                className="ui-btn-danger gap-2 disabled:opacity-50"
               >
                 <Trash2 size={15} aria-hidden /> Confirm delete
               </button>
-              <button type="button" onClick={() => setConfirmingDelete(false)} className="rounded-lg border border-[var(--border)] px-3 py-2 text-sm">
+              <button type="button" onClick={() => setConfirmingDelete(false)} className="ui-btn-secondary">
                 Keep it
               </button>
             </>
@@ -8083,25 +8315,24 @@ function ViewFrame({
           maximized from wherever it sits and restored again from
           the same place. */}
       <div
-        className="window-titlebar flex items-center gap-1.5 px-3 py-1.5"
+        className="window-titlebar ui-titlebar-sm"
         onDoubleClick={(e) => {
           if ((e.target as HTMLElement).closest("button")) return;
           onMaximize();
         }}
         title="Double-click to maximize or restore this view"
       >
-        <span className="min-w-0 flex-1 truncate font-display text-sm font-semibold">{title}</span>
+        <span className="ui-title-sm min-w-0 flex-1 truncate">{title}</span>
         <button
           type="button"
           aria-label={maximized ? `Restore view ${title}` : `Maximize view ${title}`}
           title={maximized ? "Restore this view" : "Maximize this view"}
           onClick={onMaximize}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium"
+          className="ui-btn-icon ui-btn-icon-sm"
         >
           {maximized ? <Minimize size={14} aria-hidden /> : <Expand size={14} aria-hidden />}
-          {maximized ? "Restore" : "Maximize"}
         </button>
-        <button type="button" aria-label={`Close view ${title}`} title="Close this view — back to the dashboard" onClick={onClose} className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-1.5">
+        <button type="button" aria-label={`Close view ${title}`} title="Close this view — back to the dashboard" onClick={onClose} className="ui-btn-icon ui-btn-icon-sm">
           <X size={14} aria-hidden />
         </button>
       </div>
@@ -8159,20 +8390,20 @@ function WindowSummary({ win, data }: { win: WorkspaceWindowState; data: Data })
         </div>
       )}
       <div className="mt-4">
-        <label htmlFor={`summary-search-${win.id}`} className="mb-1 block font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">Search this data</label>
+        <label htmlFor={`summary-search-${win.id}`} className="mb-1 block ui-label">Search this data</label>
         <input
           id={`summary-search-${win.id}`}
           aria-label="Search the data in this summary"
           value={q}
           onChange={(e) => setQ(e.target.value)}
           placeholder="Type a name or label…"
-          className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm"
+          className="w-full ui-input"
         />
         {q.trim() && (
           <ul className="mt-2 divide-y divide-[var(--border)]">
             {hits.map((h) => (
               <li key={`${h.kind}-${h.id}`} className="flex items-baseline gap-2 py-2 text-sm">
-                <span className="font-mono text-[10px] tracking-wider text-[var(--dim)] uppercase">{h.kind}</span>
+                <span className="ui-label">{h.kind}</span>
                 <span className="min-w-0 flex-1 truncate font-medium">{h.title}</span>
                 {h.subtitle && <span className="truncate font-mono text-[11px] text-[var(--dim)]">{h.subtitle}</span>}
               </li>
@@ -8360,7 +8591,7 @@ function WorkspaceWindow({ win, data, actions, maximized = false, overlap = fals
       }}
     >
       <div
-        className={`window-titlebar flex flex-wrap items-center gap-1.5 px-3 py-2 ${overlap && !maximized ? "cursor-grab touch-none select-none" : ""}`}
+        className={`window-titlebar ui-titlebar-sm flex-wrap ${overlap && !maximized ? "cursor-grab touch-none select-none" : ""}`}
         onPointerDown={overlap && !maximized ? startDrag : undefined}
         onDoubleClick={(e) => {
           if ((e.target as HTMLElement).closest("button")) return;
@@ -8369,8 +8600,8 @@ function WorkspaceWindow({ win, data, actions, maximized = false, overlap = fals
         title={overlap && !maximized ? "Drag to move this window on the desktop · double-click to maximize" : "Double-click to restore"}
       >
         <span className="min-w-0">
-          <span className="block truncate font-display text-sm leading-tight font-semibold">{win.title}</span>
-          <span className="block font-mono text-[10px] tracking-wider text-[var(--dim)] uppercase">
+          <span className="ui-title-sm block truncate">{win.title}</span>
+          <span className="ui-subtitle">
             {win.screens.length} view{win.screens.length === 1 ? "" : "s"} · on the desktop
           </span>
         </span>
@@ -8380,19 +8611,18 @@ function WorkspaceWindow({ win, data, actions, maximized = false, overlap = fals
             aria-label={maximized ? `Restore ${win.title}` : `Maximize ${win.title}`}
             title={maximized ? "Restore this panel to its place on the desktop" : "Maximize this panel to full screen"}
             onClick={() => actions.toggleMaximizeWindow(win.id)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-2.5 py-1.5 text-xs font-medium"
+            className="ui-btn-icon ui-btn-icon-sm"
           >
             {maximized ? <Minimize size={14} aria-hidden /> : <Expand size={14} aria-hidden />}
-            {maximized ? "Restore" : "Maximize"}
           </button>
           <button
             type="button"
             aria-label={`Close ${win.title}`}
             title="Close this panel — back to the dashboard (reopen it from Settings → Windows)"
             onClick={() => actions.closeWindow(win.id)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-2.5 py-1.5 text-xs font-medium"
+            className="ui-btn-icon ui-btn-icon-sm"
           >
-            <X size={14} aria-hidden /> Close
+            <X size={14} aria-hidden />
           </button>
         </span>
       </div>
@@ -8620,7 +8850,7 @@ function QueryBuilderFields({
             type="button"
             aria-pressed={entity === m.kind}
             onClick={() => onEntityChange(m.kind)}
-            className={`rounded-full px-3 py-1.5 text-sm ${entity === m.kind ? "bg-[var(--accent)] font-medium text-[var(--on-accent)]" : "border border-[var(--border)] bg-[var(--surface)]"}`}
+            className="ui-chip"
           >
             {m.label}
           </button>
@@ -8647,7 +8877,7 @@ function QueryBuilderFields({
               id={`${idPrefix}-field-${i}`}
               value={c.field}
               onChange={(e) => setCond(i, { field: e.target.value })}
-              className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-sm"
+              className="ui-input"
             >
               <option value="">Pick a field…</option>
               {fields.map((f) => (
@@ -8663,7 +8893,7 @@ function QueryBuilderFields({
               id={`${idPrefix}-op-${i}`}
               value={c.op}
               onChange={(e) => setCond(i, { op: e.target.value as QueryCondition["op"] })}
-              className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-sm"
+              className="ui-input"
             >
               {CONDITION_OPS.map((o) => (
                 <option key={o.value} value={o.value}>
@@ -8681,7 +8911,7 @@ function QueryBuilderFields({
                   value={c.value}
                   onChange={(e) => setCond(i, { value: e.target.value })}
                   placeholder="Value"
-                  className="min-w-32 flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-sm"
+                  className="min-w-32 flex-1 ui-input"
                 />
               </>
             )}
@@ -8690,7 +8920,7 @@ function QueryBuilderFields({
                 type="button"
                 aria-label={`Remove condition ${i + 1}`}
                 onClick={() => onConditionsChange(conditions.filter((_, j) => j !== i))}
-                className="rounded-lg border border-[var(--border)] px-2.5 py-1.5 text-xs font-medium"
+                className="ui-btn-secondary ui-btn-sm"
               >
                 Remove
               </button>
@@ -8708,14 +8938,14 @@ function QueryBuilderFields({
         >
           + Add condition
         </button>
-        <label htmlFor={`${idPrefix}-created`} className="font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">
+        <label htmlFor={`${idPrefix}-created`} className="ui-label">
           Created
         </label>
         <select
           id={`${idPrefix}-created`}
           value={createdDays}
           onChange={(e) => onCreatedDaysChange(e.target.value)}
-          className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-sm"
+          className="ui-input"
         >
           <option value="">Any time</option>
           <option value="0">Today</option>
@@ -8769,18 +8999,22 @@ function PanelQueryDialog({
     conditions: conditions.filter((c) => c.field),
   };
   const previewCount = queryHitsFor(data, draft, scopedCaller(callerContextOf(data), panel.ownerScope ?? "")).length;
+  const [collapsed, setCollapsed] = useState(false);
+  const [full, setFull] = useState(false);
   return (
-    <div className="window-backdrop fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label={`Query builder for panel ${panel.title}`}>
-      <div className="window-panel flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-b-none sm:rounded-b-[0.875rem]">
-        <div className="window-titlebar flex items-center gap-2.5 px-4 py-3">
+    <div className={`window-backdrop fixed inset-0 z-50 flex items-end justify-center sm:items-center ${full ? "sm:p-0" : "sm:p-4"}`} role="dialog" aria-modal="true" aria-label={`Query builder for panel ${panel.title}`}>
+      <div className={`window-panel flex w-full flex-col overflow-hidden rounded-b-none sm:rounded-b-[0.875rem] ${full ? "h-full max-h-none max-w-none sm:rounded-none" : "max-h-[92dvh] max-w-2xl"}`}>
+        <div className="window-titlebar ui-titlebar">
+          <WindowDots title={`Query builder — ${panel.title}`} onClose={onClose} collapsed={collapsed} onToggleCollapse={() => setCollapsed((v) => !v)} full={full} onToggleFull={() => setFull((v) => !v)} />
           <span className="min-w-0 flex-1">
-            <h2 className="truncate font-display text-base leading-tight font-semibold">Query builder — {panel.title}</h2>
-            <span className="block truncate font-mono text-[11px] text-[var(--dim)]">this panel shows the results of the query built here</span>
+            <h2 className="ui-title truncate">Query builder — {panel.title}</h2>
+            <span className="ui-subtitle">this panel shows the results of the query built here</span>
           </span>
-          <button type="button" aria-label="Close query builder" onClick={onClose} className="shrink-0 rounded-lg border border-[var(--window-border)] bg-[var(--window-bg)] p-2">
+          <button type="button" aria-label="Close query builder" onClick={onClose} className="ui-btn-icon">
             <X size={16} aria-hidden />
           </button>
         </div>
+        {!collapsed && (
         <div className="min-h-0 flex-1 overflow-y-auto p-4 pb-safe sm:p-5">
           <QueryBuilderFields
             data={data}
@@ -8793,12 +9027,12 @@ function PanelQueryDialog({
             idPrefix="panel-query"
           />
           <div className="mt-4 flex flex-wrap items-center gap-2">
-            <span className="font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">Show results as</span>
+            <span className="ui-label">Show results as</span>
             <div className="flex gap-1.5" role="group" aria-label="Panel result view">
-              <button type="button" aria-pressed={view === "list"} onClick={() => setView("list")} className={`rounded-full px-3 py-1.5 text-xs font-medium ${view === "list" ? "bg-[var(--accent)] text-[var(--on-accent)]" : "border border-[var(--border)] bg-[var(--surface)]"}`}>
+              <button type="button" aria-pressed={view === "list"} onClick={() => setView("list")} className="ui-chip">
                 List
               </button>
-              <button type="button" aria-pressed={view === "chart"} onClick={() => setView("chart")} className={`rounded-full px-3 py-1.5 text-xs font-medium ${view === "chart" ? "bg-[var(--accent)] text-[var(--on-accent)]" : "border border-[var(--border)] bg-[var(--surface)]"}`}>
+              <button type="button" aria-pressed={view === "chart"} onClick={() => setView("chart")} className="ui-chip">
                 Chart
               </button>
             </div>
@@ -8806,20 +9040,21 @@ function PanelQueryDialog({
               {previewCount} record{previewCount === 1 ? "" : "s"} match
             </p>
             <span className="ml-auto flex gap-2">
-              <button type="button" onClick={onClose} className="rounded-lg border border-[var(--border)] px-3.5 py-2 text-sm font-medium">
+              <button type="button" onClick={onClose} className="ui-btn-secondary">
                 Cancel
               </button>
               <button
                 type="button"
                 aria-label={`Save query for panel ${panel.title}`}
                 onClick={() => onSave(draft)}
-                className="rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-medium text-[var(--on-accent)]"
+                className="ui-btn-primary"
               >
                 Save query
               </button>
             </span>
           </div>
         </div>
+        )}
       </div>
     </div>
   );
@@ -8977,32 +9212,31 @@ function QueryWindow({
   const relatedPieEntity: EntityKind = entity === "master" ? "linked" : "master";
   const relatedPie = apiPieSegments(data, relatedPieEntity);
   const relatedBarsEntity: EntityKind = entity === "transaction" ? "activity" : "transactions";
-  const chartTitle = "mb-2 font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase";
+  const chartTitle = "mb-2 ui-label";
+  const [qwCollapsed, setQwCollapsed] = useState(false);
+  const [qwFull, setQwFull] = useState(false);
 
   return (
     <div
-      className={embedded ? "flex h-full min-h-0 w-full flex-col" : "window-backdrop fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4"}
+      className={embedded ? "flex h-full min-h-0 w-full flex-col" : `window-backdrop fixed inset-0 z-50 flex items-end justify-center sm:items-center ${qwFull ? "sm:p-0" : "sm:p-4"}`}
       role="dialog"
       aria-modal={embedded ? undefined : true}
       aria-label="Query window"
     >
-      <div className={embedded ? "flex min-h-0 w-full flex-1 flex-col" : "window-panel flex max-h-[92dvh] w-full max-w-3xl flex-col overflow-hidden rounded-b-none sm:rounded-b-[0.875rem]"}>
+      <div className={embedded ? "flex min-h-0 w-full flex-1 flex-col" : `window-panel flex w-full flex-col overflow-hidden rounded-b-none sm:rounded-b-[0.875rem] ${qwFull ? "h-full max-h-none max-w-none sm:rounded-none" : "max-h-[92dvh] max-w-3xl"}`}>
         {!embedded && (
-          <div className="window-titlebar flex items-center gap-2.5 px-4 py-3">
-            <span aria-hidden className="flex shrink-0 items-center gap-1.5">
-              <span className="h-3 w-3 rounded-full bg-[#e0655a]" />
-              <span className="h-3 w-3 rounded-full bg-[#e8b64c]" />
-              <span className="h-3 w-3 rounded-full bg-[#5cb85c]" />
-            </span>
+          <div className="window-titlebar ui-titlebar">
+            <WindowDots title="Query window" onClose={onClose} collapsed={qwCollapsed} onToggleCollapse={() => setQwCollapsed((v) => !v)} full={qwFull} onToggleFull={() => setQwFull((v) => !v)} />
             <span className="min-w-0 flex-1">
-              <h2 className="truncate font-display text-base leading-tight font-semibold">Query</h2>
-              <span className="block truncate font-mono text-[11px] text-[var(--dim)]">search window</span>
+              <h2 className="ui-title truncate">Query</h2>
+              <span className="ui-subtitle">search window</span>
             </span>
-            <button type="button" aria-label="Close Query window" onClick={onClose} className="shrink-0 rounded-lg border border-[var(--window-border)] bg-[var(--window-bg)] p-2">
+            <button type="button" aria-label="Close Query window" onClick={onClose} className="ui-btn-icon">
               <X size={16} aria-hidden />
             </button>
           </div>
         )}
+        {!qwCollapsed && (
         <div className={embedded ? "flex min-h-0 w-full flex-1 flex-col p-4" : "flex min-h-0 flex-1 flex-col overflow-y-auto p-4 pb-safe sm:p-5"}>
         {embedded && (
           <div className="mb-4 flex items-center justify-between">
@@ -9010,13 +9244,13 @@ function QueryWindow({
               <h2 className="font-display text-lg font-semibold">Query</h2>
               <p className="font-mono text-[11px] text-[var(--dim)]">runs through the controller layer · results open as records</p>
             </div>
-            <button type="button" aria-label="Close Query window" onClick={onClose} className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
+            <button type="button" aria-label="Close Query window" onClick={onClose} className="ui-btn-icon">
               <X size={16} aria-hidden />
             </button>
           </div>
         )}
 
-        <section aria-label="Query builder" className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5">
+        <section aria-label="Query builder" className="ui-section-card p-3.5">
           <h3 className="font-display text-sm font-semibold">Query builder</h3>
           <p className="mt-0.5 mb-3 text-xs text-[var(--dim)]">Build the query by choosing — the entity, its fields, and its conditions are all listed here. Nothing to guess.</p>
           <QueryBuilderFields
@@ -9053,9 +9287,9 @@ function QueryWindow({
               value={queryText}
               onChange={(e) => setQueryText(e.target.value)}
               placeholder={`Or search ${ENTITY_LABEL[entity].toLowerCase()} by name, detail, or #key — blank returns all`}
-              className="min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm"
+              className="min-w-0 flex-1 ui-input"
             />
-            <button type="submit" className="shrink-0 rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-medium text-[var(--on-accent)]">
+            <button type="submit" className="shrink-0 ui-btn-primary">
               Run query
             </button>
             {supervisor && onSavedViewsChange && (
@@ -9064,7 +9298,7 @@ function QueryWindow({
                 aria-expanded={saveOpen}
                 aria-label="Save view — save the current query as a view"
                 onClick={() => setSaveOpen((v) => !v)}
-                className="shrink-0 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-sm font-medium"
+                className="shrink-0 ui-btn-secondary"
               >
                 Save view
               </button>
@@ -9079,7 +9313,7 @@ function QueryWindow({
               }}
             >
               <span className="min-w-44 flex-1">
-                <label htmlFor="saved-view-name" className="mb-1 block font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">
+                <label htmlFor="saved-view-name" className="mb-1 block ui-label">
                   View name
                 </label>
                 <input
@@ -9087,14 +9321,14 @@ function QueryWindow({
                   value={viewName}
                   onChange={(e) => setViewName(e.target.value)}
                   placeholder="e.g. Orders awaiting payment, with their items"
-                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-sm"
+                  className="w-full ui-input"
                 />
               </span>
               <span>
-                <label htmlFor="saved-view-related" className="mb-1 block font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">
+                <label htmlFor="saved-view-related" className="mb-1 block ui-label">
                   Pull in through a relationship
                 </label>
-                <select id="saved-view-related" value={viewRelated} onChange={(e) => setViewRelated(e.target.value)} className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-sm">
+                <select id="saved-view-related" value={viewRelated} onChange={(e) => setViewRelated(e.target.value)} className="ui-input">
                   <option value="">No related entity</option>
                   {relatedOptions.map((k) => (
                     <option key={k} value={k}>
@@ -9103,7 +9337,7 @@ function QueryWindow({
                   ))}
                 </select>
               </span>
-              <button type="submit" className="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-sm font-semibold text-[var(--on-accent)]">
+              <button type="submit" className="ui-btn-primary">
                 Save view
               </button>
               {viewNote && (
@@ -9121,7 +9355,7 @@ function QueryWindow({
         </section>
 
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <p className="font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase" role="status">
+          <p className="ui-label" role="status">
             {summary} · {results.length} result{results.length === 1 ? "" : "s"}
           </p>
           <button
@@ -9132,7 +9366,7 @@ function QueryWindow({
               for (const h of results) rows.push([entity, h.id, h.title, h.subtitle, h.badge]);
               downloadFile(`${entity}-query-export.csv`, rows.map((r) => r.map(csvCell).join(",")).join("\n"), "text/csv");
             }}
-            className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium"
+            className="ml-auto ui-btn-secondary ui-btn-sm gap-1.5"
           >
             <Download size={13} aria-hidden /> Export results (CSV)
           </button>
@@ -9153,22 +9387,22 @@ function QueryWindow({
         </p>
 
         <div className="mt-3 grid shrink-0 gap-3 md:grid-cols-3">
-          <section aria-label="Chart of the query results" className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3">
+          <section aria-label="Chart of the query results" className="ui-section-card p-3">
             <h3 className={chartTitle}>Results chart · {ENTITY_LABEL[entity]}</h3>
             <MiniBars points={resultPoints} caption={`Chart of the ${ENTITY_LABEL[entity].toLowerCase()} results`} />
           </section>
-          <section aria-label="Related chart: linked data" className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3">
+          <section aria-label="Related chart: linked data" className="ui-section-card p-3">
             <h3 className={chartTitle}>Related · {relatedPieEntity === "linked" ? "linked records per master" : "master breakdown"}</h3>
             <MiniPie segments={relatedPie} caption="Pie chart of the related data" />
           </section>
-          <section aria-label="Related chart: the other related entity" className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3">
+          <section aria-label="Related chart: the other related entity" className="ui-section-card p-3">
             <h3 className={chartTitle}>Related · {relatedBarsEntity === "transactions" ? "transactions" : "activity by time"}</h3>
             <MiniBars points={relatedBarPoints(data, relatedBarsEntity)} caption={`Related ${relatedBarsEntity} chart`} />
           </section>
         </div>
 
         <div className="mt-3 min-h-0 flex-1 overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--surface)]">
-          <div className="grid grid-cols-[3.25rem_1fr_auto] gap-2 border-b border-[var(--border)] bg-[var(--surface-alt)] px-3 py-2 font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase" aria-hidden>
+          <div className="grid grid-cols-[3.25rem_1fr_auto] gap-2 border-b border-[var(--border)] bg-[var(--surface-alt)] px-3 py-2 ui-label" aria-hidden>
             <span>Key</span>
             <span>Record</span>
             <span>Info</span>
@@ -9198,7 +9432,7 @@ function QueryWindow({
         <p className="mt-2 text-xs text-[var(--dim)]">Results are from when the query ran — change the entity or text and Run again to refresh.</p>
 
         <section aria-label="Saved views" className="mt-4 border-t border-[var(--border)] pt-3">
-          <h3 className="font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">Saved views — stored in the configuration</h3>
+          <h3 className="ui-label">Saved views — stored in the configuration</h3>
           <p className="mt-1 text-xs text-[var(--dim)]">
             A saved view is a named query kept in the configuration data — not a panel. Open one to run it here as a view; a supervisor can promote one to a permanent panel on the dashboard, and the
             mappings, filters, and views export and import between users in Settings → Relationships &amp; filters.
@@ -9213,7 +9447,7 @@ function QueryWindow({
           ) : (
             <ul className="mt-2 space-y-1.5">
               {data.savedViews.map((v) => (
-                <li key={v.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
+                <li key={v.id} className="ui-toolbar">
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium">{v.name}</span>
                     <span className="block truncate font-mono text-[11px] text-[var(--dim)]">
@@ -9223,11 +9457,11 @@ function QueryWindow({
                       {v.owner ? ` · saved by ${v.owner}` : ""}
                     </span>
                   </span>
-                  <button type="button" onClick={() => openSavedView(v)} aria-label={`Open saved view ${v.name}`} className="rounded-lg border border-[var(--border)] px-2.5 py-1.5 text-xs font-medium">
+                  <button type="button" onClick={() => openSavedView(v)} aria-label={`Open saved view ${v.name}`} className="ui-btn-secondary ui-btn-sm">
                     Open view
                   </button>
                   {supervisor && onPromoteView && (
-                    <button type="button" onClick={() => onPromoteView(v)} aria-label={`Promote saved view ${v.name} to a permanent panel`} className="rounded-lg border border-[var(--border)] px-2.5 py-1.5 text-xs font-medium">
+                    <button type="button" onClick={() => onPromoteView(v)} aria-label={`Promote saved view ${v.name} to a permanent panel`} className="ui-btn-secondary ui-btn-sm">
                       Add as panel
                     </button>
                   )}
@@ -9236,7 +9470,7 @@ function QueryWindow({
                       type="button"
                       onClick={() => onSavedViewsChange(data.savedViews.filter((x) => x.id !== v.id))}
                       aria-label={`Delete saved view ${v.name}`}
-                      className="rounded-lg border border-[var(--border)] px-2.5 py-1.5 text-xs font-medium"
+                      className="ui-btn-secondary ui-btn-sm"
                     >
                       Delete
                     </button>
@@ -9248,6 +9482,7 @@ function QueryWindow({
           {!supervisor && <p className="mt-2 text-xs text-[var(--dim)]">Saving and promoting views is a supervisor capability — the host app passes the supervisor flag with your role, and it isn&apos;t set for {caller.user} ({caller.role}).</p>}
         </section>
         </div>
+        )}
       </div>
     </div>
   );
@@ -9275,6 +9510,9 @@ const ASK_OPTIONS: { say: string; does: string }[] = [
   { say: "“cascade windows” / “tile windows”", does: "Arranges the windows on the desktop" },
   { say: "“open settings as a panel” / “apply the admin role template”", does: "Opens Settings as its own panel; loads a role's layout + samples" },
   { say: "“query transactions” / “export transactions”", does: "Opens the Query window on the table, or generates its export" },
+  { say: "“search the web for …” / “look up … on the web”", does: "Standard task: searches the internet and answers with sources — online only; repeats within the hour come from the Ask cache" },
+  { say: "Paste text or an image into the prompt", does: "Text lands in the prompt; an image (a screenshot) attaches, and Send reads it — your text is the question about it" },
+  { say: "↑ / ↓ in the prompt", does: "Walks your prompt history, cached on this device along with pasted items and recent results" },
   { say: "“methods”", does: "Lists the full agentic method catalog from the contract" },
 ];
 
@@ -9426,6 +9664,155 @@ function undoAskActivity(id: number) {
 function logPromptCandidate(prompt: string, reason: string) {
   askSessionState.promptLog = appendPromptCandidate(askSessionState.promptLog, prompt, reason, new Date().toISOString());
   notifyAskSession();
+}
+
+// ------------------------------------------------------------
+// The Ask client cache: prompt history, pasted items, and recent
+// results, kept in the browser's local storage ON THIS DEVICE —
+// they persist between opens, and a cached result is re-shown
+// instead of refetched (a repeated web search within the hour is
+// served from the cache and says so). Nothing here leaves the
+// device, and the panel's cache section can clear it all.
+
+export interface AskPastedItem {
+  id: number;
+  kind: "text" | "image";
+  text?: string;
+  /** Downscaled JPEG data URL for image items. */
+  dataUrl?: string;
+  at: string;
+}
+
+export interface AskCacheShape {
+  history: string[];
+  pasted: AskPastedItem[];
+  results: { prompt: string; reply: string; at: string }[];
+  web: { query: string; reply: string; at: string }[];
+}
+
+const ASK_CACHE_KEY = "rdt-ask-cache-v1";
+const ASK_CACHE_LIMITS = { history: 50, pasted: 20, results: 20, web: 10 };
+const askCacheListeners = new Set<() => void>();
+
+function emptyAskCache(): AskCacheShape {
+  return { history: [], pasted: [], results: [], web: [] };
+}
+
+function loadAskCache(): AskCacheShape {
+  try {
+    const raw = globalThis.localStorage?.getItem(ASK_CACHE_KEY);
+    if (!raw) return emptyAskCache();
+    const parsed = JSON.parse(raw) as Partial<AskCacheShape>;
+    return {
+      history: Array.isArray(parsed.history) ? parsed.history.filter((x) => typeof x === "string") : [],
+      pasted: Array.isArray(parsed.pasted) ? parsed.pasted.filter((x) => x && (x.kind === "text" || x.kind === "image")) : [],
+      results: Array.isArray(parsed.results) ? parsed.results.filter((x) => x && typeof x.prompt === "string" && typeof x.reply === "string") : [],
+      web: Array.isArray(parsed.web) ? parsed.web.filter((x) => x && typeof x.query === "string" && typeof x.reply === "string") : [],
+    };
+  } catch {
+    return emptyAskCache();
+  }
+}
+
+let askCacheState: AskCacheShape = loadAskCache();
+
+function saveAskCache() {
+  try {
+    globalThis.localStorage?.setItem(ASK_CACHE_KEY, JSON.stringify(askCacheState));
+  } catch {
+    // storage full or unavailable — the in-memory cache still works
+  }
+  for (const l of askCacheListeners) l();
+}
+
+function useAskCache(): AskCacheShape {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const listener = () => setTick((tick) => tick + 1);
+    askCacheListeners.add(listener);
+    return () => {
+      askCacheListeners.delete(listener);
+    };
+  }, []);
+  return askCacheState;
+}
+
+function cacheAskPrompt(prompt: string) {
+  const text = prompt.trim();
+  if (!text) return;
+  askCacheState = { ...askCacheState, history: [text, ...askCacheState.history.filter((h) => h !== text)].slice(0, ASK_CACHE_LIMITS.history) };
+  saveAskCache();
+}
+
+function cacheAskResult(prompt: string, reply: string) {
+  askCacheState = {
+    ...askCacheState,
+    results: [{ prompt, reply, at: new Date().toISOString() }, ...askCacheState.results.filter((r) => r.prompt !== prompt)].slice(0, ASK_CACHE_LIMITS.results),
+  };
+  saveAskCache();
+}
+
+function cacheAskPasted(item: Omit<AskPastedItem, "id" | "at">) {
+  const entry: AskPastedItem = { ...item, id: Date.now(), at: new Date().toISOString() };
+  askCacheState = { ...askCacheState, pasted: [entry, ...askCacheState.pasted].slice(0, ASK_CACHE_LIMITS.pasted) };
+  saveAskCache();
+  return entry;
+}
+
+function cacheAskWeb(query: string, reply: string) {
+  const norm = query.trim().toLowerCase();
+  askCacheState = {
+    ...askCacheState,
+    web: [{ query: norm, reply, at: new Date().toISOString() }, ...askCacheState.web.filter((w) => w.query !== norm)].slice(0, ASK_CACHE_LIMITS.web),
+  };
+  saveAskCache();
+}
+
+/** A cached web-search reply for this topic, when it is under an
+ * hour old — the "don't refetch" half of the cache. */
+function cachedAskWeb(query: string): { reply: string; at: string } | null {
+  const norm = query.trim().toLowerCase();
+  const hit = askCacheState.web.find((w) => w.query === norm);
+  if (!hit) return null;
+  if (Date.now() - new Date(hit.at).getTime() > 60 * 60 * 1000) return null;
+  return hit;
+}
+
+function clearAskCache() {
+  askCacheState = emptyAskCache();
+  saveAskCache();
+}
+
+/** Read a pasted image file into a downscaled JPEG data URL (max
+ * 1024px on the long edge) plus its base64 payload — small enough
+ * for the local cache and for the image-reading action. */
+function readPastedImage(file: File): Promise<{ dataUrl: string; dataBase64: string; mimeType: string }> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const scale = Math.min(1, 1024 / Math.max(img.width, img.height));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const cx = canvas.getContext("2d");
+        if (!cx) throw new Error("no canvas");
+        cx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
+        URL.revokeObjectURL(url);
+        resolve({ dataUrl, dataBase64: dataUrl.split(",")[1] ?? "", mimeType: "image/jpeg" });
+      } catch (e) {
+        URL.revokeObjectURL(url);
+        reject(e instanceof Error ? e : new Error("image read failed"));
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("image read failed"));
+    };
+    img.src = url;
+  });
 }
 function useAskSession(): { messages: AskMessage[]; activity: AskActivityEntry[]; promptLog: AskPromptCandidate[] } {
   const [, setTick] = useState(0);
@@ -9712,7 +10099,7 @@ function AskDockPrompt({ data, onAskSubmit }: { data: Data; onAskSubmit: (text: 
           value={text}
           onChange={(e) => setText(e.target.value)}
           placeholder="Ask anything…"
-          className="min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-sm"
+          className="min-w-0 flex-1 ui-input"
         />
         <button
           type="button"
@@ -9774,7 +10161,16 @@ function AskPanel(props: AskPanelProps) {
   const queryClient = useQueryClient();
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ["dashboard"] });
   const { messages, promptLog } = useAskSession();
+  const askCache = useAskCache();
   const [input, setInput] = useState("");
+  // Paste support: an image pasted into the prompt (a screenshot
+  // from the clipboard) attaches here until Send; pasted text lands
+  // in the box natively and is also kept in the client cache.
+  const [attachedImage, setAttachedImage] = useState<{ dataUrl: string; dataBase64: string; mimeType: string } | null>(null);
+  const [pasteNote, setPasteNote] = useState("");
+  const [showCache, setShowCache] = useState(false);
+  const [showTasks, setShowTasks] = useState(false);
+  const [historyIdx, setHistoryIdx] = useState(-1);
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
   const [maximized, setMaximized] = useState(false);
   // Panel properties for Ask itself: the options table can be
@@ -10338,6 +10734,31 @@ function AskPanel(props: AskPanelProps) {
       const names = [...data.builtinTemplates.map((t) => t.name), ...data.customTemplates.map((t) => t.name)];
       return `I couldn't find a template matching “${m[1].trim()}”. Templates are: ${names.join(", ")}.`;
     }
+    // Standard task — search the internet (Ask.WebSearch),
+    // declared in the contract and gated on being online. A
+    // repeat search within the hour is served from the client
+    // cache instead of refetching, and says so.
+    const webTopic = parseWebSearchRequest(q);
+    if (webTopic) {
+      if (!standardTaskEnabled(AGENT_METHODS, "web-search")) return askTaskUnavailable("web-search");
+      if (typeof navigator !== "undefined" && !navigator.onLine) return ASK_WEB_SEARCH_OFFLINE;
+      const cached = cachedAskWeb(webTopic);
+      if (cached) {
+        return `${cached.reply}\n\n(From the Ask cache on this device — searched ${new Date(cached.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}; ask again in an hour for fresh results.)`;
+      }
+      try {
+        const res = await dashboardController.askWebSearch({ query: webTopic });
+        if (res.status !== "live" || res.items.length === 0) {
+          return res.message || `The web search found nothing for “${webTopic}”.`;
+        }
+        const lines = res.items.map((i) => `• ${i.title}${i.source ? ` — ${i.source}` : ""}${i.publishedLabel ? ` (${i.publishedLabel})` : ""}\n  ${i.url}`);
+        const reply = `From the web, for “${webTopic}” (through the Ask.WebSearch standard task):\n${lines.join("\n")}`;
+        cacheAskWeb(webTopic, reply);
+        return reply;
+      } catch (e) {
+        return `The web search couldn't be completed: ${e instanceof Error ? e.message : "unknown error"}`;
+      }
+    }
     m = q.match(/^(?:find|search|lookup)\s+(.+)$/i);
     if (m?.[1]) {
       const text = m[1].trim();
@@ -10780,8 +11201,10 @@ function AskPanel(props: AskPanelProps) {
   const runAndRecord = async (text: string) => {
     pushActivity(`Asked: “${text}”`);
     appendAskMessages({ role: "user", text });
+    cacheAskPrompt(text);
     const reply = await runCommand(text);
     appendAskMessages({ role: "assistant", text: reply });
+    cacheAskResult(text, reply);
     pushActivity(reply.split("\n")[0]!.slice(0, 140));
     // Prompt log: a question the specified queries could not
     // answer — or one naming something outside the declared
@@ -10819,13 +11242,84 @@ function AskPanel(props: AskPanelProps) {
     };
   }, []);
 
+  // Send with an image attached: the pasted-image standard task
+  // (Ask.ReadPastedImage) — the typed text is the question about
+  // the image; with no text, Ask describes it and extracts its
+  // text. The exchange is cached like every other result.
+  const runImageTurn = async (question: string, image: { dataUrl: string; dataBase64: string; mimeType: string }) => {
+    const shown = question || "What does this image show?";
+    pushActivity("Asked about a pasted image");
+    appendAskMessages({ role: "user", text: `${shown} [image attached]` });
+    cacheAskPrompt(shown);
+    let reply: string;
+    if (!standardTaskEnabled(AGENT_METHODS, "image-paste")) {
+      reply = askTaskUnavailable("image-paste");
+    } else {
+      try {
+        const res = await dashboardController.askAboutImage({ dataBase64: image.dataBase64, mimeType: image.mimeType, question });
+        reply = res.answer;
+      } catch (e) {
+        reply = `I couldn't read that image: ${e instanceof Error ? e.message : "unknown error"}`;
+      }
+    }
+    appendAskMessages({ role: "assistant", text: reply });
+    cacheAskResult(shown, reply);
+    if (autoSpeakRef.current) speakAnswer(reply);
+  };
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     const text = input.trim();
-    if (!text) return;
+    const image = attachedImage;
+    if (!text && !image) return;
     if (listening) recognitionRef.current?.stop();
     setInput("");
+    setHistoryIdx(-1);
+    if (image) {
+      setAttachedImage(null);
+      setPasteNote("");
+      await runImageTurn(text, image);
+      return;
+    }
     await runAndRecord(text);
+  };
+
+  // Paste into the prompt: text lands in the box (native) and is
+  // remembered in the client cache; an image (a screenshot from
+  // the clipboard) attaches to the prompt instead.
+  const onPromptPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    const imageItem = Array.from(e.clipboardData.items).find((i) => i.type.startsWith("image/"));
+    const file = imageItem?.getAsFile();
+    if (file) {
+      e.preventDefault();
+      void (async () => {
+        try {
+          const read = await readPastedImage(file);
+          setAttachedImage(read);
+          cacheAskPasted({ kind: "image", dataUrl: read.dataUrl });
+          setPasteNote("Image pasted — type a question about it (or none) and Send; Ask will read it.");
+        } catch {
+          setPasteNote("That image couldn't be read — try pasting it again.");
+        }
+      })();
+      return;
+    }
+    const text = e.clipboardData.getData("text");
+    if (text.trim().length >= 2) {
+      cacheAskPasted({ kind: "text", text: text.slice(0, 2000) });
+      setPasteNote("Text pasted — it's in the prompt, and a copy is kept in the Ask cache on this device.");
+    }
+  };
+
+  // Up / Down arrows walk the cached prompt history.
+  const onPromptKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+    const history = askCacheState.history;
+    if (history.length === 0) return;
+    e.preventDefault();
+    const next = e.key === "ArrowUp" ? Math.min(historyIdx + 1, history.length - 1) : Math.max(historyIdx - 1, -1);
+    setHistoryIdx(next);
+    setInput(next === -1 ? "" : (history[next] ?? ""));
   };
 
   const copyAnswer = async (idx: number, text: string) => {
@@ -10882,22 +11376,20 @@ function AskPanel(props: AskPanelProps) {
       ref={panelRef}
       role="dialog"
       aria-label="Ask panel"
-      className="bs-card fixed z-[90] flex flex-col overflow-hidden shadow-2xl"
+      className="window-panel fixed z-[90] flex flex-col overflow-hidden"
       style={style}
     >
       <div
-        className="flex cursor-grab items-center gap-2 border-b border-[var(--border)] bg-[var(--surface-alt)] px-3 py-2.5 select-none"
+        className="window-titlebar ui-titlebar cursor-grab select-none"
         onPointerDown={startDrag}
       >
-        <span className="flex shrink-0 items-center gap-1.5" onPointerDown={(e) => e.stopPropagation()}>
-          <button type="button" aria-label="Close Ask panel (red window dot)" title="Close" onClick={props.onClose} className="h-2.5 w-2.5 rounded-full bg-[#e0655a] ring-1 ring-black/10" />
-          <button type="button" aria-label={askCollapsed ? "Restore Ask panel (yellow window dot)" : "Collapse Ask panel to its header (yellow window dot)"} title={askCollapsed ? "Restore panel" : "Collapse to header"} onClick={() => setAskCollapsed((v) => !v)} className="h-2.5 w-2.5 rounded-full bg-[#e8b64c] ring-1 ring-black/10" />
-          <button type="button" aria-label={maximized ? "Restore Ask panel size (green window dot)" : "Maximize Ask panel (green window dot)"} title={maximized ? "Restore size" : "Maximize"} onClick={() => setMaximized((v) => !v)} className="h-2.5 w-2.5 rounded-full bg-[#5cb85c] ring-1 ring-black/10" />
+        <span className="flex shrink-0 items-center" onPointerDown={(e) => e.stopPropagation()}>
+          <WindowDots title="Ask panel" onClose={props.onClose} collapsed={askCollapsed} onToggleCollapse={() => setAskCollapsed((v) => !v)} full={maximized} onToggleFull={() => setMaximized((v) => !v)} />
         </span>
         <MessageCircle size={16} aria-hidden className="shrink-0 text-[var(--accent)]" />
         <span className="min-w-0 flex-1">
-          <span className="block font-display text-sm leading-tight font-semibold">Ask</span>
-          <span className="block truncate font-mono text-[10px] text-[var(--dim)]">answers from the API data · drag to move</span>
+          <span className="ui-title-sm block">Ask</span>
+          <span className="ui-subtitle">answers from the API data · drag to move</span>
         </span>
         <button
           type="button"
@@ -10906,7 +11398,7 @@ function AskPanel(props: AskPanelProps) {
           title={autoSpeak ? "Spoken replies on — tap to turn off" : "Voice out: read each reply aloud as it arrives"}
           onClick={toggleAutoSpeak}
           onPointerDown={(e) => e.stopPropagation()}
-          className={`shrink-0 rounded-lg border p-2 ${autoSpeak ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--on-accent)]" : "border-[var(--border)] bg-[var(--surface)]"}`}
+          className={autoSpeak ? "ui-btn-icon shrink-0 border-[var(--accent)] bg-[var(--accent)] text-[var(--on-accent)]" : "ui-btn-icon shrink-0"}
         >
           {autoSpeak ? <Volume2 size={15} aria-hidden /> : <VolumeX size={15} aria-hidden />}
         </button>
@@ -10916,7 +11408,7 @@ function AskPanel(props: AskPanelProps) {
           title={maximized ? "Restore size" : "Maximize"}
           onClick={() => setMaximized((v) => !v)}
           onPointerDown={(e) => e.stopPropagation()}
-          className="shrink-0 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2"
+          className="shrink-0 ui-btn-icon"
         >
           {maximized ? <Minimize size={15} aria-hidden /> : <Expand size={15} aria-hidden />}
         </button>
@@ -10926,7 +11418,7 @@ function AskPanel(props: AskPanelProps) {
           title="Close"
           onClick={props.onClose}
           onPointerDown={(e) => e.stopPropagation()}
-          className="shrink-0 rounded-lg bg-red-600 p-2 text-white shadow hover:bg-red-500"
+          className="ui-btn-icon shrink-0"
         >
           <X size={15} aria-hidden />
         </button>
@@ -10952,11 +11444,139 @@ function AskPanel(props: AskPanelProps) {
             type="button"
             aria-expanded={showOptions}
             onClick={() => setShowOptions((v) => !v)}
-            className="mb-1.5 inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs font-medium"
+            className="mb-1.5 ui-btn-secondary ui-btn-sm gap-1.5"
           >
             {showOptions ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />} What you can ask — options table
           </button>
           {showOptions && <AskOptionsTable />}
+        </div>
+        <div>
+          <button
+            type="button"
+            aria-expanded={showCache}
+            onClick={() => setShowCache((v) => !v)}
+            className="ui-btn-secondary ui-btn-sm mb-1.5 gap-1.5"
+          >
+            {showCache ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />} On this device — Ask cache (history {askCache.history.length} · pasted {askCache.pasted.length} · results {askCache.results.length})
+          </button>
+          {showCache && (
+            <div className="ui-section-card space-y-3 p-3 text-xs">
+              <p className="text-[var(--dim)]">
+                Prompt history, pasted items, and recent results are cached in this browser, on this device only — they persist between opens, and a repeated web search within the hour is
+                served from the cache instead of refetching. Standard tasks: {ASK_STANDARD_TASKS.map((t) => t.label).join(" · ")}.
+              </p>
+              {askCache.history.length > 0 && (
+                <div>
+                  <p className="ui-label mb-1">Prompt history — tap to reuse (or use ↑ / ↓ in the prompt)</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {askCache.history.slice(0, 8).map((h) => (
+                      <button key={h} type="button" onClick={() => setInput(h)} className="ui-chip" aria-label={`Reuse prompt: ${h}`}>
+                        {h.length > 42 ? `${h.slice(0, 42)}…` : h}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {askCache.pasted.length > 0 && (
+                <div>
+                  <p className="ui-label mb-1">Pasted items — tap an image to attach it again, text to put it in the prompt</p>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {askCache.pasted.slice(0, 8).map((p) =>
+                      p.kind === "image" && p.dataUrl ? (
+                        <button
+                          key={p.id}
+                          type="button"
+                          aria-label="Attach pasted image again"
+                          onClick={() => {
+                            const b64 = p.dataUrl!.split(",")[1] ?? "";
+                            setAttachedImage({ dataUrl: p.dataUrl!, dataBase64: b64, mimeType: "image/jpeg" });
+                          }}
+                          className="shrink-0"
+                        >
+                          <img src={p.dataUrl} alt="Pasted item" className="h-10 w-10 rounded-lg border border-[var(--border)] object-cover" />
+                        </button>
+                      ) : (
+                        <button key={p.id} type="button" onClick={() => setInput(p.text ?? "")} className="ui-chip" aria-label={`Reuse pasted text: ${(p.text ?? "").slice(0, 40)}`}>
+                          {(p.text ?? "").length > 42 ? `${(p.text ?? "").slice(0, 42)}…` : (p.text ?? "")}
+                        </button>
+                      ),
+                    )}
+                  </div>
+                </div>
+              )}
+              {askCache.results.length > 0 && (
+                <div>
+                  <p className="ui-label mb-1">Recent results — tap to see the answer again, no refetch</p>
+                  <ul className="space-y-1">
+                    {askCache.results.slice(0, 5).map((r) => (
+                      <li key={`${r.prompt}-${r.at}`}>
+                        <button
+                          type="button"
+                          className="w-full truncate text-left font-medium hover:underline"
+                          aria-label={`Show cached result for: ${r.prompt}`}
+                          onClick={() => appendAskMessages({ role: "user", text: r.prompt }, { role: "assistant", text: `${r.reply}\n\n(From the Ask cache on this device — ${new Date(r.at).toLocaleString()}.)` })}
+                        >
+                          {r.prompt}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {askCache.history.length === 0 && askCache.pasted.length === 0 && askCache.results.length === 0 && <p className="text-[var(--dim)]">Nothing cached yet — ask something, or paste text or an image into the prompt.</p>}
+              <button
+                type="button"
+                onClick={() => {
+                  clearAskCache();
+                  setPasteNote("");
+                }}
+                className="ui-btn-secondary ui-btn-sm"
+              >
+                Clear the Ask cache
+              </button>
+            </div>
+          )}
+        </div>
+        <div>
+          <button
+            type="button"
+            aria-expanded={showTasks}
+            onClick={() => setShowTasks((v) => !v)}
+            className="ui-btn-secondary ui-btn-sm mb-1.5 gap-1.5"
+          >
+            {showTasks ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />} Standard tasks &amp; prompt rules
+          </button>
+          {showTasks && (
+            <div className="ui-section-card space-y-3 p-3 text-xs">
+              <div>
+                <p className="ui-label mb-1">Standard tasks — shipped with the library, declared in the contract</p>
+                <ul className="space-y-1.5">
+                  {ASK_STANDARD_TASKS.map((t) => (
+                    <li key={t.id}>
+                      <span className="font-medium">{t.label}</span> <span className="font-mono text-[11px] text-[var(--dim)]">{t.method}</span>{" "}
+                      <span className="text-[var(--dim)]">
+                        — {standardTaskEnabled(AGENT_METHODS, t.id) ? "available in this copy" : "not declared in this copy"}
+                        {t.gate === "online" ? "; online only" : t.gate === "supervisor-for-updates" ? "; updates carry the supervisor gate" : ""}. {t.description}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <div>
+                <p className="ui-label mb-1">Prompt rules — every prompt Ask builds follows these</p>
+                <ul className="list-disc space-y-1 pl-4 text-[var(--dim)]">
+                  {ASK_PROMPT_RULES.map((r) => (
+                    <li key={r.id}>{r.rule}</li>
+                  ))}
+                </ul>
+                <p className="mt-2 text-[var(--dim)]">
+                  Configuration in force: at most {data.askPromptConfig.rules.maxItems} items per distilled answer; source text{" "}
+                  {data.askPromptConfig.include.sourceText ? "included" : "not included"}; verbatim URLs {data.askPromptConfig.rules.requireVerbatimUrls ? "required" : "not required"}.
+                  Change it in Settings → Ask — standard tasks &amp; prompt configuration.
+                </p>
+              </div>
+            </div>
+          )}
         </div>
         {messages.map((msg, i) =>
           msg.role === "user" ? (
@@ -10967,18 +11587,18 @@ function AskPanel(props: AskPanelProps) {
             <div key={i} className="max-w-[92%]">
               <div className="rounded-2xl rounded-bl-md bg-[var(--surface-alt)] px-3 py-2 text-sm leading-relaxed">{renderRichText(msg.text)}</div>
               <div className="mt-1 flex gap-1" role="group" aria-label="Answer tools">
-                <button type="button" aria-label="Copy answer" onClick={() => copyAnswer(i, msg.text)} className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] px-2 py-1 text-[11px]">
+                <button type="button" aria-label="Copy answer" onClick={() => copyAnswer(i, msg.text)} className="ui-btn-secondary ui-btn-sm">
                   <Copy size={12} aria-hidden /> {copiedIdx === i ? "Copied" : "Copy"}
                 </button>
                 <button
                   type="button"
                   aria-label="Export answer"
                   onClick={() => downloadFile("ask-answer.txt", msg.text, "text/plain")}
-                  className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] px-2 py-1 text-[11px]"
+                  className="ui-btn-secondary ui-btn-sm"
                 >
                   <Download size={12} aria-hidden /> Export
                 </button>
-                <button type="button" aria-label="Speak answer" onClick={() => speakAnswer(msg.text)} className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] px-2 py-1 text-[11px]">
+                <button type="button" aria-label="Speak answer" onClick={() => speakAnswer(msg.text)} className="ui-btn-secondary ui-btn-sm">
                   <Volume2 size={12} aria-hidden /> Speak
                 </button>
               </div>
@@ -11018,7 +11638,7 @@ function AskPanel(props: AskPanelProps) {
                   appendAskMessages({ role: "user", text: "save" }, { role: "assistant", text: reply });
                   pushActivity("Saved the form draft from the Ask panel.");
                 }}
-                className="rounded-lg bg-[var(--accent)] px-2.5 py-1.5 text-xs font-medium text-[var(--on-accent)]"
+                className="ui-btn-primary ui-btn-sm"
               >
                 Save
               </button>
@@ -11030,7 +11650,7 @@ function AskPanel(props: AskPanelProps) {
                   appendAskMessages({ role: "assistant", text: "Discarded the form draft — nothing was submitted." });
                   pushActivity("Discarded the form draft in the Ask panel.");
                 }}
-                className="rounded-lg border border-[var(--border)] px-2.5 py-1.5 text-xs font-medium"
+                className="ui-btn-secondary ui-btn-sm"
               >
                 Discard
               </button>
@@ -11039,7 +11659,7 @@ function AskPanel(props: AskPanelProps) {
           <div className="space-y-2">
             {draftForm.fields.map((f, i) => (
               <label key={f.name} className="block">
-                <span className="mb-0.5 block font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">
+                <span className="mb-0.5 block ui-label">
                   {f.label}
                   {i === draft.cursor ? " · current field" : ""}
                 </span>
@@ -11053,7 +11673,7 @@ function AskPanel(props: AskPanelProps) {
                   onFocus={() => {
                     if (draft.cursor !== i) setDraftBoth({ ...draft, cursor: i });
                   }}
-                  className={`w-full rounded-lg bg-[var(--surface)] px-2.5 py-1.5 text-sm ${i === draft.cursor ? "border border-[var(--accent)] ring-1 ring-[var(--accent)]" : "border border-[var(--border)]"}`}
+                  className={i === draft.cursor ? "ui-input w-full border-[var(--accent)] ring-1 ring-[var(--accent)]" : "ui-input w-full"}
                 />
               </label>
             ))}
@@ -11067,13 +11687,39 @@ function AskPanel(props: AskPanelProps) {
         </p>
       )}
 
+      {attachedImage && (
+        <div className="flex items-center gap-2 border-t border-[var(--border)] px-3 pt-2.5">
+          <img src={attachedImage.dataUrl} alt="Pasted attachment" className="h-12 w-12 shrink-0 rounded-lg border border-[var(--border)] object-cover" />
+          <p className="min-w-0 flex-1 text-xs text-[var(--dim)]">Image attached — Send reads it: your typed text is the question, or leave it blank to have it described with its text extracted.</p>
+          <button
+            type="button"
+            aria-label="Remove attached image"
+            onClick={() => {
+              setAttachedImage(null);
+              setPasteNote("");
+            }}
+            className="ui-btn-icon ui-btn-icon-sm shrink-0"
+          >
+            <X size={14} aria-hidden />
+          </button>
+        </div>
+      )}
+      {pasteNote && !attachedImage && (
+        <p role="status" className="border-t border-[var(--border)] px-3 pt-2 text-xs text-[var(--dim)]">
+          {pasteNote}
+        </p>
+      )}
+
       <form onSubmit={submit} className="flex items-center gap-2 border-t border-[var(--border)] p-3 pb-safe">
         <input
+          {...FIELDS.askAboutImage.question}
           aria-label="Ask a question or give a command"
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          placeholder="Ask, dictate, or say “add master record …”"
-          className="min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm"
+          onPaste={onPromptPaste}
+          onKeyDown={onPromptKeyDown}
+          placeholder="Ask, dictate, paste text or an image, or say “add master record …”"
+          className="min-w-0 flex-1 ui-input"
         />
         <button
           type="button"
@@ -11081,11 +11727,11 @@ function AskPanel(props: AskPanelProps) {
           aria-pressed={listening}
           title={listening ? "Listening — tap to stop" : "Voice in: dictate your question or command"}
           onClick={toggleDictation}
-          className={`inline-flex shrink-0 items-center rounded-lg p-2.5 ${listening ? "bg-red-600 text-white" : "border border-[var(--border)] bg-[var(--surface)]"}`}
+          className={listening ? "ui-btn-icon shrink-0 border-transparent bg-red-600 text-white" : "ui-btn-icon shrink-0"}
         >
           {listening ? <MicOff size={16} aria-hidden /> : <Mic size={16} aria-hidden />}
         </button>
-        <button type="submit" aria-label="Send" className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-2 text-sm font-medium text-[var(--on-accent)]">
+        <button type="submit" aria-label="Send" className="ui-btn-primary shrink-0 gap-1.5">
           <Send size={14} aria-hidden /> Send
         </button>
       </form>
@@ -11217,7 +11863,7 @@ function MenuBar(props: MenuBarProps) {
         <button type="button" aria-label="Close menu" className="fixed inset-0 z-30 cursor-default" onClick={close} tabIndex={-1} />
       )}
       <div className="relative z-40 mx-auto flex max-w-[1560px] flex-wrap items-center gap-0.5 px-3 py-1 sm:px-4">
-        <span className="mr-2 hidden items-center gap-1.5 font-mono text-[11px] tracking-widest text-[var(--dim)] uppercase md:inline-flex">
+        <span className="mr-2 hidden items-center gap-1.5 ui-label md:inline-flex">
           <LayoutGrid size={13} aria-hidden /> Menu
         </span>
 
@@ -11265,7 +11911,7 @@ function MenuBar(props: MenuBarProps) {
                     type="button"
                     aria-pressed={lookupEntity === kind}
                     onClick={() => setLookupEntity(kind)}
-                    className={`rounded-full px-2.5 py-1 text-xs ${lookupEntity === kind ? "bg-[var(--accent)] font-medium text-[var(--on-accent)]" : "border border-[var(--border)]"}`}
+                    className="ui-chip"
                   >
                     {ENTITY_LABEL[kind]}
                   </button>
@@ -11273,12 +11919,12 @@ function MenuBar(props: MenuBarProps) {
               </div>
               {visibleGroups.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1 p-1.5 pb-0" role="group" aria-label="Group to look up in">
-                  <span className="font-mono text-[10px] tracking-wider text-[var(--dim)] uppercase">Group</span>
+                  <span className="ui-label">Group</span>
                   <button
                     type="button"
                     aria-pressed={lookupGroup === "all"}
                     onClick={() => setLookupGroup("all")}
-                    className={`rounded-full px-2.5 py-1 text-xs ${lookupGroup === "all" ? "bg-[var(--accent)] font-medium text-[var(--on-accent)]" : "border border-[var(--border)]"}`}
+                    className="ui-chip"
                   >
                     All groups
                   </button>
@@ -11288,7 +11934,7 @@ function MenuBar(props: MenuBarProps) {
                       type="button"
                       aria-pressed={lookupGroup === g.id}
                       onClick={() => setLookupGroup(g.id)}
-                      className={`rounded-full px-2.5 py-1 text-xs ${lookupGroup === g.id ? "bg-[var(--accent)] font-medium text-[var(--on-accent)]" : "border border-[var(--border)]"}`}
+                      className="ui-chip"
                     >
                       {g.name}
                     </button>
@@ -11306,7 +11952,7 @@ function MenuBar(props: MenuBarProps) {
                 }}
                 className="p-1.5"
               >
-                <label htmlFor="menu-lookup" className="mb-1 block font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">
+                <label htmlFor="menu-lookup" className="mb-1 block ui-label">
                   Look up {ENTITY_LABEL[lookupEntity].toLowerCase()} by name or key
                 </label>
                 <input
@@ -11315,7 +11961,7 @@ function MenuBar(props: MenuBarProps) {
                   value={lookupQuery}
                   onChange={(e) => setLookupQuery(e.target.value)}
                   placeholder="Type a name or record #…"
-                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm"
+                  className="w-full ui-input"
                 />
               </form>
               <div className="max-h-64 overflow-y-auto">
@@ -11351,7 +11997,7 @@ function MenuBar(props: MenuBarProps) {
           {menuBtn("view", "View")}
           {dropdown("view", (
             <>
-              <p className="px-3 pt-1.5 pb-1 font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">Panels — open or closed</p>
+              <p className="px-3 pt-1.5 pb-1 ui-label">Panels — open or closed</p>
               {item("Data Tree", props.onToggleTree, { checked: props.treeOpen, hint: props.treeOpen ? "docked left · close" : "open" })}
               {item("Query View", props.onToggleQuery, { checked: props.queryOpen, hint: props.queryOpen ? "on the desktop · close" : "open" })}
               {data.panels
@@ -11364,11 +12010,11 @@ function MenuBar(props: MenuBarProps) {
                 )}
               {item("Example Form", props.onOpenExampleForm, { hint: "all field types" })}
               {sep}
-              <p className="px-3 pt-1.5 pb-1 font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">Density</p>
+              <p className="px-3 pt-1.5 pb-1 ui-label">Density</p>
               {item("Comfortable", () => props.onDensity("comfortable"), { checked: data.density === "comfortable" })}
               {item("Compact", () => props.onDensity("compact"), { checked: data.density === "compact" })}
               {sep}
-              <p className="px-3 pt-1.5 pb-1 font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">Layout — panels on the right rearrange; the Data Tree stays docked</p>
+              <p className="px-3 pt-1.5 pb-1 ui-label">Layout — panels on the right rearrange; the Data Tree stays docked</p>
               {item("Docked", () => props.onLayoutMode("docked"), { checked: layoutModeOf(data.layoutMode) === "docked", hint: "grid" })}
               {item("Stacked", () => props.onLayoutMode("stacked"), { checked: layoutModeOf(data.layoutMode) === "stacked", hint: "one column" })}
               {item("Desktop", () => props.onLayoutMode("desktop"), { checked: layoutModeOf(data.layoutMode) === "desktop", hint: "desktop" })}
@@ -11377,7 +12023,7 @@ function MenuBar(props: MenuBarProps) {
               {item(props.customizing ? "Done customizing" : "Customize layout", props.onToggleCustomize, { checked: props.customizing, hint: "also in Settings" })}
               {item("Add a panel…", props.onAddPanel, { hint: "also in Settings" })}
               {sep}
-              <p className="px-3 pt-1.5 pb-1 font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">Testing</p>
+              <p className="px-3 pt-1.5 pb-1 ui-label">Testing</p>
               {props.supervisorToggleEnabled ? (
                 item(props.supervisorOn ? "Supervisor mode: On" : "Supervisor mode: Off", props.onToggleSupervisor, {
                   checked: props.supervisorOn,
@@ -11402,7 +12048,7 @@ function MenuBar(props: MenuBarProps) {
               {item("Settings as its own panel", props.onOpenSettingsPanel)}
               {item("Save current layout as template…", props.onOpenSettings)}
               {sep}
-              <p className="px-3 pt-1.5 pb-1 font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">Windows — new windows are added in Settings → Windows</p>
+              <p className="px-3 pt-1.5 pb-1 ui-label">Windows — new windows are added in Settings → Windows</p>
               {(layoutModeOf(data.layoutMode) === "desktop" || layoutModeOf(data.layoutMode) === "overlap") && props.windows.filter((w) => w.open).length > 1 && (
                 <>
                   {item("Cascade windows", props.onCascadeWindows)}
@@ -11531,8 +12177,8 @@ function SignInScreen({ onSignedIn, background }: { onSignedIn: () => void; back
     onError: (e) => setError(e.message),
     onSuccess: onSignedIn,
   });
-  const inputCls = "w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm";
-  const labelCls = "block font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase mb-1";
+  const inputCls = "w-full ui-input";
+  const labelCls = "block ui-label mb-1";
   return (
     <div className="flex min-h-screen items-center justify-center bg-[var(--bg)] px-4 text-[var(--text)]" data-background={background === "system" ? undefined : background}>
       <SafeAreaTopScrim backgroundColor="var(--bg)" />
@@ -11559,7 +12205,7 @@ function SignInScreen({ onSignedIn, background }: { onSignedIn: () => void; back
           <input id="signin-pass" type="password" {...FIELDS.signIn.password} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" className={inputCls} />
         </div>
         {error && <p role="alert" className="mt-3 text-sm text-red-600">{error}</p>}
-        <button type="submit" disabled={signIn.isPending} className="mt-4 w-full rounded-lg bg-[var(--accent)] px-4 py-2.5 text-sm font-medium text-[var(--on-accent)]">
+        <button type="submit" disabled={signIn.isPending} className="mt-4 w-full ui-btn-primary">
           {signIn.isPending ? "Signing in…" : "Sign in"}
         </button>
       </form>
@@ -11586,8 +12232,8 @@ function DeploymentForm({ data }: { data: Data }) {
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: ["dashboard"] }),
   });
-  const inputCls = "w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm";
-  const labelCls = "block font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase mb-1";
+  const inputCls = "w-full ui-input";
+  const labelCls = "block ui-label mb-1";
   return (
     <form
       className="mt-3 space-y-3"
@@ -11643,7 +12289,7 @@ function DeploymentForm({ data }: { data: Data }) {
       )}
       {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
       <div className="flex items-center gap-3">
-        <button type="submit" disabled={setDeployment.isPending} className="rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-medium text-[var(--on-accent)]">
+        <button type="submit" disabled={setDeployment.isPending} className="ui-btn-primary">
           Save deployment
         </button>
         {saved && <span role="status" className="text-sm text-[var(--dim)]">Deployment saved.</span>}
@@ -11667,7 +12313,7 @@ function ServiceBaseForm({ initial, onSave }: { initial: string; onSave: (base: 
         setSaved(true);
       }}
     >
-      <label htmlFor="service-base" className="mb-1 block font-mono text-[11px] tracking-wider text-[var(--dim)] uppercase">
+      <label htmlFor="service-base" className="mb-1 block ui-label">
         Service base URL
       </label>
       <div className="flex gap-2">
@@ -11680,9 +12326,9 @@ function ServiceBaseForm({ initial, onSave }: { initial: string; onSave: (base: 
             setSaved(false);
           }}
           placeholder="https://your-service.azurewebsites.net"
-          className="min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 font-mono text-sm"
+          className="min-w-0 flex-1 ui-input font-mono"
         />
-        <button type="submit" className="shrink-0 rounded-lg bg-[var(--accent)] px-3.5 py-2 text-sm font-medium text-[var(--on-accent)]">
+        <button type="submit" className="shrink-0 ui-btn-primary">
           Save base
         </button>
       </div>

@@ -1013,7 +1013,44 @@ export const AGENT_METHODS: AgentMethod[] = [
     description:
       "The API controller behind the Query window: returns JSON rows for anything declared in the contract — every table in the service model and every form in the screen forms (via its entity) — with a text/field search and a created-date condition (createdDaysAgo=5 answers “created five days ago”). Query results can be delivered as a table, an Excel export, or a query-result panel in the layout.",
   },
+  {
+    method: "Ask.WebSearch",
+    route: "SEARCH /web (host search channel)",
+    description:
+      "Standard task — search the internet: Ask searches the web for the topic and answers from the results with their sources. ONLINE-GATED: it runs only while the client is online; offline, Ask says so and invents nothing. A host that does not declare this method in its contract document does not offer the task.",
+  },
+  {
+    method: "Ask.FormHandling",
+    route: "FORM /{controller} (declared fields of the open form)",
+    description:
+      "Standard task — form handling: set and change fields by name on the open form, field navigation (next line, add dictated text), the field-by-field walkthrough, and save through the form's own validation and submit. Update commands under this task carry the supervisor gate, like every Ask update.",
+  },
+  {
+    method: "Ask.Dictation",
+    route: "VOICE /Ask (SpeechRecognition, feature-detected)",
+    description:
+      "Standard task — dictation: the icon-only microphone button writes dictated words into the prompt; pasted text lands there the same way, and Send treats both exactly like typed text. Spoken replies (speechSynthesis) are the other half of the declared voice surface.",
+  },
+  {
+    method: "Ask.Export",
+    route: "FILE /{entity}-export.xlsx",
+    description:
+      "Standard task — export: generates the Excel export of a table's Lookup results (or of all data), generated from the same results the Query window shows; every Ask answer and query panel offers the same export.",
+  },
+  {
+    method: "Ask.ReadPastedImage",
+    route: "VISION /Ask (pasted image + the caller's question)",
+    description:
+      "Standard task — pasted image questions: an image pasted into the Ask prompt (a screenshot, a photo) is read on Send — the caller's typed question about it is answered, or it is described with its text extracted when no question is typed. The prompt sent to the model is built under the library's prompt-engineering rules (ASK_PROMPT_RULES) from the host's prompt configuration.",
+  },
+  {
+    method: "Ask.ConfigurePrompts",
+    route: "CONFIG /api/dashboard/contract (askPromptConfig)",
+    description:
+      "The host's prompt configuration for Ask: templates, included context, and rule settings for the prompts Ask builds (web-search and feed distillation, pasted-image questions), merged over DEFAULT_ASK_PROMPT_CONFIG and applied by buildAskPrompt under ASK_PROMPT_RULES. Declared in the contract document — a host adjusts prompt behavior through configuration, with no code change. In this demo the same configuration is edited in Settings → Ask prompt configuration and persisted server-side (the saveAskPromptConfig action), taking effect on the next prompt Ask builds.",
+  },
 ];
+
 
 // ------------------------------------------------------- declared form metadata
 // The integration contract for screens. Each integrated screen declares
@@ -1370,6 +1407,15 @@ export const dashboardController = {
   applyRoleTemplate: (args: { role: string }) => api.applyRoleTemplate(args),
   importProfile: (args: { profile: LayoutProfile }) => api.importProfile(args),
   getFeed: (args: { topic: string; force?: boolean }) => api.getFeed({ topic: args.topic, force: args.force ?? false }),
+  // Ask's standard tasks that run server-side: web search
+  // (Ask.WebSearch, online-gated in the panel) and pasted-image
+  // questions (Ask.ReadPastedImage).
+  askWebSearch: (args: { query: string }) => api.askWebSearch({ query: args.query }),
+  // The Ask prompt configuration (Settings → Ask prompt
+  // configuration): persisted server-side and applied to every
+  // prompt Ask builds, under ASK_PROMPT_RULES.
+  saveAskPromptConfig: (args: { config: AskPromptConfig }) => api.saveAskPromptConfig({ config: args.config }),
+  askAboutImage: (args: { dataBase64: string; mimeType: string; question: string }) => api.askAboutImage({ dataBase64: args.dataBase64, mimeType: args.mimeType, question: args.question }),
   // The generic table endpoint — the table-only entity path. The
   // client sends only the entity, a declared field name, and query
   // text; the server resolves the table (and any configured SQL)
@@ -2145,3 +2191,211 @@ export function appendPromptCandidate(log: AskPromptCandidate[], prompt: string,
   const rest = log.filter((e) => e.prompt.trim().toLowerCase() !== norm);
   return [...rest, { prompt: text, reason, at: atIso }].slice(-ASK_PROMPT_LOG_LIMIT);
 }
+
+// ------------------------------------------------------------
+// The standard task set: the common tasks every host gets with
+// Ask, the way a standard library ships common functions. Each
+// task is DECLARED here and in the contract's agent methods
+// (AGENT_METHODS in ./mvc) — a host controls which are available
+// by listing (or omitting) the task's method in its contract
+// document's agentMethods, exactly like every other Ask method.
+// A task the host does not declare is not offered, and Ask says
+// so when it is asked for.
+
+export type AskTaskGate = "none" | "online" | "supervisor-for-updates";
+
+export interface AskStandardTask {
+  id: string;
+  label: string;
+  /** The contract method that declares this task (AGENT_METHODS). */
+  method: string;
+  /** What must hold before the task runs. "online" tasks run only
+   * while the client reports a connection; when it doesn't, Ask
+   * answers that the task needs a connection instead of guessing. */
+  gate: AskTaskGate;
+  description: string;
+}
+
+export const ASK_STANDARD_TASKS: AskStandardTask[] = [
+  {
+    id: "web-search",
+    label: "Search the internet",
+    method: "Ask.WebSearch",
+    gate: "online",
+    description:
+      "“search the web for …” / “look up … on the web”: searches the internet for the topic and answers from the results, with their sources. Online only — while offline Ask says so and does not invent results. Results are cached on the client, so a repeat search within the hour is served from the cache.",
+  },
+  {
+    id: "form-handling",
+    label: "Form handling",
+    method: "Ask.FormHandling",
+    gate: "supervisor-for-updates",
+    description:
+      "Work an open form by voice or typing: set fields by name, change a field from one value to another, go to the next line, add dictated text, walk through the form field by field, and save through the form's own validation and submit. Filling and saving are update commands — the supervisor gate applies to them exactly as to every other update.",
+  },
+  {
+    id: "dictation",
+    label: "Dictation",
+    method: "Ask.Dictation",
+    gate: "none",
+    description:
+      "The icon-only microphone button: dictated words (and pasted text) land in the prompt box and Send treats them exactly like typed text. Spoken replies are the other half of the voice surface (ASK_VOICE_SURFACE).",
+  },
+  {
+    id: "export",
+    label: "Export",
+    method: "Ask.Export",
+    gate: "none",
+    description:
+      "“export <entity>” / “export all data”: generates the Excel export of a table's Lookup results, or of everything; every answer also carries its own Export button, and query panels export their results the same way.",
+  },
+  {
+    id: "image-paste",
+    label: "Pasted image questions",
+    method: "Ask.ReadPastedImage",
+    gate: "none",
+    description:
+      "Paste an image (e.g. a screenshot) into the prompt: it attaches to the prompt, and on Send Ask reads it — answering the typed question about it, or describing it and extracting its text when no question is typed. The pasted item is kept in the client cache so it can be re-attached without pasting again.",
+  },
+];
+
+/** Whether a standard task is available under a method list (the
+ * built-in AGENT_METHODS, or a host contract document's): the
+ * task's declaring method must be listed. Pure. */
+export function standardTaskEnabled(methods: { method: string }[], taskId: string): boolean {
+  const task = ASK_STANDARD_TASKS.find((t) => t.id === taskId);
+  if (!task) return false;
+  return methods.some((m) => m.method === task.method);
+}
+
+/** The reply Ask gives for a standard task the host has not
+ * declared in its contract. */
+export function askTaskUnavailable(taskId: string): string {
+  const task = ASK_STANDARD_TASKS.find((t) => t.id === taskId);
+  const label = task?.label ?? taskId;
+  return `“${label}” isn't available in this copy — the host hasn't declared its method (${task?.method ?? "Ask.…"}) in the contract's agent methods. A host enables it by listing that method in its contract document; nothing else needs to change.`;
+}
+
+/** Parse a web-search request: "search the web for X", "search
+ * online for X", "search the internet for X", "web search for X",
+ * "look up X on the web / online / on the internet", "search for
+ * X on the web". Returns the search topic, or null. Pure. */
+export function parseWebSearchRequest(text: string): string | null {
+  const q = text.trim().replace(/[.!?]+$/, "");
+  let m = q.match(/^search (?:the )?(?:web|internet|online) for (.+)$/i) ?? q.match(/^web search for (.+)$/i) ?? q.match(/^search online for (.+)$/i);
+  if (m?.[1]?.trim()) return m[1].trim();
+  m = q.match(/^look up (.+?) (?:on the )?(?:web|internet|online)$/i) ?? q.match(/^search for (.+?) (?:on the )?(?:web|internet|online)$/i) ?? q.match(/^(.+?) (?:on the )?(?:web|internet)$/i);
+  if (m?.[1]?.trim() && /^(search|look up)/i.test(q)) return m[1].trim();
+  return null;
+}
+
+/** The reply Ask gives a web search while the client is offline:
+ * the online gate, stated plainly — no invented results. */
+export const ASK_WEB_SEARCH_OFFLINE =
+  "You're offline right now, and searching the internet needs a connection — I haven't searched, and I won't invent results. Reconnect and ask again, or ask me anything about the dashboard's own data meanwhile.";
+
+// ------------------------------------------------------------
+// Prompt engineering: how Ask's own prompts (the ones it sends
+// to a model — web-search distillation, pasted-image questions,
+// feed distillation) are built. The rules are declared here so
+// every prompt the library produces follows them, and the prompt
+// CONFIGURATION below them is how a host adjusts the behavior —
+// templates, included context, rule settings — through
+// configuration (its contract document's askPromptConfig, or the
+// library config), with no code change.
+
+export const ASK_PROMPT_RULES: { id: string; rule: string }[] = [
+  { id: "instruction-first", rule: "State the instruction first, as one clear imperative sentence, before any context. No preamble, no role-play framing." },
+  { id: "declared-context-only", rule: "Context comes only from declared sources: the contract (entities, fields, methods), the caller's own question or pasted item, and retrieved source text passed in explicitly. Nothing else is context, and nothing in the context may be invented — records, values, and URLs least of all." },
+  { id: "labeled-sections", rule: "Keep context in labeled sections after the instruction (Context:, Source:, Question:), so instruction and data are never confused." },
+  { id: "constrained-output", rule: "Constrain the output: a fixed shape (the response schema), an item cap, and verbatim copying for URLs and identifiers — copied exactly, never constructed, shortened, or guessed." },
+  { id: "grounded-uncertainty", rule: "When the context does not contain the answer, say so plainly in the output instead of filling the gap." },
+  { id: "host-configurable", rule: "Templates, included context, and rule settings are configuration (AskPromptConfig), adjustable by the host without code changes; the rules above are the defaults every configuration starts from." },
+];
+
+/** A host's prompt configuration for Ask. Every field is optional
+ * in a host's contract document; the defaults below apply for
+ * whatever is not set (mergeAskPromptConfig). Templates carry
+ * {topic} / {question} placeholders. */
+export interface AskPromptConfig {
+  templates: {
+    /** Distilling web-search output into items about {topic}. */
+    webSearch: string;
+    /** Distilling a feed's search output into items about {topic}. */
+    feedDistill: string;
+    /** Answering {question} about a pasted image. */
+    imageQuestion: string;
+  };
+  include: {
+    /** The retrieved source text (search output) as a section. */
+    sourceText: boolean;
+    /** The caller's question as its own labeled section. */
+    userQuestion: boolean;
+  };
+  rules: {
+    /** Item cap for distilled lists. */
+    maxItems: number;
+    /** URLs must be copied verbatim from the source text. */
+    requireVerbatimUrls: boolean;
+    /** Restate the declared-context-only rule in the prompt. */
+    declaredContextOnly: boolean;
+  };
+}
+
+export const DEFAULT_ASK_PROMPT_CONFIG: AskPromptConfig = {
+  templates: {
+    webSearch: "Extract the real items about \"{topic}\" from the web search output below.",
+    feedDistill: "Extract the latest real items about \"{topic}\" from the web search output below.",
+    imageQuestion: "Answer the question about the attached image. Extract any text the image shows exactly as written.",
+  },
+  include: { sourceText: true, userQuestion: true },
+  rules: { maxItems: 8, requireVerbatimUrls: true, declaredContextOnly: true },
+};
+
+/** Merge a host's partial prompt configuration over the defaults. Pure. */
+export function mergeAskPromptConfig(partial?: Partial<AskPromptConfig> | null): AskPromptConfig {
+  if (!partial) return DEFAULT_ASK_PROMPT_CONFIG;
+  return {
+    templates: { ...DEFAULT_ASK_PROMPT_CONFIG.templates, ...(partial.templates ?? {}) },
+    include: { ...DEFAULT_ASK_PROMPT_CONFIG.include, ...(partial.include ?? {}) },
+    rules: { ...DEFAULT_ASK_PROMPT_CONFIG.rules, ...(partial.rules ?? {}) },
+  };
+}
+
+export type AskPromptKind = "webSearch" | "feedDistill" | "imageQuestion";
+
+/**
+ * Build one of Ask's model prompts under ASK_PROMPT_RULES:
+ * instruction first (the configured template, placeholders
+ * filled), then the labeled context sections the configuration
+ * includes, then the output constraints the rule settings impose.
+ * Pure — the same builder runs in the library and in the demo
+ * server's mirror, so both produce the same prompt shape.
+ */
+export function buildAskPrompt(
+  kind: AskPromptKind,
+  vars: { topic?: string; question?: string; sourceText?: string },
+  config: AskPromptConfig = DEFAULT_ASK_PROMPT_CONFIG,
+): string {
+  const fill = (t: string) => t.replaceAll("{topic}", vars.topic ?? "").replaceAll("{question}", vars.question ?? "");
+  const parts: string[] = [fill(config.templates[kind])];
+  if (config.rules.declaredContextOnly) {
+    parts.push("Use only what the context below actually contains; if it does not contain the answer, say so plainly instead of inventing it.");
+  }
+  if (kind !== "imageQuestion" && config.include.sourceText && vars.sourceText) {
+    parts.push(`Source:\n${vars.sourceText}`);
+  }
+  if (kind === "imageQuestion" && config.include.userQuestion) {
+    parts.push(`Question: ${vars.question?.trim() ? vars.question.trim() : "Describe the image and extract its text."}`);
+  }
+  if (kind !== "imageQuestion") {
+    const constraints = [`Return at most ${config.rules.maxItems} items.`];
+    if (config.rules.requireVerbatimUrls) constraints.push("Copy each item's URL exactly as it appears in the source — never construct, shorten, or guess a URL.");
+    constraints.push("For each item give its headline/title, the URL, the source/publication name, and a short published-date label as shown in the source (empty when none is shown).");
+    parts.push(`Output: ${constraints.join(" ")}`);
+  } else {
+    parts.push("Output: a direct answer in plain language; quote extracted text exactly.");
+  }
+  return parts.join("\n\n");
+}
+

@@ -12,6 +12,112 @@ import { asc, eq, sql } from "drizzle-orm";
 import { privileged } from "@space/privileged";
 import * as schema from "./schema";
 
+// ----------------------------------------------------------------
+// Ask prompt configuration — the demo host's mirror of the library's
+// AskPromptConfig (library/src/ask.ts). Ask's model prompts are
+// built by buildAskPrompt under ASK_PROMPT_RULES: instruction first,
+// declared context only (the contract, the caller's question, the
+// retrieved source text), labeled sections, constrained output
+// (item cap, verbatim URLs). A deployed host adjusts the templates,
+// the included context, and the rule settings through its contract
+// document's askPromptConfig — configuration, no code change; this
+// mirror is the demo host's copy of those defaults, and in this demo
+// the configuration itself is editable in Settings → Ask prompt
+// configuration (persisted on the dashboard_state row's
+// ask_prompt_config column via saveAskPromptConfig and read back by
+// effectiveAskPromptConfig for every prompt the server builds).
+const ASK_PROMPT_CONFIG = {
+  templates: {
+    webSearch: "Extract the real items about \"{topic}\" from the web search output below.",
+    feedDistill: "Extract the latest real items about \"{topic}\" from the web search output below.",
+    imageQuestion: "Answer the question about the attached image. Extract any text the image shows exactly as written.",
+  },
+  include: { sourceText: true, userQuestion: true },
+  rules: { maxItems: 8, requireVerbatimUrls: true, declaredContextOnly: true },
+};
+type AskPromptConfigT = typeof ASK_PROMPT_CONFIG;
+
+// The stored prompt configuration's shape — the same AskPromptConfig
+// the library declares, validated at the action boundary. Settings →
+// Ask prompt configuration edits exactly this object; the
+// saveAskPromptConfig action persists it on the dashboard_state row
+// (ask_prompt_config column) and every Ask prompt is then built from
+// it, so the prompt feature is configurable in the app itself, not
+// only in a host's contract document.
+const askPromptConfigSchema = z.object({
+  templates: z.object({
+    webSearch: z.string().trim().min(1).max(500),
+    feedDistill: z.string().trim().min(1).max(500),
+    imageQuestion: z.string().trim().min(1).max(500),
+  }),
+  include: z.object({ sourceText: z.boolean(), userQuestion: z.boolean() }),
+  rules: z.object({
+    maxItems: z.number().int().min(1).max(20),
+    requireVerbatimUrls: z.boolean(),
+    declaredContextOnly: z.boolean(),
+  }),
+});
+
+// Parse the stored JSON over the defaults: "" (never configured) and
+// anything malformed fall back to the declared defaults, field by
+// field, exactly like the library's mergeAskPromptConfig.
+function parseAskPromptConfig(json: string): AskPromptConfigT {
+  if (!json || !json.trim()) return ASK_PROMPT_CONFIG;
+  try {
+    const raw = JSON.parse(json) as Partial<AskPromptConfigT>;
+    return {
+      templates: { ...ASK_PROMPT_CONFIG.templates, ...(raw.templates ?? {}) },
+      include: { ...ASK_PROMPT_CONFIG.include, ...(raw.include ?? {}) },
+      rules: { ...ASK_PROMPT_CONFIG.rules, ...(raw.rules ?? {}) },
+    };
+  } catch {
+    return ASK_PROMPT_CONFIG;
+  }
+}
+
+async function effectiveAskPromptConfig(ctx: Ctx): Promise<AskPromptConfigT> {
+  const state = await ensureState(ctx);
+  return parseAskPromptConfig(state.askPromptConfig);
+}
+
+function buildAskPrompt(
+  kind: "webSearch" | "feedDistill" | "imageQuestion",
+  vars: { topic?: string; question?: string; sourceText?: string },
+  config: AskPromptConfigT = ASK_PROMPT_CONFIG,
+): string {
+  const fill = (t: string) => t.replaceAll("{topic}", vars.topic ?? "").replaceAll("{question}", vars.question ?? "");
+  const parts: string[] = [fill(config.templates[kind])];
+  if (config.rules.declaredContextOnly) {
+    parts.push("Use only what the context below actually contains; if it does not contain the answer, say so plainly instead of inventing it.");
+  }
+  if (kind !== "imageQuestion" && config.include.sourceText && vars.sourceText) {
+    parts.push(`Source:\n${vars.sourceText}`);
+  }
+  if (kind === "imageQuestion" && config.include.userQuestion) {
+    parts.push(`Question: ${vars.question?.trim() ? vars.question.trim() : "Describe the image and extract its text."}`);
+  }
+  if (kind !== "imageQuestion") {
+    const constraints = [`Return at most ${config.rules.maxItems} items.`];
+    if (config.rules.requireVerbatimUrls) constraints.push("Copy each item's URL exactly as it appears in the source — never construct, shorten, or guess a URL.");
+    constraints.push("For each item give its headline/title, the URL, the source/publication name, and a short published-date label as shown in the source (empty when none is shown).");
+    parts.push(`Output: ${constraints.join(" ")}`);
+  } else {
+    parts.push("Output: a direct answer in plain language; quote extracted text exactly.");
+  }
+  return parts.join("\n\n");
+}
+
+const askItemsSchema = z.object({
+  items: z.array(
+    z.object({
+      title: z.string(),
+      url: z.string(),
+      source: z.string(),
+      publishedLabel: z.string(),
+    }),
+  ),
+});
+
 // ---------------------------------------------------------------- panels
 
 const itemSchema = z.object({
@@ -835,6 +941,7 @@ async function writeState(
     deploymentMode: string;
     loginUser: string;
     loginPass: string;
+    askPromptConfig: string;
   }>,
 ) {
   const db = ctx.db<typeof schema>();
@@ -1134,6 +1241,7 @@ const dashboardResponse = z.object({
   relationships: z.array(relationshipMappingSchema),
   ownershipConfig: ownershipConfigSchema,
   savedViews: z.array(savedViewSchema),
+  askPromptConfig: askPromptConfigSchema,
 });
 
 type DashboardResponse = z.infer<typeof dashboardResponse>;
@@ -1255,6 +1363,7 @@ async function loadDashboard(ctx: Ctx): Promise<DashboardResponse> {
     relationships: parseRelationships(state.relationships),
     ownershipConfig: parseOwnershipConfig(state.ownershipConfig),
     savedViews: parseSavedViews(state.savedViews),
+    askPromptConfig: parseAskPromptConfig(state.askPromptConfig),
   };
 }
 
@@ -1707,23 +1816,13 @@ export const Actions = {
       });
       if (fresh && !args.force) return serveCache("live", "");
       try {
+        const promptConfig = await effectiveAskPromptConfig(ctx);
         const search = await ctx.tool.web_search(`Latest news and updates: ${topic}`);
         const distilled = await ctx.inference.complete(
-          `Below is web search output about the topic "${topic}". Extract up to 8 real items from it. Use only items that actually appear in the search output; copy each item's URL exactly as it appears in the output — never construct, shorten, or guess a URL. For each item give its headline/title, the URL, the source/publication name, and a short published-date label as shown in the output (empty when none is shown).\n\n${JSON.stringify(search.content).slice(0, 24000)}`,
-          {
-            schema: z.object({
-              items: z.array(
-                z.object({
-                  title: z.string(),
-                  url: z.string(),
-                  source: z.string(),
-                  publishedLabel: z.string(),
-                }),
-              ),
-            }),
-          },
+          buildAskPrompt("feedDistill", { topic, sourceText: JSON.stringify(search.content).slice(0, 24000) }, promptConfig),
+          { schema: askItemsSchema },
         );
-        const items = distilled.items.filter((i) => i.title.trim().length > 0).slice(0, 8);
+        const items = distilled.items.filter((i) => i.title.trim().length > 0).slice(0, promptConfig.rules.maxItems);
         if (items.length === 0) {
           return cached.length > 0 ? serveCache("live", "The latest search found nothing new — showing the last fetched items.") : serveCache("empty", "The web search returned no items for this topic yet.");
         }
@@ -1745,6 +1844,82 @@ export const Actions = {
           ? serveCache("live", "Couldn't refresh just now — showing the last fetched items.")
           : serveCache("error", "The feed couldn't be fetched — check the topic and try Refresh.");
       }
+    },
+  }),
+
+  askWebSearch: defineAction({
+    description:
+      "Ask's standard web-search task (Ask.WebSearch in the contract): searches the internet for a topic and returns distilled items with their sources, the prompt built under the library's prompt-engineering rules from the host's prompt configuration. Never invents items — a failed or empty search returns an honest status. The client gates the task on being online before calling.",
+    request: z.object({
+      query: z.string().trim().min(1).max(200),
+    }),
+    response: z.object({
+      query: z.string(),
+      items: z.array(
+        z.object({
+          title: z.string(),
+          url: z.string(),
+          source: z.string(),
+          publishedLabel: z.string(),
+        }),
+      ),
+      status: z.enum(["live", "empty", "error"]),
+      message: z.string(),
+    }),
+    async handler(ctx, args) {
+      try {
+        const promptConfig = await effectiveAskPromptConfig(ctx);
+        const search = await ctx.tool.web_search(args.query);
+        const distilled = await ctx.inference.complete(buildAskPrompt("webSearch", { topic: args.query, sourceText: JSON.stringify(search.content).slice(0, 24000) }, promptConfig), {
+          schema: askItemsSchema,
+        });
+        const items = distilled.items
+          .filter((i) => i.title.trim().length > 0)
+          .slice(0, promptConfig.rules.maxItems)
+          .map((i) => ({ title: i.title.slice(0, 300), url: i.url.slice(0, 1000), source: i.source.slice(0, 120), publishedLabel: i.publishedLabel.slice(0, 60) }));
+        if (items.length === 0) {
+          return { query: args.query, items, status: "empty" as const, message: "The web search returned no items for that topic." };
+        }
+        return { query: args.query, items, status: "live" as const, message: "" };
+      } catch {
+        return { query: args.query, items: [], status: "error" as const, message: "The web search couldn't be completed just now — check the connection and try again." };
+      }
+    },
+  }),
+
+  askAboutImage: defineAction({
+    description:
+      "Ask's standard pasted-image task (Ask.ReadPastedImage in the contract): answers the caller's question about an image pasted into the Ask prompt (or describes it and extracts its text when no question is given), with the prompt built under the library's prompt-engineering rules from the host's prompt configuration.",
+    request: z.object({
+      dataBase64: z.string().min(1).max(8_000_000),
+      mimeType: z.string().max(40),
+      question: z.string().max(4000).default(""),
+    }),
+    response: z.object({
+      answer: z.string(),
+    }),
+    async handler(ctx, args) {
+      if (args.mimeType !== "image/jpeg" && args.mimeType !== "image/png") {
+        throw new Error("Only a JPEG or PNG image can be read — paste a screenshot or photo in one of those formats.");
+      }
+      const promptConfig = await effectiveAskPromptConfig(ctx);
+      const answer = await ctx.inference.complete(buildAskPrompt("imageQuestion", { question: args.question }, promptConfig), {
+        schema: z.string(),
+        images: [{ dataBase64: args.dataBase64, mimeType: args.mimeType, caption: "The image the caller pasted into the Ask prompt." }],
+      });
+      return { answer: answer.slice(0, 4000) };
+    },
+  }),
+
+  saveAskPromptConfig: defineAction({
+    description:
+      "Saves the Ask prompt configuration (Settings → Ask prompt configuration): the templates, included context, and rule settings every Ask prompt (web search, pasted-image questions, feed distillation) is built from under ASK_PROMPT_RULES. Persisted on the dashboard state; takes effect on the next Ask prompt, with no code change.",
+    request: z.object({ config: askPromptConfigSchema }),
+    response: z.object({ ok: z.literal(true), askPromptConfig: askPromptConfigSchema }),
+    handler: async (ctx, args): Promise<{ ok: true; askPromptConfig: z.infer<typeof askPromptConfigSchema> }> => {
+      await writeState(ctx, { askPromptConfig: JSON.stringify(args.config) });
+      ctx.invalidateQueries();
+      return { ok: true as const, askPromptConfig: args.config };
     },
   }),
 

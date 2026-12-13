@@ -17,6 +17,7 @@
 // including the dashboard-level actions (getDashboard, saveLayout, …).
 
 import type { CallerContext, DashboardData, OwnershipConfig, Panel, RecordKind, RelationshipMapping, SavedView } from "./types";
+import { mergeAskPromptConfig, type AskPromptConfig } from "./ask";
 
 export interface DeclaredField {
   name: string;
@@ -643,7 +644,44 @@ export const AGENT_METHODS: AgentMethod[] = [
     description:
       "The API controller behind the Query window: returns JSON rows for anything declared in the contract — every table in the service model and every form in the screen forms (via its entity) — with a text/field search and a created-date condition (createdDaysAgo=5 answers “created five days ago”). Query results can be delivered as a table, an Excel export, or a query-result panel in the layout.",
   },
+  {
+    method: "Ask.WebSearch",
+    route: "SEARCH /web (host search channel)",
+    description:
+      "Standard task — search the internet: Ask searches the web for the topic and answers from the results with their sources. ONLINE-GATED: it runs only while the client is online; offline, Ask says so and invents nothing. A host that does not declare this method in its contract document does not offer the task.",
+  },
+  {
+    method: "Ask.FormHandling",
+    route: "FORM /{controller} (declared fields of the open form)",
+    description:
+      "Standard task — form handling: set and change fields by name on the open form, field navigation (next line, add dictated text), the field-by-field walkthrough, and save through the form's own validation and submit. Update commands under this task carry the supervisor gate, like every Ask update.",
+  },
+  {
+    method: "Ask.Dictation",
+    route: "VOICE /Ask (SpeechRecognition, feature-detected)",
+    description:
+      "Standard task — dictation: the icon-only microphone button writes dictated words into the prompt; pasted text lands there the same way, and Send treats both exactly like typed text. Spoken replies (speechSynthesis) are the other half of the declared voice surface.",
+  },
+  {
+    method: "Ask.Export",
+    route: "FILE /{entity}-export.xlsx",
+    description:
+      "Standard task — export: generates the Excel export of a table's Lookup results (or of all data), generated from the same results the Query window shows; every Ask answer and query panel offers the same export.",
+  },
+  {
+    method: "Ask.ReadPastedImage",
+    route: "VISION /Ask (pasted image + the caller's question)",
+    description:
+      "Standard task — pasted image questions: an image pasted into the Ask prompt (a screenshot, a photo) is read on Send — the caller's typed question about it is answered, or it is described with its text extracted when no question is typed. The prompt sent to the model is built under the library's prompt-engineering rules (ASK_PROMPT_RULES) from the host's prompt configuration.",
+  },
+  {
+    method: "Ask.ConfigurePrompts",
+    route: "CONFIG /api/dashboard/contract (askPromptConfig)",
+    description:
+      "The host's prompt configuration for Ask: templates, included context, and rule settings for the prompts Ask builds (web-search and feed distillation, pasted-image questions), merged over DEFAULT_ASK_PROMPT_CONFIG and applied by buildAskPrompt under ASK_PROMPT_RULES. Declared in the contract document — a host adjusts prompt behavior through configuration, with no code change. In the demo the same configuration is edited in Settings → Ask prompt configuration and persisted server-side (the saveAskPromptConfig action), taking effect on the next prompt Ask builds.",
+  },
 ];
+
 
 /**
  * Panel modes — how an entity-bound panel presents its entity. The
@@ -1351,6 +1389,12 @@ export interface ContractDocument {
    * adds to its contract becomes available to Ask with no library
    * change. Optional: falls back to the built-in AGENT_METHODS. */
   agentMethods?: AgentMethod[];
+  /** The host's prompt configuration for Ask (templates, included
+   * context, rule settings — see AskPromptConfig in ./ask). A host
+   * adjusts Ask's prompt behavior by serving this in its contract
+   * document: configuration, no code change. Optional and partial:
+   * parseContractDocument merges it over DEFAULT_ASK_PROMPT_CONFIG. */
+  askPromptConfig?: Partial<AskPromptConfig>;
 }
 
 /** Parse a discovered contract document, falling back per-section to
@@ -1363,6 +1407,7 @@ export function parseContractDocument(raw: unknown): ContractDocument {
     relationships: Array.isArray(doc.relationships) ? doc.relationships : RELATIONSHIPS,
     roleTemplates: Array.isArray(doc.roleTemplates) && doc.roleTemplates.length > 0 ? doc.roleTemplates : ROLE_TEMPLATES,
     agentMethods: Array.isArray(doc.agentMethods) && doc.agentMethods.length > 0 ? doc.agentMethods : AGENT_METHODS,
+    askPromptConfig: mergeAskPromptConfig(doc.askPromptConfig),
   };
 }
 
@@ -1374,6 +1419,9 @@ export function queryableKinds(contract: ContractDocument): RecordKind[] {
 /** Dashboard-level controller actions (the host's Dashboard controller). */
 export const DASHBOARD_ACTIONS = [
   { action: "getDashboard", route: "GET /Dashboard/Index", purpose: "Returns the full DashboardData payload: records, templates, and every saved layout/workspace/group setting." },
+  { action: "askWebSearch", route: "SEARCH /web (host search channel)", purpose: "Ask's standard web-search task (Ask.WebSearch): searches the internet for a topic and returns distilled items { title, url, source, publishedLabel } plus a short summary, built under ASK_PROMPT_RULES from the host's AskPromptConfig. Online-gated on the client; the server never invents items — a failed or empty search returns an honest status." },
+  { action: "askAboutImage", route: "VISION /Ask (pasted image)", purpose: "Ask's standard pasted-image task (Ask.ReadPastedImage): answers the caller's question about a pasted image (or describes it and extracts its text), with the prompt built under ASK_PROMPT_RULES from the host's AskPromptConfig." },
+  { action: "saveAskPromptConfig", route: "POST /AskPromptConfig (host settings store)", purpose: "Persists the host's AskPromptConfig (templates, included context, rule settings) — the prompt feature's configuration surface: the demo edits it in Settings → Ask prompt configuration and the server applies it to every prompt Ask builds; a deployed host may instead supply it through its contract document's askPromptConfig. Configuration, never a code change." },
   { action: "queryEntityTable", route: "POST /Dashboard/QueryEntityTable", purpose: "The generic table endpoint for table-only entities: resolves the entity from the contract's master list, validates the requested field against its declared fields, and queries its table server-side — or runs the entity's configured SQL from the same list. The client sends only entity, field, and query text." },
   { action: "saveLayout", route: "POST /Dashboard/SaveLayout", purpose: "Persists any subset of the layout state: panels, density, color scheme, layout mode, entity click target, data-tree open/state, maximized panel, MDI workspace state, entity groups & roles, and the query configuration (relationship mappings, per-entity filter configuration, saved views)." },
   { action: "applyTemplate", route: "POST /Dashboard/ApplyTemplate", purpose: "Loads a built-in or saved template as the active layout." },

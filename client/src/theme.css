@@ -163,6 +163,200 @@
     -webkit-backdrop-filter: blur(3px);
   }
 
+  /* ---------------------------------------------------------------
+     UI STANDARDS — one standard for every similar surface.
+     The same kind of element looks and behaves the same everywhere
+     it appears: every primary action, every secondary action, every
+     text field, every toggle chip, every micro-label, every toolbar
+     bar, every section card, and every window title bar is drawn
+     from the classes below — never from a one-off combination of
+     utilities. A new surface uses these; it does not invent its
+     own paddings, radii, or font sizes for a familiar element.
+
+     Buttons:  .ui-btn-primary (the one accent action),
+               .ui-btn-secondary (the one bordered action),
+               .ui-btn-ghost (borderless, dim),
+               .ui-btn-danger / .ui-btn-danger-ghost,
+               .ui-btn-icon (square icon-only, 15–16px icon),
+               + .ui-btn-sm on any of them for the small size.
+     Fields:   .ui-input — inputs, selects, and textareas alike
+               (one box: --radius/2 radius, border, surface, 14px).
+     Toggles:  .ui-chip — the pill toggle; the ON state is the
+               accent fill, keyed off aria-pressed / aria-selected.
+     Labels:   .ui-label — the one micro-label (mono, 11px,
+               uppercase, dim) for field labels and section titles.
+     Bars:     .ui-toolbar — the wrap bar that groups controls or
+               status above a surface.
+     Cards:    .ui-section-card — the bordered section inside a
+               window or sheet (panels themselves stay .bs-card).
+     Windows:  .window-panel + .ui-titlebar (or .ui-titlebar-sm
+               for a view nested inside a window), .ui-title /
+               .ui-subtitle, and the .ui-dot window dots — red
+               closes, yellow collapses, green maximizes, in that
+               order, at the same 12px size everywhere.
+     --------------------------------------------------------------- */
+  .ui-btn-primary,
+  .ui-btn-secondary,
+  .ui-btn-ghost,
+  .ui-btn-danger,
+  .ui-btn-danger-ghost {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    border-radius: 0.5rem;
+    padding: 0.5rem 0.875rem;
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .ui-btn-primary {
+    background: var(--accent);
+    color: var(--on-accent);
+    border: 1px solid transparent;
+  }
+  .ui-btn-secondary {
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--border);
+  }
+  .ui-btn-ghost {
+    background: transparent;
+    color: var(--dim);
+    border: 1px solid transparent;
+  }
+  .ui-btn-ghost:hover {
+    color: var(--text);
+  }
+  .ui-btn-danger {
+    background: #dc2626;
+    color: #ffffff;
+    border: 1px solid transparent;
+  }
+  .ui-btn-danger-ghost {
+    background: var(--surface);
+    color: #dc2626;
+    border: 1px solid #fca5a5;
+  }
+  .ui-btn-sm {
+    padding: 0.375rem 0.625rem;
+    font-size: 12px;
+    line-height: 16px;
+  }
+  .ui-btn-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    border-radius: 0.5rem;
+    padding: 0.5rem;
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--border);
+  }
+  .ui-btn-icon-sm {
+    padding: 0.375rem;
+  }
+  /* Inside a window title bar the icon button takes the window's
+     own surface and border, so it reads as part of the window. */
+  .window-titlebar .ui-btn-icon {
+    background: var(--window-bg);
+    border-color: var(--window-border);
+  }
+  .ui-input {
+    border-radius: 0.5rem;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    padding: 0.5rem 0.75rem;
+    font-size: 14px;
+    line-height: 20px;
+    color: var(--text);
+  }
+  .ui-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    border-radius: 9999px;
+    padding: 0.375rem 0.75rem;
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 500;
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--border);
+    white-space: nowrap;
+  }
+  .ui-chip[aria-pressed="true"],
+  .ui-chip[aria-selected="true"],
+  .ui-chip[data-active="true"] {
+    background: var(--accent);
+    color: var(--on-accent);
+    border-color: transparent;
+  }
+  .ui-label {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--dim);
+  }
+  .ui-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    border-radius: 0.75rem;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    padding: 0.5rem 0.75rem;
+  }
+  .ui-section-card {
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .ui-titlebar {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    padding: 0.75rem 1rem;
+  }
+  .ui-titlebar-sm {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    padding: 0.5rem 0.75rem;
+  }
+  .ui-title {
+    font-family: var(--font-display);
+    font-size: 16px;
+    line-height: 1.25;
+    font-weight: 600;
+  }
+  .ui-title-sm {
+    font-family: var(--font-display);
+    font-size: 14px;
+    line-height: 1.25;
+    font-weight: 600;
+  }
+  .ui-subtitle {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--dim);
+  }
+  .ui-dot {
+    height: 0.75rem;
+    width: 0.75rem;
+    border-radius: 9999px;
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.1);
+    flex-shrink: 0;
+  }
+
   /* MVC form classes — each declared form carries the CSS classes of
      its MVC view in the contract (formClass, e.g. "mvc-form
      mvc-form-master form-horizontal"), and the panel renders the form

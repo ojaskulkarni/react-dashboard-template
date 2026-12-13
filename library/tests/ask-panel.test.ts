@@ -14,7 +14,16 @@ import { describe, expect, test } from "bun:test";
 import {
   ASK_ONLY_QUERIES,
   ASK_PROMPT_LOG_LIMIT,
+  ASK_PROMPT_RULES,
+  ASK_STANDARD_TASKS,
   ASK_VOICE_SURFACE,
+  ASK_WEB_SEARCH_OFFLINE,
+  askTaskUnavailable,
+  buildAskPrompt,
+  DEFAULT_ASK_PROMPT_CONFIG,
+  mergeAskPromptConfig,
+  parseWebSearchRequest,
+  standardTaskEnabled,
   appendPromptCandidate,
   askQueryOnlyRefusal,
   findFieldChangeTarget,
@@ -40,8 +49,8 @@ import {
   type AskFormField,
 } from "../src/ask";
 import { createDashboardController, type DashboardApi } from "../src/controller";
-import { DASHBOARD_BEHAVIOR } from "../src/mvc";
-import { AGENT_METHODS, entityShowsInMasterView, screenFormFor, SERVICE_MODEL, supervisorModeEnabled } from "../src/mvc";
+import { DASHBOARD_ACTIONS, DASHBOARD_BEHAVIOR } from "../src/mvc";
+import { AGENT_METHODS, entityShowsInMasterView, parseContractDocument, screenFormFor, SERVICE_MODEL, supervisorModeEnabled } from "../src/mvc";
 
 const example = screenFormFor("ExampleForm")!;
 const fields: AskFormField[] = example.fields.map((f) => ({ name: f.name, label: f.label, required: f.required, type: f.type }));
@@ -383,5 +392,96 @@ describe("master data view visibility (supervisor sees all)", () => {
     const activity = SERVICE_MODEL.find((m) => m.kind === "activity")!;
     expect(activity.tableOnly).toBe(true);
     expect(activity.fields.length).toBeGreaterThan(0);
+  });
+});
+
+describe("the standard task set (declared in the contract)", () => {
+  test("every standard task is declared with its contract method and gate", () => {
+    expect(ASK_STANDARD_TASKS.map((t) => t.id)).toEqual(["web-search", "form-handling", "dictation", "export", "image-paste"]);
+    for (const t of ASK_STANDARD_TASKS) {
+      expect(AGENT_METHODS.some((m) => m.method === t.method)).toBe(true);
+    }
+    expect(ASK_STANDARD_TASKS.find((t) => t.id === "web-search")!.gate).toBe("online");
+    expect(ASK_STANDARD_TASKS.find((t) => t.id === "form-handling")!.gate).toBe("supervisor-for-updates");
+  });
+
+  test("a task is available only when the host's method list declares it", () => {
+    expect(standardTaskEnabled(AGENT_METHODS, "web-search")).toBe(true);
+    const hostMethods = AGENT_METHODS.filter((m) => m.method !== "Ask.WebSearch");
+    expect(standardTaskEnabled(hostMethods, "web-search")).toBe(false);
+    expect(standardTaskEnabled(hostMethods, "export")).toBe(true);
+    expect(standardTaskEnabled(AGENT_METHODS, "no-such-task")).toBe(false);
+    expect(askTaskUnavailable("web-search")).toContain("Ask.WebSearch");
+  });
+
+  test("web-search requests parse to their topic, and only those", () => {
+    expect(parseWebSearchRequest("search the web for ohio food recalls")).toBe("ohio food recalls");
+    expect(parseWebSearchRequest("search online for best angular books")).toBe("best angular books");
+    expect(parseWebSearchRequest("look up visa bulletin dates on the web")).toBe("visa bulletin dates");
+    expect(parseWebSearchRequest("search the web for")).toBeNull();
+    expect(parseWebSearchRequest("search transactions")).toBeNull();
+    expect(parseWebSearchRequest("find north market")).toBeNull();
+    expect(ASK_WEB_SEARCH_OFFLINE).toContain("offline");
+  });
+});
+
+describe("prompt engineering rules and the host prompt configuration", () => {
+  test("the rules are declared: instruction-first, declared context only, constrained output", () => {
+    const ids = ASK_PROMPT_RULES.map((r) => r.id);
+    expect(ids).toContain("instruction-first");
+    expect(ids).toContain("declared-context-only");
+    expect(ids).toContain("constrained-output");
+    expect(ids).toContain("host-configurable");
+  });
+
+  test("buildAskPrompt puts the instruction first, then labeled context, then the output constraints", () => {
+    const prompt = buildAskPrompt("webSearch", { topic: "ohio recalls", sourceText: "RESULT one https://example.com/a" });
+    const lines = prompt.split("\n");
+    expect(lines[0]).toContain("ohio recalls");
+    expect(prompt).toContain("Source:\nRESULT one https://example.com/a");
+    expect(prompt).toContain("Return at most 8 items");
+    expect(prompt).toContain("exactly as it appears");
+    expect(prompt.indexOf("Source:")).toBeGreaterThan(0);
+    expect(prompt.indexOf("Output:")).toBeGreaterThan(prompt.indexOf("Source:"));
+  });
+
+  test("the host configuration changes templates, included context, and rule settings — no code change", () => {
+    const config = mergeAskPromptConfig({
+      templates: { webSearch: "Host instruction about {topic}.", feedDistill: "x", imageQuestion: "y" },
+      include: { sourceText: false, userQuestion: true },
+      rules: { maxItems: 3, requireVerbatimUrls: false, declaredContextOnly: false },
+    });
+    const prompt = buildAskPrompt("webSearch", { topic: "topic A", sourceText: "SHOULD NOT APPEAR" }, config);
+    expect(prompt.split("\n")[0]).toBe("Host instruction about topic A.");
+    expect(prompt).not.toContain("SHOULD NOT APPEAR");
+    expect(prompt).toContain("Return at most 3 items");
+    expect(prompt).not.toContain("exactly as it appears");
+    // Partial configuration merges over the defaults.
+    const partial = mergeAskPromptConfig({ rules: { maxItems: 5, requireVerbatimUrls: true, declaredContextOnly: true } });
+    expect(partial.templates.webSearch).toBe(DEFAULT_ASK_PROMPT_CONFIG.templates.webSearch);
+    expect(partial.rules.maxItems).toBe(5);
+    // The contract document carries the merged configuration.
+    const doc = parseContractDocument({ askPromptConfig: { rules: { maxItems: 4 } } });
+    expect(doc.askPromptConfig.rules.maxItems).toBe(4);
+    expect(doc.askPromptConfig.templates.imageQuestion).toContain("attached image");
+  });
+
+  test("the prompt configuration is persistable: the save action is declared in the action catalog (0.4.1)", () => {
+    const save = DASHBOARD_ACTIONS.find((a) => a.action === "saveAskPromptConfig");
+    expect(save).toBeDefined();
+    expect(save!.purpose).toContain("AskPromptConfig");
+    // The configuration the action persists is the same shape the
+    // builder consumes: a merged config round-trips through the
+    // builder unchanged in shape.
+    const merged = mergeAskPromptConfig({ rules: { maxItems: 6, requireVerbatimUrls: true, declaredContextOnly: true } });
+    const prompt = buildAskPrompt("feedDistill", { topic: "recalls", sourceText: "S" }, merged);
+    expect(prompt).toContain("Return at most 6 items");
+  });
+
+  test("the image prompt carries the caller's question as its own section", () => {
+    const prompt = buildAskPrompt("imageQuestion", { question: "What is the total?" });
+    expect(prompt).toContain("Question: What is the total?");
+    const bare = buildAskPrompt("imageQuestion", { question: "" });
+    expect(bare).toContain("Describe the image and extract its text.");
   });
 });

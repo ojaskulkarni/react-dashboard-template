@@ -787,6 +787,99 @@ a host); the log's entry shape (`AskPromptCandidate`) is the
 contract a future table-backed log keeps, the same migration
 path the SQL entity config documents.
 
+## 6e. The standard task set, prompt rules, paste, and the client cache (0.4.0)
+
+**The standard task set.** Ask ships with a standard set of common
+tasks, the way a standard library ships common functions —
+declared in `ASK_STANDARD_TASKS` (`src/ask.ts`) and in the
+contract's agent methods (`AGENT_METHODS`), so a host controls
+which are available exactly as it controls every other Ask
+method: list the task's method in the contract document's
+`agentMethods` to offer it, omit it to withhold it
+(`standardTaskEnabled` is the check; Ask names the missing method
+when an undeclared task is asked for).
+
+| Task | Method | Gate |
+| --- | --- | --- |
+| Search the internet | `Ask.WebSearch` | **Online only** — while the client is offline Ask says so and invents nothing; results carry their sources |
+| Form handling | `Ask.FormHandling` | Update commands under it carry the supervisor gate, like every Ask update |
+| Dictation | `Ask.Dictation` | None — feature-detected; typing and paste always work |
+| Export | `Ask.Export` | None |
+| Pasted image questions | `Ask.ReadPastedImage` | None |
+
+The demo host serves the two server-side tasks as the
+`askWebSearch` and `askAboutImage` dashboard actions
+(`DASHBOARD_ACTIONS`); a host implements the same two routes
+behind its own search and vision channels, or omits the methods.
+
+**Prompt-engineering rules.** The prompts Ask itself sends to a
+model (web-search and feed distillation, pasted-image questions)
+are built by `buildAskPrompt` under the declared rules
+(`ASK_PROMPT_RULES`): the instruction comes first as one clear
+imperative; context comes only from declared sources — the
+contract, the caller's question or pasted item, and retrieved
+source text passed in explicitly — and sits in labeled sections
+after the instruction; the output is constrained (a fixed shape,
+an item cap, URLs and identifiers copied verbatim, never
+constructed); and when the context does not contain the answer,
+the output says so plainly.
+
+**Prompt configuration (host, no code change).** A host adjusts
+Ask's prompt behavior through configuration: its contract
+document may carry `askPromptConfig` — the templates (with
+`{topic}` / `{question}` placeholders), the included context
+(source text, the caller's question), and the rule settings
+(item cap, verbatim URLs, the declared-context-only restatement).
+`parseContractDocument` merges it over
+`DEFAULT_ASK_PROMPT_CONFIG`; `Ask.ConfigurePrompts` in the
+method catalog declares the seam. Nothing in the prompt logic
+changes when the configuration does. Since 0.4.1 the demo also
+edits the same configuration in the app: Settings → "Ask —
+standard tasks & prompt configuration" shows the task set with
+each task's availability in the copy, lists the rules, and edits
+the full configuration in a form; saving calls the
+`saveAskPromptConfig` action, which persists it with the
+dashboard state, and the server's prompt builder reads the stored
+configuration for every prompt it builds (web search, pasted
+image, feed). The Ask panel's own "Standard tasks & prompt
+rules" section shows the configuration currently in force.
+
+**Paste.** The Ask prompt accepts pasted input: pasted text
+lands in the prompt box like typed text, and a pasted image (a
+screenshot from the clipboard) attaches to the prompt — on Send,
+the typed text is the question about it, or, with no text, Ask
+describes it and extracts its text. Images are downscaled on the
+client (1024px JPEG) before they are sent or cached.
+
+**The client cache.** Ask keeps a local cache in the browser's
+local storage, on the device only: the prompt history (↑ / ↓ in
+the prompt walks it), the pasted items (tap one in the panel's
+cache section to reuse it), and the recent results (tap to
+re-show an answer without refetching — a repeated web search
+within the hour is served from the cache and says so). The
+panel's "On this device — Ask cache" section shows the counts
+and clears it all. Nothing in the cache leaves the device, and
+no server state is involved.
+
+**UI standards.** Similar surfaces follow one standard, defined
+as the `ui-*` component classes in the app's theme (the library's
+CSS-namespace rule in §8 covers them): one primary action
+(`ui-btn-primary`), one secondary (`ui-btn-secondary`), ghost and
+danger variants, one square icon button (`ui-btn-icon`), one
+field box for inputs, selects, and textareas alike (`ui-input`),
+one toggle pill (`ui-chip`, accent when `aria-pressed` /
+`aria-selected` is true), one micro-label (`ui-label`), one
+toolbar bar (`ui-toolbar`), one section card (`ui-section-card`),
+and one window title bar (`.window-panel` + `ui-titlebar` /
+`ui-titlebar-sm`, the standard dots — red closes, yellow
+collapses, green maximizes — and icon-only Maximize/Close
+controls in that order) shared by sheets, the Query window, the
+query builder, workspace windows, views, and the Ask panel. A
+new surface uses these classes; it does not invent its own
+paddings, radii, or font sizes for a familiar element. The demo's
+Settings → Window panels & appearance carries a live "Interface
+standards" specimen section.
+
 ## 6d. Caller context, ownership, saved views, relationships & filters, export/import, grid engines (0.3.0)
 
 **The caller context is passed from the host MVC app.** The library's
@@ -1043,7 +1136,8 @@ components to change colors.
 
 **CSS scoping rule**: the library's component styles live under its
 own class namespace (the `bs-*` card classes, `window-panel` /
-`window-titlebar` / `window-backdrop`, and the `mvc-*` form classes)
+`window-titlebar` / `window-backdrop`, the `mvc-*` form classes,
+and the `ui-*` UI-standard classes of §6e)
 plus the tokens above. Those class names are internal, not a public
 surface: a host must not depend on them, override them, or restyle
 by reaching inside them — restyle through the documented tokens
