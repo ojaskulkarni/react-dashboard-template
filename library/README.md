@@ -50,7 +50,7 @@ into an MVC-based app hosted the standard Visual Studio way:
 - **React `^18.3.1 || ^19.0.0`** (and the same range for
   `react-dom`) — the library's declared peer range; it is built and
   tested against React 19 and stays compatible with 18.3.1+.
-- **recharts `^2.15.0 || ^3.0.0`** for the chart panels.
+- **recharts `^3.0.0`** for the chart panels.
 - A .NET 8+ MVC host for the .NET side (the C# project targets
   net8.0 and is consumable unchanged by a .NET 10 host).
 

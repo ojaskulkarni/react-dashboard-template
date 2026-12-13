@@ -14,6 +14,19 @@ The two markers always match. Check this file for the notes on your
 version jump before rebuilding; contract changes are called out
 explicitly, and anything not mentioned here is additive or internal.
 
+## 0.5.0 — Recharts v3; library typecheck fix
+
+One breaking change: **the recharts peer range is now `^3.0.0`**
+(Recharts 2.x is end-of-line). Upgrade the host's recharts to a
+3.x release before rebuilding; the chart panels use only
+`PieChart` / `Pie` / `Cell` / `Tooltip`, which carry over
+unchanged, so no host chart code changes are expected.
+
+- **Library typecheck**: `src/mvc.ts` no longer relies on ambient
+  DOM types for `localStorage` — it compiles under the package's
+  own lean tsconfig on a clean machine. No behavior change, no
+  contract change.
+
 ## 0.4.1 — Prompt configuration in Settings; Ask panel on the window standard
 
 Additive; no breaking changes. Copy the new source over and rebuild.

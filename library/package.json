@@ -31,7 +31,7 @@
   "peerDependencies": {
     "react": "^18.3.1 || ^19.0.0",
     "react-dom": "^18.3.1 || ^19.0.0",
-    "recharts": "^2.15.0 || ^3.0.0"
+    "recharts": "^3.0.0"
   },
   "publishConfig": {
     "registry": "https://npm.pkg.github.com"
@@ -43,5 +43,5 @@
   },
   "type": "module",
   "types": "./dist/index.d.ts",
-  "version": "0.4.1"
+  "version": "0.5.0"
 }

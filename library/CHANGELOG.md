@@ -1,5 +1,30 @@
 # Changelog — @ojaskulkarni/dashboard-ui
 
+## 0.5.0 — 2026-12-13
+
+Recharts moves to v3, and the library typechecks on a clean
+machine again.
+
+- **Recharts v3**: the chart panels (Breakdown, the chart view,
+  the query and record-page pies) now run on Recharts 3 (the demo
+  pins 3.11.3). The declared peer range narrows from
+  `^2.15.0 || ^3.0.0` to `^3.0.0` — Recharts 2.x is end-of-line
+  and no longer supported. The chart code itself needed no
+  migration changes: the panels use only `PieChart` / `Pie` /
+  `Cell` / `Tooltip`, whose props and tooltip formatter carry
+  over unchanged, verified by the client typecheck against the
+  v3 types and by the rendered charts.
+- **Library typecheck fix (CI)**: `library/src/mvc.ts` read the
+  demo supervisor toggle from `globalThis.localStorage`, which
+  fails under the library's own lean tsconfig (ES2022 lib only,
+  no DOM lib, no ambient @types) with TS7017 on a clean machine —
+  the ambient DOM types in a developer's node_modules had been
+  masking it. The three accesses now go through a locally typed
+  `demoStorage()` accessor with a minimal storage interface;
+  behavior is unchanged (same key, same in-memory fallback when
+  storage throws). The full library suite (160 tests) passes and
+  the library typechecks from a clean `dist`.
+
 ## 0.4.1 — 2026-12-13
 
 The prompt feature is configurable in the app, and the Ask panel

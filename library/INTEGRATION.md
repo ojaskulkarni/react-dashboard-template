@@ -1146,7 +1146,7 @@ outside its own root; if the host app carries global CSS, scope it
 away from the dashboard root rather than forking library styles.
 
 **Peer range**: the package declares `react` and `react-dom` at
-`^18.3.1 || ^19.0.0` and `recharts` at `^2.15.0 || ^3.0.0` — pin
+`^18.3.1 || ^19.0.0` and `recharts` at `^3.0.0` — pin
 the host inside those ranges.
 
 ## 9. Integration checklist (for the developer / GitHub Copilot Luna 6.0)

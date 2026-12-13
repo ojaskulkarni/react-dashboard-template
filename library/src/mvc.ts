@@ -831,6 +831,23 @@ export function supervisorModeEnabled(): boolean {
 const DEMO_SUPERVISOR_KEY = "rdt-demo-supervisor";
 let demoSupervisorCache: boolean | null | undefined;
 
+/** The minimal Web Storage shape the demo toggle persists to.
+ * The library compiles under its own lean tsconfig — ES2022 lib
+ * only, no DOM lib and no ambient @types — so `globalThis` has
+ * no declared `localStorage` there and naming it directly is an
+ * implicit-any error (TS7017). This local declaration types the
+ * one access point; hosts with the DOM lib see the same shape. */
+interface DemoStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+/** The ambient local storage, if the host provides one. */
+function demoStorage(): DemoStorage | undefined {
+  return (globalThis as { localStorage?: DemoStorage }).localStorage;
+}
+
 /** Whether the menu's supervisor item may be flipped by the
  * user: the library's internal behavior config decides — the
  * demo enables it for testing; deployed hosts leave it off and
@@ -844,7 +861,7 @@ export function demoSupervisorToggleEnabled(): boolean {
 export function demoSupervisorOverride(): boolean | null {
   if (demoSupervisorCache !== undefined) return demoSupervisorCache;
   try {
-    const raw = globalThis.localStorage?.getItem(DEMO_SUPERVISOR_KEY);
+    const raw = demoStorage()?.getItem(DEMO_SUPERVISOR_KEY);
     demoSupervisorCache = raw === "on" ? true : raw === "off" ? false : null;
   } catch {
     demoSupervisorCache = null;
@@ -856,8 +873,8 @@ export function demoSupervisorOverride(): boolean | null {
 export function setDemoSupervisorOverride(value: boolean | null): void {
   demoSupervisorCache = value;
   try {
-    if (value == null) globalThis.localStorage?.removeItem(DEMO_SUPERVISOR_KEY);
-    else globalThis.localStorage?.setItem(DEMO_SUPERVISOR_KEY, value ? "on" : "off");
+    if (value == null) demoStorage()?.removeItem(DEMO_SUPERVISOR_KEY);
+    else demoStorage()?.setItem(DEMO_SUPERVISOR_KEY, value ? "on" : "off");
   } catch {
     // storage unavailable — the in-memory choice still applies
     // for this session.
