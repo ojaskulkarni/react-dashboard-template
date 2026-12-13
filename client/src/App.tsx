@@ -474,7 +474,7 @@ function xlsxBlob(rows: (string | number)[][], sheetName: string): Blob {
 // map and controller actions, the data contract, and the persistence
 // rules.
 const LIBRARY_NAME = "@ojaskulkarni/dashboard-ui";
-const LIBRARY_VERSION = "0.4.1";
+const LIBRARY_VERSION = "0.5.0";
 
 const CRC_TABLE = (() => {
   const t = new Int32Array(256);
@@ -754,7 +754,7 @@ source.
     exports: { ".": { types: "./dist/index.d.ts", import: "./dist/dashboard-ui.js" } },
     files: ["dist", "README.md", "INTEGRATION.md"],
     publishConfig: { registry: "https://npm.pkg.github.com" },
-    peerDependencies: { react: "^18.3.1 || ^19.0.0", "react-dom": "^18.3.1 || ^19.0.0", recharts: "^2.15.0 || ^3.0.0" },
+    peerDependencies: { react: "^18.3.1 || ^19.0.0", "react-dom": "^18.3.1 || ^19.0.0", recharts: "^3.0.0" },
   };
   const contract = {
     library: { name: LIBRARY_NAME, version: LIBRARY_VERSION },
