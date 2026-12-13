@@ -158,6 +158,14 @@ export interface FormPanelDescriptor {
   panelId?: string;
   /** For query panels: the search to run on open. */
   query?: { entity: string; text: string; field: string };
+  /** For record panels: which sub-view the panel is showing —
+   * "layout" (the record's layout page, form closed) or "form"
+   * (the edit form open). Persisted with the descriptor in the
+   * layout envelope (0.8.4), so a panel that was showing its form
+   * restores to the form after a reload, not back to the layout.
+   * Absent = the panel's landing rule decides (the entity click
+   * target setting), exactly as before this field existed. */
+  subView?: "layout" | "form";
 }
 
 /** The panel id for a record's form — the SAME id recordPanelId
@@ -238,6 +246,7 @@ export function sanitizeFormPanels(raw: unknown): FormPanelDescriptor[] {
       if ((f.action === "create" || f.action === "edit") && typeof f.entity === "string") desc.form = { action: f.action, entity: f.entity };
     }
     if (typeof d.panelId === "string") desc.panelId = d.panelId;
+    if (d.subView === "layout" || d.subView === "form") desc.subView = d.subView;
     if (d.query && typeof d.query === "object") {
       const q = d.query as Record<string, unknown>;
       if (typeof q.entity === "string") desc.query = { entity: q.entity, text: typeof q.text === "string" ? q.text : "", field: typeof q.field === "string" ? q.field : "" };
@@ -713,6 +722,34 @@ export function pageSpaceGeometry<T extends FloatingGeometry>(geometry: T, area:
   return { ...geometry, x: geometry.x + area.left, y: geometry.y + area.top };
 }
 
+/** The self-correcting maximize step (0.8.4): a maximize attempt
+ * requested `requested` (in the engine's own coordinates) and the
+ * panel's LIVE overlay then measured `measuredOverlay` in page
+ * coordinates — but the target is the desktop `area` box, and on
+ * a hosted copy the two can disagree (the element a host measures
+ * as "the desktop area" is not always the element the engine
+ * positions overlays against: chrome between them shifts the
+ * rendered box off the measured one, which is how 0.8.3's fill —
+ * exact in the space preview — landed ~24px above the desktop
+ * area and ~142px short of its bottom on the hosted demo). The
+ * correction assumes the engine's mapping is a constant offset +
+ * size delta between requested and rendered geometry (true for a
+ * positioned overlay in an untransformed layout): shifting the
+ * request by the measured error makes the rendered box land
+ * exactly on the target. Applied once, from a fresh measurement,
+ * it converges by construction — and when the first attempt was
+ * already exact, every delta is 0 and the request comes back
+ * unchanged. Pure. */
+export function correctedFloatingGeometry<T extends FloatingGeometry>(requested: T, measuredOverlay: FloatingGeometry, area: DesktopArea): T {
+  return {
+    ...requested,
+    x: requested.x + (area.left - measuredOverlay.x),
+    y: requested.y + (area.top - measuredOverlay.y),
+    width: Math.max(0, requested.width + (area.width - measuredOverlay.width)),
+    height: Math.max(0, requested.height + (area.height - measuredOverlay.height)),
+  };
+}
+
 // --------------------------------------------- close all / close others
 // The target sets for the bulk closes (0.8.2), as pure functions
 // over the open panel ids, in open order. Every entry point — the
@@ -764,15 +801,40 @@ export function hierarchyTitle(segments: readonly HierarchySegment[]): string {
   return segments.map((s) => s.label).join(" › ");
 }
 
+// ------------------------------------------------- front / z-order
+// The front rule (0.8.4): a panel that is OPENED — newly added or
+// focused through an open path — comes to the FRONT of the
+// floating z-order and becomes the active panel; it never opens
+// behind a panel that was already there. The z-order is kept as a
+// list of panel ids, back to front (the LAST id is the front-most
+// panel): opening or focusing a panel moves its id to the end.
+// Restore applies the same rule to the saved active panel, so the
+// panel that was active when the layout was saved is the front
+// panel after a reload. Pure.
+
+export function bringPanelToFront(zOrder: readonly string[], panelId: string): string[] {
+  if (!panelId) return [...zOrder];
+  return [...zOrder.filter((id) => id !== panelId), panelId];
+}
+
+/** The front-most panel in a z-order (the last id), or null when
+ * no panel is open. */
+export function frontPanelId(zOrder: readonly string[]): string | null {
+  return zOrder.length > 0 ? zOrder[zOrder.length - 1]! : null;
+}
+
 // --------------------------------------------------------- keyboard
 // The keyboard layer rides the engine's focus events: focus order is
 // the panels' own order (no roving tabindex), and Escape closes the
-// ACTIVE panel — except while typing in a field (Escape there keeps
-// its field meaning; closing Ask, when Ask is open, takes precedence
-// as before).
+// ACTIVE panel. Escape closes it regardless of which field inside
+// the panel has focus (0.8.4) — focus inside a form input or
+// textarea does not swallow it; the only things that take Escape
+// first are Ask (when open) and an open overlay (a menu, a dialog,
+// or the engine's own context-menu popover), whose own Escape
+// handling runs instead.
 
-export function escapeClosesPanel(args: { typing: boolean; askOpen: boolean; activePanelId: string | null }): boolean {
-  if (args.typing || args.askOpen) return false;
+export function escapeClosesPanel(args: { overlayOpen: boolean; askOpen: boolean; activePanelId: string | null }): boolean {
+  if (args.overlayOpen || args.askOpen) return false;
   return args.activePanelId != null && args.activePanelId !== "";
 }
 

@@ -14,6 +14,58 @@ The two markers always match. Check this file for the notes on your
 version jump before rebuilding; contract changes are called out
 explicitly, and anything not mentioned here is additive or internal.
 
+## 0.8.4 — Maximize self-correction, sub-view persistence, Esc, context-menu layer, query builder, front rule
+
+The library ships as source, as before; copy the new source over
+the old and rebuild. What changes for a host:
+
+- **Measure the engine's shell for floating geometry**: the
+  desktop area a host measures for cascade / maximize / restore
+  must be the box of the element the engine positions overlays
+  against (the shell element), not a wrapper around it — under
+  host chrome the two boxes differ, and geometry converted
+  against the wrapper lands off the real area (0.8.3's demo
+  failure). The demo wiring queries the shell inside the desktop
+  element and falls back to the element itself. Hosts should
+  also apply the new self-correction: after a maximize
+  re-anchor, measure the live overlay against the area on the
+  next frame and apply `correctedFloatingGeometry` once if any
+  edge is off — it is the identity when the first attempt was
+  exact.
+- **Form panel descriptors gain `subView`** ("layout" | "form",
+  optional): a host that renders record panels with layout/form
+  sub-views should persist the current sub-view on the
+  descriptor (it travels in the v3 envelope via
+  `sanitizeFormPanels`) and restore it on load. Absent keeps the
+  pre-0.8.4 landing behavior; old payloads are unaffected.
+- **Escape rule changed**: `escapeClosesPanel` now takes
+  `{ overlayOpen, askOpen, activePanelId }` — the `typing` veto
+  is gone. A host's keyboard layer should pass whether a menu /
+  dialog / engine popover is open (those take Escape first) and
+  close the active panel otherwise, whatever field has focus.
+- **Context-menu layer**: a host using the dashboard theme gets
+  the tab context menu above floating panels from the theme's
+  `.dv-popover-anchor > div` rule; a host with its own theme
+  must raise the popover wrapper above its floating layer the
+  same way (the popup service sets the wrapper's z-index inline
+  at the overlay base, so the raise needs `!important`).
+- **Query values are keyed by declared field names**: hosts
+  building row values for conditions must key core columns by
+  the declared names (`dateLabel`, `timeLabel`, `masterId`, …),
+  never display aliases, and parse detail extras through
+  `parseDetailFieldValues` with every label a field is known
+  by. `savedViewFromQuery` builds the named view a builder
+  "Save query" persists; `parseViewsExport` now preserves a
+  view's `conditions` (imports previously dropped them).
+- **Opened panels come to the front**: hosts implementing the
+  facade should apply `bringPanelToFront` semantics on open /
+  focus / restore — the opened panel is front-most and active;
+  a restore puts the saved active panel in front.
+- **Menu dropdowns** in the demo cap their height and
+  wheel-scroll (`overflow-y-auto` + `overscroll-contain`); a
+  host's own menus should do the same. Close-all / close-others
+  and settings persistence are unchanged.
+
 ## 0.8.3 — Desktop-area geometry, exact restore, menus above panels
 
 The library ships as source, as before; copy the new source over

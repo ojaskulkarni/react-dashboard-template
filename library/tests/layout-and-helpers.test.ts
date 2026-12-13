@@ -3,7 +3,8 @@
 // the pure data helpers the panels, summary view, and charts share.
 
 import { describe, expect, test } from "bun:test";
-import { apiPieSegments, applyQueryConditions, backInPanel, dockPanelOrder, entityBarValues, entityCount, groupedCounts, groupsVisibleForRole, isCreatedDaysAgo, navigateView, roleForUser } from "../src/helpers";
+import { apiPieSegments, applyQueryConditions, backInPanel, dockPanelOrder, entityBarValues, entityCount, groupedCounts, groupsVisibleForRole, isCreatedDaysAgo, navigateView, parseDetailFieldValues, roleForUser, savedViewFromQuery } from "../src/helpers";
+import { buildViewsExport, parseViewsExport } from "../src/mvc";
 import { fixture } from "./fixture";
 
 describe("layout persistence shape", () => {
@@ -165,5 +166,128 @@ describe("created-date helpers & query panels", () => {
     expect(panel!.querySpec).toEqual({ entity: "master", text: "", field: "", createdDaysAgo: 5, view: "chart", group: "" });
     // Non-query panels carry no spec.
     expect(fixture.panels.find((p) => p.type === "master")!.querySpec).toBeNull();
+  });
+});
+
+describe("conditions evaluate against the values the UI displays (0.8.4)", () => {
+  // The row builder's rule, as the dashboard applies it: core
+  // columns keyed by their DECLARED field names, extended-profile
+  // values parsed out of the detail under every label the field
+  // is known by (contract label + form label).
+  const masterFields = [
+    { name: "name", labels: ["Name (business name)"] },
+    { name: "meta", labels: ["Meta", "Meta line"] },
+    { name: "category", labels: ["Category"] },
+    { name: "status", labels: ["Status"] },
+    { name: "createdBy", labels: ["Created by"] },
+  ];
+  const masterRow = (id: number, name: string, detail: string) => ({
+    id,
+    values: { name, meta: "", detail, ...parseDetailFieldValues(masterFields, detail) },
+  });
+
+  test("Category contains “Food” matches the record whose displayed category is “Food & Beverage”", () => {
+    // The live e2e symptom: the category condition returned 0
+    // records although records display category "Food & Beverage",
+    // while conditions on Name worked.
+    const rows = [
+      masterRow(1, "Acme Coffee Roasters", "Coffee roaster and cafe supplier.\nCategory: Food & Beverage\nStatus: Active\nCreated by: owner"),
+      masterRow(2, "Globex Tools", "Category: Hardware\nStatus: Active\nCreated by: alex"),
+      masterRow(3, "Initech", "Status: Pending\nCreated by: owner"),
+    ];
+    expect(applyQueryConditions(rows, [{ field: "category", op: "contains", value: "Food" }]).map((r) => r.id)).toEqual([1]);
+    expect(applyQueryConditions(rows, [{ field: "category", op: "equals", value: "food & beverage" }]).map((r) => r.id)).toEqual([1]);
+    expect(applyQueryConditions(rows, [{ field: "name", op: "contains", value: "acme" }]).map((r) => r.id)).toEqual([1]);
+    // A record with no category line at all only matches the
+    // empty check — it never silently matches a value condition.
+    expect(applyQueryConditions(rows, [{ field: "category", op: "empty", value: "" }]).map((r) => r.id)).toEqual([3]);
+  });
+
+  test("a value written under the FORM's label is found under the field's name (the Meta line case)", () => {
+    // The master form folds its meta extra under its own label
+    // ("Meta line"); the contract calls the field "Meta". Both
+    // labels name the same field, so the displayed value is the
+    // condition's value.
+    const rows = [masterRow(1, "Acme", "Meta line: Wholesale accounts\nCategory: Food & Beverage")];
+    expect(rows[0]!.values.meta).toBe("Wholesale accounts");
+    expect(applyQueryConditions(rows, [{ field: "meta", op: "contains", value: "wholesale" }]).map((r) => r.id)).toEqual([1]);
+  });
+
+  test("core columns are keyed by their declared names — dateLabel, timeLabel, masterId (never display aliases)", () => {
+    // Rows built the canonical way: a transaction's date sits
+    // under "dateLabel", an activity entry's when under
+    // "timeLabel", a linked record's master under "masterId" —
+    // the names the builder offers as condition fields. (The
+    // pre-0.8.4 row builder used the aliases "date" / "time" /
+    // "master", so conditions on those fields matched nothing.)
+    const txns = [{ id: 1, values: { label: "Invoice 12", dateLabel: "Dec 2, 2026", amount: "$40.00", status: "Paid" } }];
+    expect(applyQueryConditions(txns, [{ field: "dateLabel", op: "contains", value: "dec" }]).map((r) => r.id)).toEqual([1]);
+    const acts = [{ id: 2, values: { text: "Called the client", timeLabel: "Today, 9:00 AM", detail: "" } }];
+    expect(applyQueryConditions(acts, [{ field: "timeLabel", op: "contains", value: "today" }]).map((r) => r.id)).toEqual([2]);
+    const linked = [{ id: 3, values: { label: "Main contact", detail: "", masterId: "7" } }];
+    expect(applyQueryConditions(linked, [{ field: "masterId", op: "equals", value: "7" }]).map((r) => r.id)).toEqual([3]);
+  });
+
+  test("parseDetailFieldValues: first declared field wins a shared prefix; values keep their full text", () => {
+    const fields = [
+      { name: "status", labels: ["Status"] },
+      { name: "statusNote", labels: ["Status note"] },
+    ];
+    const out = parseDetailFieldValues(fields, "Status note: waiting on paperwork\nStatus: Active\nUnrelated line");
+    expect(out).toEqual({ statusNote: "waiting on paperwork", status: "Active" });
+    expect(parseDetailFieldValues(fields, "")).toEqual({});
+  });
+});
+
+describe("save query persists a named saved view (0.8.4)", () => {
+  const conditions = [
+    { field: "category", op: "contains" as const, value: "Food" },
+    { field: "status", op: "equals" as const, value: "Active" },
+  ];
+
+  test("a blank name saves nothing — saving asks for a name first", () => {
+    expect(savedViewFromQuery({ name: "  ", owner: "owner", entity: "master", conditions })).toBeNull();
+    expect(savedViewFromQuery({ name: "", owner: "owner", entity: "master", conditions })).toBeNull();
+  });
+
+  test("the saved view IS the query: entity, conditions, created window, relationship, and owner travel into it", () => {
+    const view = savedViewFromQuery({ name: "Food clients", owner: "owner", entity: "master", related: "linked", createdDaysAgo: 30, conditions });
+    expect(view).not.toBeNull();
+    expect(view!.name).toBe("Food clients");
+    expect(view!.owner).toBe("owner");
+    expect(view!.entity).toBe("master");
+    expect(view!.related).toBe("linked");
+    expect(view!.createdDaysAgo).toBe(30);
+    expect(view!.conditions).toEqual(conditions);
+    // The legacy field/text pair derives from the first condition.
+    expect(view!.field).toBe("category");
+    expect(view!.text).toBe("Food");
+    // Blank placeholder conditions (no field picked) never travel.
+    const sparse = savedViewFromQuery({ name: "Sparse", owner: "owner", entity: "master", conditions: [{ field: "", op: "contains", value: "x" }] });
+    expect(sparse!.conditions).toEqual([]);
+    expect(sparse!.field).toBe("");
+  });
+
+  test("applying the saved view filters a panel's results by its conditions — and the view survives the config export round trip", () => {
+    const view = savedViewFromQuery({ name: "Food clients", owner: "owner", entity: "master", conditions })!;
+    const rows = [
+      { id: 1, values: { name: "Acme Coffee Roasters", category: "Food & Beverage", status: "Active" } },
+      { id: 2, values: { name: "Globex Tools", category: "Hardware", status: "Active" } },
+      { id: 3, values: { name: "Initech", category: "Food & Beverage", status: "Pending" } },
+    ];
+    // What promoting / opening the view does to a panel's results:
+    // the panel runs the view's own conditions.
+    expect(applyQueryConditions(rows, view.conditions ?? []).map((r) => r.id)).toEqual([1]);
+    // The view persists in the configuration data (the export is
+    // the same JSON shape Settings stores / imports): the round
+    // trip keeps the name and the conditions intact, so a refresh
+    // still filters by them.
+    const exported = buildViewsExport({ relationships: [], ownershipConfig: {}, savedViews: [view], exportedBy: "owner" });
+    const parsed = parseViewsExport(JSON.stringify(exported));
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.value.savedViews).toEqual([view]);
+      expect(applyQueryConditions(rows, parsed.value.savedViews[0]!.conditions ?? []).map((r) => r.id)).toEqual([1]);
+    }
   });
 });

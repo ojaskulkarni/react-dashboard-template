@@ -154,6 +154,75 @@ export interface QueryCondition {
  * condition naming a field the row doesn't carry only holds for
  * the "empty" check. Pure — the Query view's builder runs this
  * over the entity's rows and shows what survives. */
+/** A declared field's identity for value parsing: its name (the
+ * key conditions and displays read) and every label it is known
+ * by — the contract's label and the form's label for the same
+ * field, which can differ (the form's "Meta line" is the
+ * contract's "Meta"). */
+export interface FieldValueIdentity {
+  name: string;
+  labels: readonly string[];
+}
+
+/** Parse a record's extended-profile values out of its detail:
+ * the "Label: value" lines the record's form folds into the
+ * detail on save, keyed by field NAME. A line belongs to the
+ * first field (in declaration order) whose ANY known label
+ * prefixes it — so a value the form wrote and displays is found
+ * under exactly the name a query condition uses, whichever label
+ * the writing surface used. This is the one parsing rule behind
+ * "conditions evaluate against the same values the UI displays":
+ * core columns are keyed by their declared names by the caller
+ * (never by display aliases), and this supplies the rest. Pure. */
+export function parseDetailFieldValues(fields: readonly FieldValueIdentity[], detail: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const line of (detail ?? "").split("\n")) {
+    const f = fields.find((x) => x.labels.some((label) => label !== "" && line.startsWith(`${label}: `)));
+    if (f && out[f.name] === undefined) {
+      const label = f.labels.find((l) => l !== "" && line.startsWith(`${l}: `))!;
+      out[f.name] = line.slice(label.length + 2);
+    }
+  }
+  return out;
+}
+
+/** Build the saved view a query-builder "Save query" persists
+ * (0.8.4): the view IS the query, per the design — the builder's
+ * entity, conditions, created window, relationship, and SQL view
+ * travel into the named view in the configuration data, so the
+ * view shows in Settings' saved views and applying it (opening
+ * it, or promoting it to a panel) filters results by exactly
+ * these conditions. The legacy field/text pair is derived from
+ * the first condition, for the surfaces that still read it.
+ * Returns null when the name is blank — saving asks for a name
+ * first, it never persists an unnamed view. Pure. */
+export function savedViewFromQuery(args: {
+  name: string;
+  owner: string;
+  entity: import("./types").RecordKind;
+  related?: string;
+  createdDaysAgo?: number | null;
+  sqlView?: string;
+  conditions: readonly QueryCondition[];
+}): import("./types").SavedView | null {
+  const name = args.name.trim();
+  if (!name) return null;
+  const conditions = args.conditions.filter((c) => c.field).map((c) => ({ ...c }));
+  const first = conditions[0];
+  return {
+    id: `view-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "query"}`,
+    name,
+    owner: args.owner,
+    entity: args.entity,
+    related: args.related ?? "",
+    field: first?.field ?? "",
+    text: first?.value ?? "",
+    createdDaysAgo: args.createdDaysAgo ?? null,
+    sqlView: args.sqlView ?? "",
+    conditions,
+  };
+}
+
 export function applyQueryConditions<T extends { values: Record<string, string> }>(rows: T[], conditions: QueryCondition[]): T[] {
   const active = conditions.filter((c) => c.field && (c.op === "empty" || c.op === "notempty" || c.value.trim() !== ""));
   if (active.length === 0) return rows;

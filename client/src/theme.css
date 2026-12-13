@@ -447,6 +447,23 @@
   --dv-overlay-z-index: 400;
 }
 
+/* The tab context menu's layer (0.8.4): the engine opens its
+   right-click menu (Close others / Close all) in a popover whose
+   wrapper the popup service appends to .dv-popover-anchor with an
+   inline z-index of var(--dv-overlay-z-index) — the floating
+   layer's BASE (400 here). Floating overlays sit at base + 2·i,
+   so any overlay past the first painted OVER the menu and the
+   menu was unusable wherever a floating panel covered it. The
+   wrapper is the anchor's only child; raising it a full layer
+   above the overlay base (an !important is required — the
+   service sets the z-index inline) puts the context menu above
+   every floating panel, like the app menus the header lift
+   fixed in 0.8.3. The popover exists only while a context menu
+   is open, and any outside pointer-down dismisses it first. */
+.dockview-desktop .dv-popover-anchor > div {
+  z-index: calc(var(--dv-overlay-z-index, 999) + 1000) !important;
+}
+
 .dockview-theme-dashboard {
   --dv-group-view-background-color: var(--surface);
   --dv-tabs-and-actions-container-background-color: var(--surface-alt);

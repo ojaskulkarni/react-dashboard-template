@@ -1316,6 +1316,21 @@ export function parseViewsExport(json: string): { ok: true; value: ViewsExport }
         text: typeof s.text === "string" ? s.text : "",
         createdDaysAgo: typeof s.createdDaysAgo === "number" ? s.createdDaysAgo : null,
         sqlView: typeof s.sqlView === "string" ? s.sqlView : "",
+        // The view's query-builder conditions travel with it
+        // (0.8.4): the view IS the query, so an imported view that
+        // lost its conditions would open unfiltered — the same
+        // "saved view does not filter" failure as an unsaved one.
+        // Only well-formed conditions are carried; anything else
+        // is dropped, never wedging the import.
+        conditions: Array.isArray(s.conditions)
+          ? s.conditions
+              .filter((c): c is Record<string, unknown> => !!c && typeof c === "object" && typeof (c as Record<string, unknown>).field === "string")
+              .map((c) => ({
+                field: String(c.field),
+                op: (["contains", "equals", "starts", "notcontains", "empty", "notempty"].includes(String(c.op)) ? String(c.op) : "contains") as "contains" | "equals" | "starts" | "notcontains" | "empty" | "notempty",
+                value: typeof c.value === "string" ? c.value : "",
+              }))
+          : [],
       });
     }
   }

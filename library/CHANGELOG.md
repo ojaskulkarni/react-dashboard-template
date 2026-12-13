@@ -1,5 +1,114 @@
 # Changelog — @ojaskulkarni/dashboard-ui
 
+## 0.8.4 — 2026-12-13
+
+Patch release from the detailed live e2e on the hosted demo
+(0.8.3: settings persistence all passed; close-all passed;
+cascade passed — none of those behaviors change here), plus one
+item from live use. Seven fixes, no other behavior changes.
+
+- **Maximize fill, measured against the engine's own space —
+  and self-correcting**: 0.8.3's fill was exact in the space
+  preview and still wrong on the hosted demo (top edge ~24px
+  above the desktop area, ~142px short of its bottom): the demo
+  wiring measured a WRAPPER element as the desktop area, but the
+  engine positions its overlays against its shell element, and
+  the two boxes differ under the demo's chrome. The demo wiring
+  now measures the shell element itself (the element Dockview
+  positions overlays against; the desktop element is the
+  fallback before the shell renders), so the measured area IS
+  the engine's coordinate space on any host. And the maximize
+  now verifies itself: on the next frame it measures the LIVE
+  overlay against the freshly measured area and, if any edge is
+  off by more than a pixel, applies one corrected re-anchor
+  computed by the new pure rule `correctedFloatingGeometry` —
+  closing the loop on the rendered result instead of trusting
+  the conversion. Tests model a demo-like harness (app top bar,
+  data tree docked left, two viewport sizes, tree open and
+  closed) with the live mapping error reproduced: the first
+  attempt shows the symptom, the correction lands on the area
+  box exactly; an already-exact attempt is left untouched, and
+  restore still returns the exact pre-maximize geometry.
+- **Form panel sub-view persistence**: a record panel's
+  descriptor in the layout envelope gains `subView` ("layout" |
+  "form"). Opening a record panel's edit form records it, and a
+  reload restores the panel to the sub-view it was left in —
+  previously a panel showing its form came back on the layout
+  sub-view ("Open the form"). Panels saved before this field
+  existed land by the usual rule (the entity click target).
+- **Escape closes the active panel from inside form fields**:
+  the keyboard rule (`escapeClosesPanel`) no longer treats
+  typing as a veto — Escape closes the active panel regardless
+  of which field inside it has focus. Only Ask (when open) and
+  an open overlay (a menu, a dialog, or the engine's own
+  context-menu popover) take Escape first.
+- **Tab context menu renders above floating panels**: the
+  engine's tab right-click menu opens in a popover whose wrapper
+  the popup service z-indexes at the floating layer's BASE —
+  below every floating overlay past the first, so the menu was
+  unusable wherever a floating panel covered it. The dashboard
+  theme raises the popover wrapper a full layer above the
+  overlay base (`.dv-popover-anchor > div`, `!important` against
+  the service's inline style), like the app menus fixed in
+  0.8.3.
+- **Query builder — conditions match the displayed values**:
+  the row builder now keys every value by its DECLARED field
+  name — a transaction's date is `dateLabel`, an activity
+  entry's when is `timeLabel`, a linked record's master is
+  `masterId` (the pre-0.8.4 builder used the display aliases
+  "date" / "time" / "master", so conditions on those fields
+  matched nothing) — and extended-profile values are parsed out
+  of the detail by the new `parseDetailFieldValues` rule under
+  EVERY label a field is known by (the contract's and the
+  form's — the form's "Meta line" is the contract's "Meta"), so
+  a condition evaluates against exactly the value the record's
+  form displays: Category contains "Food" now matches the
+  record displaying "Food & Beverage".
+- **Query builder — "Save query" persists a named saved view**:
+  saving now asks for a name (an unnamed or duplicate name is
+  called out in the builder and nothing is saved), builds the
+  view from the query via the new `savedViewFromQuery` rule —
+  the view IS the query: entity, conditions, created window,
+  relationship, SQL view — persists it in the configuration
+  data (it appears in Settings' saved views), and binds the
+  panel to it under that name, so the panel keeps filtering by
+  it across a refresh. `parseViewsExport` also carries a view's
+  conditions now: an imported view previously lost them and
+  opened unfiltered.
+- **Menus wheel-scroll; the scope line follows the supervisor
+  toggle**: app menu dropdowns cap at a max height
+  (`min(75dvh, 36rem)`) with vertical overflow and overscroll
+  containment — a long menu's lower items are reachable by
+  wheel at any viewport. And the Query View panel's "Scope:"
+  line now reflects the demo supervisor override the moment it
+  flips: panel contents re-render on the toggle's change signal
+  (they render through the engine's portals, outside the app's
+  render pass), and the all-users line names the supervisor
+  scope, matching the query editor's filter line.
+- **A newly opened panel comes to the front**: opening or
+  focusing a panel — a record from the tree, a reopened panel, a
+  form — brings it to the FRONT of the floating z-order and
+  makes it the active panel (the facade's `bringPanelToFront`
+  rule); it never opens behind a panel that was already open.
+  The wiring activates panels added after the restore pass, and
+  activation cycles through another panel when the target is
+  already active, because the engine raises a floating overlay
+  only on an active CHANGE. Restore applies the same rule: the
+  saved active panel is the front panel after a reload. In
+  Docked mode the opened panel is its group's selected tab.
+- **Docked-view test coverage**: new library tests pin the
+  four-panel docked arrangement — serialize/restore with all
+  four panels exactly once in their docked positions; all four
+  simultaneously visible (none hidden, none floating) after
+  restore and a simulated reload; closing one leaves the other
+  three docked and visible; maximizing one and restoring
+  returns it to its docked slot with the others intact; and
+  Overlap → Docked → Overlap → Docked keeps the same four-panel
+  docked arrangement.
+- Tests: the full library suite passes (248 tests), with new
+  coverage for every fix above. Close-all / close-others and
+  settings persistence are unchanged from 0.8.2 / 0.8.3.
+
 ## 0.8.3 — 2026-12-13
 
 Patch release from live verification of 0.8.2 on the hosted demo:

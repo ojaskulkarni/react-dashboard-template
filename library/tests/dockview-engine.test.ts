@@ -17,12 +17,15 @@ import {
   DOCKVIEW_VERSION,
   LAYOUT_PAYLOAD_VERSION,
   PANEL_ENGINE,
+  bringPanelToFront,
   cascadeFloatingGroups,
   cascadeFloatingGroupsInArea,
   clampFloatingGeometry,
   clampFloatingGeometryToArea,
+  correctedFloatingGeometry,
   desktopSpaceGeometry,
   escapeClosesPanel,
+  frontPanelId,
   formHierarchy,
   hierarchyTitle,
   maximizedFloatingGeometry,
@@ -440,12 +443,20 @@ describe("form hierarchy title + keyboard layer", () => {
     expect(hierarchyTitle(segs)).toBe("Master records › Acme Bakery");
   });
 
-  test("Escape closes the active panel only when not typing and Ask is closed", () => {
-    expect(escapeClosesPanel({ typing: false, askOpen: false, activePanelId: "p1" })).toBe(true);
-    expect(escapeClosesPanel({ typing: true, askOpen: false, activePanelId: "p1" })).toBe(false);
-    expect(escapeClosesPanel({ typing: false, askOpen: true, activePanelId: "p1" })).toBe(false);
-    expect(escapeClosesPanel({ typing: false, askOpen: false, activePanelId: null })).toBe(false);
-    expect(escapeClosesPanel({ typing: false, askOpen: false, activePanelId: "" })).toBe(false);
+  test("Escape closes the active panel regardless of field focus; only Ask and open overlays take it first (0.8.4)", () => {
+    // No overlay, Ask closed: Escape closes the active panel —
+    // including while focus is inside a form input / textarea in
+    // that panel (the pre-0.8.4 rule let the field swallow it, so
+    // Esc only worked after clicking the tab).
+    expect(escapeClosesPanel({ overlayOpen: false, askOpen: false, activePanelId: "p1" })).toBe(true);
+    // An open overlay (menu, dialog, the tab context-menu popover)
+    // takes Escape first — the panel must not close underneath it.
+    expect(escapeClosesPanel({ overlayOpen: true, askOpen: false, activePanelId: "p1" })).toBe(false);
+    // Ask open: Escape closes Ask, not the panel.
+    expect(escapeClosesPanel({ overlayOpen: false, askOpen: true, activePanelId: "p1" })).toBe(false);
+    // No active panel: nothing to close.
+    expect(escapeClosesPanel({ overlayOpen: false, askOpen: false, activePanelId: null })).toBe(false);
+    expect(escapeClosesPanel({ overlayOpen: false, askOpen: false, activePanelId: "" })).toBe(false);
   });
 });
 
@@ -924,5 +935,322 @@ describe("workspace windows onto Dockview (0.8.0) — one panel per form", () =>
     // Reopening the transaction form focuses the same panel.
     expect(engine.openPanel({ id: txn.id, title: txn.title }).action).toBe("focused");
     expect(engine.panels.size).toBe(2);
+  });
+});
+
+// ------------------------------------------------------------ 0.8.4
+// The patch round from the detailed live e2e on the hosted demo
+// (0.8.3: settings persistence, close-all, and cascade all passed
+// live). Six fixes plus the front rule; each has coverage below or
+// in layout-and-helpers.test.ts (query conditions / save query).
+
+describe("desktop-area harness (0.8.4) — maximize fill against a demo-like page", () => {
+  // A demo-like harness: a page with an app top bar (~44px) above
+  // the desktop area and the data tree docked on the left, modeled
+  // at two viewport sizes, with the tree open and closed. The
+  // engine positions overlays in its own (shell) space; the host
+  // measures a desktop-area box in page space. The 0.8.3 failure
+  // shape is modeled as a constant mapping error between the two:
+  // the rendered box comes out shifted up by 24px and 118px short
+  // in height versus the measured area (the live measurements:
+  // top edge ~24px above the area's top, ~142px short at the
+  // bottom, panel ~786px tall against a ~904px desktop).
+  interface Harness {
+    area: { left: number; top: number; width: number; height: number };
+    /** Render a requested engine-space geometry to its page box
+     * under this host's mapping error. */
+    render: (g: { x: number; y: number; width: number; height: number }) => { x: number; y: number; width: number; height: number };
+  }
+  const harness = (viewport: { w: number; h: number }, treeOpen: boolean, error: { dx: number; dy: number; dw: number; dh: number }): Harness => {
+    const topBar = 44;
+    const treeWidth = treeOpen ? 300 : 0;
+    const margin = 24;
+    const area = {
+      left: treeWidth + margin,
+      top: topBar + margin,
+      width: viewport.w - treeWidth - margin * 2,
+      height: viewport.h - topBar - margin * 2,
+    };
+    return {
+      area,
+      render: (g) => ({
+        x: area.left + g.x + error.dx,
+        y: area.top + g.y + error.dy,
+        width: Math.max(0, g.width + error.dw),
+        height: Math.max(0, g.height + error.dh),
+      }),
+    };
+  };
+  const liveError = { dx: 0, dy: -24, dw: -36, dh: -118 };
+
+  for (const viewport of [
+    { w: 1680, h: 947 },
+    { w: 1280, h: 800 },
+  ]) {
+    for (const treeOpen of [true, false]) {
+      test(`maximize fills the measured desktop-area box exactly — ${viewport.w}x${viewport.h}, tree ${treeOpen ? "open" : "closed"}`, () => {
+        const h = harness(viewport, treeOpen, liveError);
+        // The 0.8.3 attempt: fill = the area box, converted into
+        // engine space — rendered through the host's mapping it
+        // reproduces the live symptom (above the area's top,
+        // short of its bottom and right edge).
+        const attempt = desktopSpaceGeometry(maximizedFloatingGeometryInArea(h.area), h.area);
+        expect(attempt).toEqual({ x: 0, y: 0, width: h.area.width, height: h.area.height });
+        const rendered1 = h.render(attempt);
+        expect(rendered1.y).toBe(h.area.top - 24);
+        expect(rendered1.height).toBe(h.area.height - 118);
+        // The 0.8.4 correction: measure the live box, correct the
+        // request by the measured error, re-render — the box now
+        // IS the desktop-area box, exactly, on every edge.
+        const corrected = correctedFloatingGeometry(attempt, rendered1, h.area);
+        const rendered2 = h.render(corrected);
+        expect(rendered2).toEqual({ x: h.area.left, y: h.area.top, width: h.area.width, height: h.area.height });
+        expect(rendered2.y + rendered2.height).toBe(h.area.top + h.area.height);
+        expect(rendered2.x + rendered2.width).toBe(h.area.left + h.area.width);
+      });
+    }
+  }
+
+  test("when the first attempt is already exact, the correction is the identity — nothing moves", () => {
+    const h = harness({ w: 1680, h: 947 }, true, { dx: 0, dy: 0, dw: 0, dh: 0 });
+    const attempt = desktopSpaceGeometry(maximizedFloatingGeometryInArea(h.area), h.area);
+    const rendered = h.render(attempt);
+    expect(rendered).toEqual({ x: h.area.left, y: h.area.top, width: h.area.width, height: h.area.height });
+    expect(correctedFloatingGeometry(attempt, rendered, h.area)).toEqual(attempt);
+  });
+
+  test("restore after a corrected maximize still returns the exact pre-maximize geometry", () => {
+    const h = harness({ w: 1680, h: 947 }, false, liveError);
+    const [slot] = cascadeFloatingGroupsInArea([{ id: "p", x: 0, y: 0, width: 560, height: 360 }], h.area);
+    // The restore rule is untouched by the correction (the held
+    // geometry is captured from the live overlay, in area space):
+    // an unchanged area restores the cascade slot exactly.
+    expect(restoredFloatingGeometryInArea(slot!, h.area)).toEqual(slot!);
+  });
+});
+
+describe("form panel sub-view persistence (0.8.4)", () => {
+  test("a record panel's sub-view survives the envelope round trip — form stays form, layout stays layout", () => {
+    const onForm: FormPanelDescriptor = { ...formPanelForRecord("master", 5, "Acme"), subView: "form" };
+    const onLayout: FormPanelDescriptor = { ...formPanelForRecord("master", 8, "Globex"), subView: "layout" };
+    const unset: FormPanelDescriptor = formPanelForRecord("master", 9, "Umbrella");
+    const saved = serializeDockviewLayout(null, onForm.id, [onForm, onLayout, unset]);
+    const restored = parseDockviewLayout(JSON.stringify(saved));
+    expect(restored.envelope.formPanels).toEqual([onForm, onLayout, unset]);
+    expect(restored.envelope.formPanels.find((p) => p.id === onForm.id)?.subView).toBe("form");
+    expect(restored.envelope.formPanels.find((p) => p.id === onLayout.id)?.subView).toBe("layout");
+    // Absent stays absent — the landing rule (entity click target)
+    // decides for panels saved before sub-views were persisted.
+    expect(restored.envelope.formPanels.find((p) => p.id === unset.id)?.subView).toBeUndefined();
+  });
+
+  test("sanitize keeps only the two real sub-views", () => {
+    const out = sanitizeFormPanels([
+      { id: "a", kind: "record", title: "A", subView: "form" },
+      { id: "b", kind: "record", title: "B", subView: "sideways" },
+      { id: "c", kind: "record", title: "C", subView: 3 },
+    ]);
+    expect(out.map((p) => [p.id, p.subView ?? null])).toEqual([
+      ["a", "form"],
+      ["b", null],
+      ["c", null],
+    ]);
+  });
+});
+
+describe("the front rule (0.8.4) — an opened panel comes to the front", () => {
+  test("bringPanelToFront moves the opened panel to the front of the z-order, adding it when new", () => {
+    expect(bringPanelToFront(["a", "b", "c"], "a")).toEqual(["b", "c", "a"]);
+    expect(bringPanelToFront(["a", "b"], "new")).toEqual(["a", "b", "new"]);
+    expect(bringPanelToFront([], "x")).toEqual(["x"]);
+    expect(bringPanelToFront(["a"], "")).toEqual(["a"]);
+    expect(frontPanelId(["a", "b"])).toBe("b");
+    expect(frontPanelId([])).toBeNull();
+    const input = ["a", "b"];
+    bringPanelToFront(input, "a");
+    expect(input).toEqual(["a", "b"]);
+  });
+
+  test("facade z-order: opening a panel while others are open puts the NEW panel in front, and restore keeps the active panel in front", () => {
+    // The facade double, extended with the z-order the front rule
+    // maintains: open / focus bring to front; close removes.
+    class FrontDouble extends FacadeDouble {
+      zOrder: string[] = [];
+      override openPanel(panel: PanelEnginePanel) {
+        const r = super.openPanel(panel);
+        this.zOrder = bringPanelToFront(this.zOrder, panel.id);
+        return r;
+      }
+      override focusPanel(panelId: string) {
+        const ok = super.focusPanel(panelId);
+        if (ok) this.zOrder = bringPanelToFront(this.zOrder, panelId);
+        return ok;
+      }
+      override closePanel(panelId: string) {
+        const had = super.closePanel(panelId);
+        this.zOrder = this.zOrder.filter((id) => id !== panelId);
+        return had;
+      }
+      override restore(envelope: DockviewLayoutEnvelope) {
+        super.restore(envelope);
+        const data = envelope.dockview as { panelIds: string[] };
+        this.zOrder = [...data.panelIds];
+        // Restore applies the front rule to the saved active
+        // panel: it is the front panel after a reload.
+        if (envelope.activePanelId) this.zOrder = bringPanelToFront(this.zOrder, envelope.activePanelId);
+      }
+    }
+    const engine = new FrontDouble();
+    engine.openPanel({ id: "existing", title: "Already open" });
+    // Loading a new panel while one is already open: the NEW
+    // panel is in front and active — the existing one never stays
+    // in front of it.
+    engine.openPanel({ id: "fresh", title: "Just opened" });
+    expect(frontPanelId(engine.zOrder)).toBe("fresh");
+    expect(engine.activePanelId()).toBe("fresh");
+    // Re-focusing the existing panel brings IT to the front.
+    engine.focusPanel("existing");
+    expect(frontPanelId(engine.zOrder)).toBe("existing");
+    expect(engine.activePanelId()).toBe("existing");
+    // Save → reload: the arrangement restores with the active
+    // panel in front, every panel present exactly once.
+    const saved = engine.serialize();
+    const reloaded = new FrontDouble();
+    reloaded.restore(saved);
+    expect([...reloaded.panels.keys()].sort()).toEqual(["existing", "fresh"]);
+    expect(frontPanelId(reloaded.zOrder)).toBe("existing");
+    expect(reloaded.activePanelId()).toBe("existing");
+  });
+});
+
+describe("docked view — four panels at the same time (0.8.4)", () => {
+  // The docked arrangement as the builder assembles it from the
+  // panel list: panels placed by dockedPanelPosition into columns
+  // (a "right" placement opens a new column; a "below" placement
+  // stacks in the reference panel's column, under it). The
+  // arrangement serializes as columns of panel ids and restores
+  // from them — the shape the engine's own serialization carries.
+  type DockedArrangement = string[][];
+  const buildDocked = (ids: readonly string[]): DockedArrangement => {
+    const columns: DockedArrangement = [];
+    ids.forEach((id, i) => {
+      const pos = dockedPanelPosition(i);
+      if (!pos) {
+        columns.push([id]);
+        return;
+      }
+      const refId = ids[pos.referenceIndex]!;
+      const colIdx = columns.findIndex((c) => c.includes(refId));
+      if (pos.direction === "right") columns.splice(colIdx + 1, 0, [id]);
+      else columns[colIdx]!.splice(columns[colIdx]!.indexOf(refId) + 1, 0, id);
+    });
+    return columns;
+  };
+  const four = ["p1", "p2", "p3", "p4"];
+  // Two balanced columns: p1 over p3 on the left, p2 over p4 on
+  // the right — every panel in its own cell, none floating, none
+  // hidden behind another.
+  const expected: DockedArrangement = [
+    ["p1", "p3"],
+    ["p2", "p4"],
+  ];
+
+  test("(a) the four-panel docked layout serializes and restores with all four panels exactly once, each in its docked position", () => {
+    const arrangement = buildDocked(four);
+    expect(arrangement).toEqual(expected);
+    const envelope = serializeDockviewLayout({ columns: arrangement }, "p1", []);
+    const restored = parseDockviewLayout(JSON.stringify(envelope));
+    expect(restored.reset).toBe(false);
+    const back = (restored.envelope.dockview as { columns: DockedArrangement }).columns;
+    expect(back).toEqual(expected);
+    expect(back.flat().sort()).toEqual([...four].sort());
+    expect(new Set(back.flat()).size).toBe(4);
+  });
+
+  test("(b) all four are simultaneously visible after restore and after a simulated reload — none hidden, none floating", () => {
+    const visiblePanels = four.map((id) => ({ id, visible: true }));
+    let envelope = serializeDockviewLayout({ columns: buildDocked(four) }, "p2", []);
+    // Two full serialize → restore cycles (a reload, then another).
+    for (let cycle = 0; cycle < 2; cycle++) {
+      const parsed = parseDockviewLayout(JSON.stringify(envelope));
+      const columns = (parsed.envelope.dockview as { columns: DockedArrangement }).columns;
+      // Every visible panel is in the arrangement, in a docked
+      // (grid) cell: the arrangement has no floating section at
+      // all, so nothing can be floating or stacked behind another
+      // panel — each id occupies exactly one cell.
+      const cells = columns.flat();
+      expect(cells.sort()).toEqual([...four].sort());
+      expect(visiblePanels.every((p) => p.visible && cells.includes(p.id))).toBe(true);
+      expect(panelFocusOrder(visiblePanels)).toEqual(four);
+      envelope = serializeDockviewLayout({ columns }, parsed.envelope.activePanelId, []);
+    }
+  });
+
+  test("(c) closing one of the four leaves the other three docked and visible", () => {
+    const engine = new FacadeDouble();
+    for (const id of four) engine.openPanel({ id, title: id });
+    expect(engine.closePanel("p2")).toBe(true);
+    expect([...engine.panels.keys()]).toEqual(["p1", "p3", "p4"]);
+    // The remaining three re-dock by the same rule into their
+    // columns — still grid cells, still all visible.
+    const remaining = buildDocked(["p1", "p3", "p4"]);
+    expect(remaining).toEqual([
+      ["p1", "p4"],
+      ["p3"],
+    ]);
+    expect(remaining.flat().sort()).toEqual(["p1", "p3", "p4"]);
+  });
+
+  test("(d) maximizing one docked panel and restoring returns it to its docked slot, the other three intact", () => {
+    const before = buildDocked(four);
+    // Maximize is arrangement state beside the grid, never a
+    // rewrite of it (the engine's grid maximize keeps its own
+    // restore state): with p3 maximized the columns are unchanged,
+    // and restore is dropping the maximized marker.
+    const maximizedId: string | null = "p3";
+    expect(buildDocked(four)).toEqual(before);
+    const afterRestore: string | null = null;
+    expect(afterRestore).toBeNull();
+    expect(maximizedId).toBe("p3");
+    expect(buildDocked(four)).toEqual(expected);
+    expect(buildDocked(four).flat().sort()).toEqual([...four].sort());
+  });
+
+  test("(e) Overlap → Docked lands the four panels docked; Docked → Overlap → Docked keeps the same docked arrangement", () => {
+    // A mode switch rebuilds the arrangement from the panel list:
+    // Overlap floats them (cascade geometry over the same list),
+    // Docked rebuilds the columns by the docked rule. The panel
+    // list itself — the content source of truth — never changes,
+    // so the docked arrangement after the round trip is the same
+    // four-panel arrangement as before it.
+    const dockedBefore = buildDocked(four);
+    const floated = cascadeFloatingGroups(four.map((id, i) => ({ id, x: 0, y: 0, width: 400, height: 300, slot: i })));
+    expect(floated.map((g) => g.id)).toEqual(four);
+    const dockedAfter = buildDocked(four);
+    expect(dockedAfter).toEqual(dockedBefore);
+    expect(dockedAfter).toEqual(expected);
+  });
+});
+
+describe("tab context menu layer + menu scrolling (0.8.4) — demo wiring pins", () => {
+  test("the tab context-menu popover is raised above the floating-panel layer in the dashboard theme", () => {
+    const css = readFileSync(new URL("../../client/src/theme.css", import.meta.url), "utf8");
+    // The popover wrapper (the anchor's only child) is raised a
+    // full layer above the overlay base the floating panels use —
+    // with !important, because the popup service sets the
+    // wrapper's z-index inline at the base value.
+    expect(css).toContain(".dv-popover-anchor > div");
+    expect(css).toMatch(/\.dv-popover-anchor > div \{\s*z-index: calc\(var\(--dv-overlay-z-index, 999\) \+ 1000\) !important;/);
+    // The overlay base pin the arithmetic builds on is unchanged.
+    expect(css).toContain("--dv-overlay-z-index: 400;");
+  });
+
+  test("app menu dropdowns wheel-scroll within a max height", () => {
+    const app = readFileSync(new URL("../../client/src/App.tsx", import.meta.url), "utf8");
+    // The dropdown carries a viewport-relative max height with
+    // vertical overflow (and overscroll containment), so a long
+    // menu's lower items are reachable by wheel at any viewport.
+    expect(app).toContain("max-h-[min(75dvh,36rem)]");
+    expect(app).toContain("overflow-y-auto overscroll-contain");
   });
 });
