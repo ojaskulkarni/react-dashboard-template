@@ -1,5 +1,54 @@
 # Changelog — @ojaskulkarni/dashboard-ui
 
+## 0.8.2 — 2026-12-13
+
+Patch release from hands-on testing of the live demo ("full screen
+on cascade mode has issue; hard to close all tabs"). Two fixes, no
+other behavior changes.
+
+- **Fullscreen in Cascade (Overlap) mode works**: the pinned
+  engine's maximize covers grid groups only — for a floating group
+  it silently does nothing — so in Overlap the Maximize button was
+  dead. A floating panel's maximize / restore is now the
+  dashboard's own geometry pair, built on the facade's new pure
+  rules (`maximizedFloatingGeometry` / `restoredFloatingGeometry`
+  / `clampFloatingGeometry` in the engine module): maximize
+  re-anchors the floating group to fill the whole dashboard area —
+  header and close control at the area's top, always reachable —
+  and Restore re-anchors it to the exact position and size it had,
+  the pre-maximize geometry held aside for the duration (the pair
+  never writes the panel's saved geometry). The saved maximized
+  panel id is written exactly as for a grid maximize, so a
+  maximized floating panel comes back maximized on reload.
+- **Cascade brings every floating panel fully into view**:
+  `cascadeFloatingGroups` accepts a viewport
+  (`viewportWidth` / `viewportHeight` on `CascadeOptions`) and
+  clamps each cascaded position so the whole group lies inside
+  the visible dashboard area — sizes are still never changed.
+  Floating placement (Overlap) applies the same clamp, and the
+  Cascade rebuild now reads the cascaded panel list itself, so
+  the clamped positions are what the engine actually gets (it
+  previously rebuilt from the pre-cascade list and left off-view
+  panels where they were).
+- **Close all panels**: three new entry points, all closing
+  through the same close path as a panel's own close control
+  (same activity entries, same state cleanup — a form panel
+  through its close path, a dashboard panel to `visible: false`,
+  so the Open forms list empties by construction): "Close all
+  panels" in the View menu; a "Close all" control on the Data
+  Tree's "Open forms" header; and a tab right-click context menu
+  (the engine's `getTabContextMenuItems`) with "Close others" and
+  "Close all" — dashboard-wide, not just the tab's group, which
+  in Overlap is a single panel. The facade gains
+  `closeAllPanels` / `closeOtherPanels`, with the target sets as
+  pure rules (`panelIdsForCloseAll` / `panelIdsForCloseOthers`).
+- Tests: the full library suite passes (217 tests), with new
+  coverage in `tests/dockview-engine.test.ts` for the
+  maximize/restore geometry, the cascade clamping at a ~1200px
+  viewport, and the close-all / close-others target sets and
+  facade behavior (every bulk close goes through `closePanel`;
+  the Open forms list empties).
+
 ## 0.8.1 — 2026-12-13
 
 Patch release: dead-code removal so the repo's CI typecheck stage

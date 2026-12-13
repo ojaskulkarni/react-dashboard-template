@@ -14,6 +14,38 @@ The two markers always match. Check this file for the notes on your
 version jump before rebuilding; contract changes are called out
 explicitly, and anything not mentioned here is additive or internal.
 
+## 0.8.2 — Overlap fullscreen fix + close-all panels
+
+The library ships as source, as before; copy the new source over
+the old and rebuild. What changes for a host:
+
+- **Floating (Overlap) maximize is the dashboard's own now**: the
+  pinned Dockview 7.0.4 maximizes grid groups only, so a host that
+  floats panels must not rely on the engine's maximize for them.
+  The engine module's new pure geometry rules
+  (`maximizedFloatingGeometry`, `restoredFloatingGeometry`,
+  `clampFloatingGeometry`) define the pair — fill the visible area;
+  restore to the exact held geometry, clamped if the area shrank —
+  and the demo wiring holds the pre-maximize geometry per panel
+  and re-anchors the group through `addFloatingGroup`. Hosts with
+  their own floating chrome should do the same; grid maximize is
+  unchanged.
+- **Cascade clamps to the viewport**: `cascadeFloatingGroups`
+  takes optional `viewportWidth` / `viewportHeight` on
+  `CascadeOptions`; pass the desktop area's live size and every
+  cascaded group lands fully inside it. Omitting the viewport
+  keeps the pre-0.8.2 slot math exactly.
+- **Bulk closes on the facade**: `PanelEngineFacade` gains
+  `closeAllPanels()` and `closeOtherPanels(keepPanelId)`, each
+  closing through `closePanel` (never a bulk removal), with the
+  target sets exported as `panelIdsForCloseAll` /
+  `panelIdsForCloseOthers`. Hosts implementing the facade add the
+  two methods; the demo wires them to the View menu's "Close all
+  panels", the Data Tree's "Open forms" Close all, and the tab
+  context menu (`getTabContextMenuItems`: "Close others" /
+  "Close all", dashboard-wide). No contract, payload, or settings
+  changes; the pinned Dockview peers are unchanged.
+
 ## 0.8.1 — Dead-code removal (CI typecheck fix)
 
 The library ships as source, as before; copy the new source over

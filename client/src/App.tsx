@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
-import { AGENT_METHODS, appendPromptCandidate, applyQueryConditions, askQueryOnlyRefusal, ASK_CONFIRMATION, ASK_DICTATION, ASK_PROMPT_RULES, ASK_STANDARD_TASKS, ASK_WEB_SEARCH_OFFLINE, askTaskUnavailable, cascadeFloatingGroups, DEFAULT_ASK_PROMPT_CONFIG, buildLayoutProfile, buildViewsExport, callerContextOf, canAuthorViews, DASHBOARD_BEHAVIOR, dashboardController, demoSupervisorToggleEnabled, dockPanelOrder, entityController, entityShowsInMasterView, escapeClosesPanel, fieldLabelFor, filterRowsByOwnership, dockedPanelPosition, findFieldChangeTarget, formOpenTargetFor, formUrlTemplateFor, gridEngineAvailable, isWalkthroughSave, isWalkthroughSkip, isWalkthroughStart, isWalkthroughStop, mergeViewsImport, overlapPanelGeometry, ownershipFieldFor, PANEL_ENGINE, PANEL_MODES, matchAskOnlyQuery, parseAskConfirmationReply, parseAskUpdateIntent, parseDockviewLayout, parseFieldChange, parseFieldNavigation, parseSettingsFile, parseViewsExport, parseWebSearchRequest, popPanelSnapshot, pushPanelSnapshot, relationshipsOf, resolveFieldChangeValue, resolveFormUrl, scopedCaller, SCREEN_FORMS, serializeDockviewLayout, serializeSettingsFile, SERVICE_MODEL, setDemoSupervisorOverride, standardTaskEnabled, supervisorModeEnabled, dedupeFormPanels, formPanelAction, formPanelForForm, formPanelForRecord, formPanelForSettings, migrateWorkspaceToFormPanels, openFormEntriesFromFormPanels, type AskPromptCandidate, type AskPromptConfig, type CallerContext, type DashboardData, type EntityFormUrlConfig, type FormEntity, type FormPanelDescriptor, type LayoutProfile, type LookupHit, type OwnershipConfig, type PanelBackStacks, type QueryCondition, type RelationshipMapping, type SavedView, type ScreenForm, type ScreenFormField } from "./controller";
+import { AGENT_METHODS, appendPromptCandidate, applyQueryConditions, askQueryOnlyRefusal, ASK_CONFIRMATION, ASK_DICTATION, ASK_PROMPT_RULES, ASK_STANDARD_TASKS, ASK_WEB_SEARCH_OFFLINE, askTaskUnavailable, cascadeFloatingGroups, clampFloatingGeometry, DEFAULT_ASK_PROMPT_CONFIG, buildLayoutProfile, buildViewsExport, callerContextOf, canAuthorViews, DASHBOARD_BEHAVIOR, dashboardController, demoSupervisorToggleEnabled, dockPanelOrder, entityController, entityShowsInMasterView, escapeClosesPanel, fieldLabelFor, filterRowsByOwnership, dockedPanelPosition, findFieldChangeTarget, formOpenTargetFor, formUrlTemplateFor, gridEngineAvailable, isWalkthroughSave, isWalkthroughSkip, isWalkthroughStart, isWalkthroughStop, mergeViewsImport, maximizedFloatingGeometry, overlapPanelGeometry, ownershipFieldFor, PANEL_ENGINE, PANEL_MODES, matchAskOnlyQuery, parseAskConfirmationReply, parseAskUpdateIntent, parseDockviewLayout, parseFieldChange, parseFieldNavigation, parseSettingsFile, parseViewsExport, parseWebSearchRequest, panelIdsForCloseAll, panelIdsForCloseOthers, popPanelSnapshot, pushPanelSnapshot, relationshipsOf, resolveFieldChangeValue, resolveFormUrl, restoredFloatingGeometry, scopedCaller, SCREEN_FORMS, serializeDockviewLayout, serializeSettingsFile, SERVICE_MODEL, setDemoSupervisorOverride, standardTaskEnabled, supervisorModeEnabled, dedupeFormPanels, formPanelAction, formPanelForForm, formPanelForRecord, formPanelForSettings, migrateWorkspaceToFormPanels, openFormEntriesFromFormPanels, type AskPromptCandidate, type AskPromptConfig, type CallerContext, type DashboardData, type EntityFormUrlConfig, type FormEntity, type FormPanelDescriptor, type LayoutProfile, type LookupHit, type OwnershipConfig, type PanelBackStacks, type QueryCondition, type RelationshipMapping, type SavedView, type ScreenForm, type ScreenFormField } from "./controller";
 import {
 AppWindow,
 ArrowDown,
@@ -433,7 +433,7 @@ function xlsxBlob(rows: (string | number)[][], sheetName: string): Blob {
 // map and controller actions, the data contract, and the persistence
 // rules.
 const LIBRARY_NAME = "@ojaskulkarni/dashboard-ui";
-const LIBRARY_VERSION = "0.8.1";
+const LIBRARY_VERSION = "0.8.2";
 
 const CRC_TABLE = (() => {
   const t = new Int32Array(256);
@@ -1003,6 +1003,16 @@ interface DockBridge {
 
 const dockBridge: { current: DockBridge | null } = { current: null };
 
+// Floating-maximize change signal (0.8.2): re-anchoring a floating
+// group fires no framework event the header actions subscribe to
+// (the maximized-group event is grid-only), so the dashboard's own
+// floating maximize / restore notifies here and the header's
+// Maximize / Restore toggle re-renders from it.
+const floatingMaxListeners = new Set<() => void>();
+function notifyFloatingMax() {
+  floatingMaxListeners.forEach((l) => l());
+}
+
 function DockPanelContent(props: IDockviewPanelProps) {
   const bridge = dockBridge.current;
   const panel = bridge?.panelById(props.api.id);
@@ -1061,6 +1071,18 @@ function DockHeaderActions(props: IDockviewHeaderActionsProps) {
     });
     return () => sub.dispose();
   }, [props.containerApi, props.group]);
+  // Floating groups never raise the maximized-group event (the
+  // engine's maximize covers grid groups only), so the header also
+  // re-renders on the dashboard's floating-maximize signal and
+  // reads the state through the bridge.
+  const [, setFloatingMaxTick] = useState(0);
+  useEffect(() => {
+    const cb = () => setFloatingMaxTick((t) => t + 1);
+    floatingMaxListeners.add(cb);
+    return () => {
+      floatingMaxListeners.delete(cb);
+    };
+  }, []);
   const bridge = dockBridge.current;
   const activeId = props.activePanel?.id ?? null;
   // EVERY group carries the action row for its active panel — dock
@@ -1072,7 +1094,7 @@ function DockHeaderActions(props: IDockviewHeaderActionsProps) {
   // makes sliver groups — maximize and close always stay.
   if (!bridge) return null;
   const title = (activeId && bridge.anyTitle(activeId)) || "panel";
-  const maximized = groupMaximized;
+  const maximized = groupMaximized || (activeId != null && bridge.isMaximized(activeId));
   const btn = "dv-header-action";
   const optionalBtn = "dv-header-action dv-ha-optional";
   return (
@@ -1194,7 +1216,11 @@ function addDockPanelInto(api: DockviewApi, panel: Panel, index: number, all: Pa
   });
   if (mode === "overlap") {
     const g = overlapPanelGeometry(panel, index, DASHBOARD_BEHAVIOR.overlap);
-    api.addFloatingGroup(created, { x: g.x, y: g.y, width: g.w, height: g.h });
+    // A floating panel is placed FULLY inside the visible dashboard
+    // area (0.8.2): saved geometry from a wider screen is clamped
+    // into view at placement, never left hanging off the edge.
+    const c = clampFloatingGeometry({ id: panel.id, x: g.x, y: g.y, width: g.w, height: g.h }, { width: api.width, height: api.height });
+    api.addFloatingGroup(created, { x: c.x, y: c.y, width: c.width, height: c.height });
   }
 }
 
@@ -1227,12 +1253,19 @@ function addFormPanelInto(api: DockviewApi, fp: FormPanelDescriptor, index: numb
   });
   if (mode === "overlap") {
     const step = (Math.max(0, index) % 8) * DASHBOARD_BEHAVIOR.overlap.cascadeStepPx;
-    api.addFloatingGroup(created, {
-      x: DASHBOARD_BEHAVIOR.overlap.originPx + step,
-      y: DASHBOARD_BEHAVIOR.overlap.originPx + step,
-      width: DASHBOARD_BEHAVIOR.overlap.defaultPanelWidthPx,
-      height: DASHBOARD_BEHAVIOR.overlap.defaultPanelHeightPx,
-    });
+    // Same in-view rule as the dashboard panels: the cascade slot
+    // is clamped fully inside the visible dashboard area.
+    const c = clampFloatingGeometry(
+      {
+        id: fp.id,
+        x: DASHBOARD_BEHAVIOR.overlap.originPx + step,
+        y: DASHBOARD_BEHAVIOR.overlap.originPx + step,
+        width: DASHBOARD_BEHAVIOR.overlap.defaultPanelWidthPx,
+        height: DASHBOARD_BEHAVIOR.overlap.defaultPanelHeightPx,
+      },
+      { width: api.width, height: api.height },
+    );
+    api.addFloatingGroup(created, { x: c.x, y: c.y, width: c.width, height: c.height });
   }
 }
 
@@ -1424,6 +1457,23 @@ export function App() {
   // panel that was active before it, and a form panel's Back
   // focuses the previous panel — Back never leaves the desktop.
   const [formNavStack, setFormNavStack] = useState<string[]>([]);
+  // The floating-maximized panel (Overlap, 0.8.2): the engine's
+  // maximize covers grid groups only — for a floating group it is
+  // a silent no-op — so a floating panel's maximize is the
+  // dashboard's own state: the panel's id plus the exact geometry
+  // Restore returns it to, held for the duration of the maximized
+  // state (the pair never writes the panel's saved geometry). The
+  // saved maximizedPanelId mirrors it for persistence, exactly as
+  // for a grid maximize.
+  const floatingMaxRef = useRef<{ panelId: string; restore: { x: number; y: number; width: number; height: number } } | null>(null);
+  // Bulk-close suppression (0.8.2): while a close-all / close-others
+  // runs its synchronous close loop, the engine fires active-panel
+  // changes as panels leave; those must not write layout saves (a
+  // save issued mid-loop carries the pre-close panel list and can
+  // land after the bulk save, resurrecting closed panels). The bulk
+  // operations set this for their duration; genuine panel clicks
+  // are never inside it.
+  const bulkCloseRef = useRef(false);
 
   // One-time initialization + migration: the v3 envelope's
   // formPanels win; with none saved, any legacy workspace state
@@ -1484,6 +1534,12 @@ export function App() {
     dockSyncingRef.current = true;
     try {
       if (prevMode !== "" && prevMode !== mode) {
+        // A mode switch rebuilds the arrangement from scratch: any
+        // floating-maximized state belongs to the old arrangement.
+        if (floatingMaxRef.current) {
+          floatingMaxRef.current = null;
+          notifyFloatingMax();
+        }
         api.clear();
         buildDockLayoutInto(api, d.panels, mode);
         forms.forEach((fp, i) => addFormPanelInto(api, fp, visible.length + i, combinedIds, mode));
@@ -1984,11 +2040,23 @@ export function App() {
   };
   dockHandlersRef.current = {
     onActivePanel: (panelId) => {
+      // Programmatic layout sync (a restore, a rebuild, a bulk
+      // close) activates panels as a side effect; those activations
+      // must not write a layout save — the sync's own save already
+      // carries the panel list, and a snapshot written from here
+      // would be the pre-sync list, resurrecting closed panels
+      // over it when the saves land out of order.
+      if (dockSyncingRef.current || bulkCloseRef.current) return;
       // The framework's active-panel event drives the active panel:
       // it is what highlights the panel and what Ask acts on.
       setActivePanel(panelId);
     },
     onRemovePanel: (panelId) => {
+      // A removed panel cannot stay floating-maximized.
+      if (floatingMaxRef.current?.panelId === panelId) {
+        floatingMaxRef.current = null;
+        notifyFloatingMax();
+      }
       if (dockSyncingRef.current) return;
       const formTarget = formPanelsRef.current.find((f) => f.id === panelId);
       if (formTarget) {
@@ -2025,9 +2093,11 @@ export function App() {
       if (!panelId) return false;
       // Live engine state first (see the maximize case in
       // headerAction): the saved id can lag the framework by a
-      // render; the panel api cannot.
+      // render; the panel api cannot. A floating panel's maximized
+      // state is the dashboard's own (the engine's is grid-only),
+      // held in floatingMaxRef.
       const live = dockApiRef.current?.getPanel(panelId);
-      return live ? live.api.isMaximized() : maximizedId === panelId;
+      return live ? live.api.isMaximized() || floatingMaxRef.current?.panelId === panelId : maximizedId === panelId;
     },
     askFlash: (panelId) => askFlashId === panelId,
     entityCrumb: (panel) => {
@@ -2194,7 +2264,24 @@ export function App() {
           break;
         }
         case "maximize": {
-          if (!dockPanelObj) break;
+          if (!dockPanelObj || !panelId) break;
+          if (dockPanelObj.api.location.type === "floating") {
+            // Floating (Overlap) panels: the engine's maximize is
+            // grid-only — a silent no-op here — so the dashboard
+            // runs its own maximize / restore over the facade's
+            // geometry rules (fill the whole dashboard area;
+            // restore returns the exact previous cascade position
+            // and size). The saved maximized id is written exactly
+            // as for a grid maximize, so the state persists.
+            if (floatingMaxRef.current?.panelId === panelId) {
+              restoreFloatingMaximize();
+              setMaximizedId(null);
+            } else {
+              applyFloatingMaximize(panelId);
+              setMaximizedId(panelId);
+            }
+            break;
+          }
           // Decide from the ENGINE's live state, not the saved
           // maximized id: the saved id is React state that can lag
           // a beat behind the framework (its save is async), and a
@@ -2223,32 +2310,199 @@ export function App() {
     },
   };
 
+  // ------------------------------------------------ floating maximize
+  // Overlap panels live in floating groups, and the engine's
+  // maximize covers grid groups only (for a floating group it
+  // returns without doing anything), so a floating panel's
+  // maximize / restore is the dashboard's own pair, built on the
+  // facade's geometry rules: maximize re-anchors the group to fill
+  // the whole dashboard area (maximizedFloatingGeometry) — header
+  // and close control at the area's top, always reachable — and
+  // restore re-anchors it to the exact geometry it had
+  // (restoredFloatingGeometry). The pre-maximize geometry is read
+  // from the engine's serialized arrangement and held in
+  // floatingMaxRef; neither direction writes the panel's saved
+  // geometry, so restore is exact by construction.
+  const floatingGeometryOf = (api: DockviewApi, panelId: string): { x: number; y: number; width: number; height: number } | null => {
+    try {
+      const fg = (api.toJSON().floatingGroups ?? []).find((f) => f.data?.views?.includes(panelId));
+      if (!fg) return null;
+      const pos = fg.position as { left?: number; top?: number; right?: number; bottom?: number; width: number; height: number };
+      return {
+        x: typeof pos.left === "number" ? pos.left : Math.max(0, api.width - (pos.right ?? 0) - pos.width),
+        y: typeof pos.top === "number" ? pos.top : Math.max(0, api.height - (pos.bottom ?? 0) - pos.height),
+        width: pos.width,
+        height: pos.height,
+      };
+    } catch {
+      // An unreadable arrangement falls back to the panel's
+      // cascade geometry (the caller substitutes it).
+      return null;
+    }
+  };
+  const fallbackFloatingGeometry = (panelId: string): { x: number; y: number; width: number; height: number } => {
+    const pn = panels.find((x) => x.id === panelId);
+    if (pn) {
+      const g = overlapPanelGeometry(pn, Math.max(0, panels.filter((x) => x.visible).findIndex((x) => x.id === panelId)), DASHBOARD_BEHAVIOR.overlap);
+      return { x: g.x, y: g.y, width: g.w, height: g.h };
+    }
+    const step = (Math.max(0, formPanelsRef.current.findIndex((f) => f.id === panelId)) % 8) * DASHBOARD_BEHAVIOR.overlap.cascadeStepPx;
+    return {
+      x: DASHBOARD_BEHAVIOR.overlap.originPx + step,
+      y: DASHBOARD_BEHAVIOR.overlap.originPx + step,
+      width: DASHBOARD_BEHAVIOR.overlap.defaultPanelWidthPx,
+      height: DASHBOARD_BEHAVIOR.overlap.defaultPanelHeightPx,
+    };
+  };
+  const restoreFloatingMaximize = () => {
+    const cur = floatingMaxRef.current;
+    if (!cur) return;
+    floatingMaxRef.current = null;
+    const api = dockApiRef.current;
+    const p = api?.getPanel(cur.panelId);
+    if (api && p && p.api.location.type === "floating") {
+      const back = restoredFloatingGeometry({ id: cur.panelId, ...cur.restore }, { width: api.width, height: api.height });
+      try {
+        api.addFloatingGroup(p.group, { x: back.x, y: back.y, width: back.width, height: back.height });
+      } catch {
+        // best-effort: the panel keeps its current geometry
+      }
+    }
+    notifyFloatingMax();
+  };
+  const applyFloatingMaximize = (panelId: string) => {
+    const api = dockApiRef.current;
+    const p = api?.getPanel(panelId);
+    if (!api || !p || p.api.location.type !== "floating") return;
+    if (api.width <= 0 || api.height <= 0) return;
+    // Only one panel fills the desktop at a time: a different
+    // floating-maximized panel restores first.
+    if (floatingMaxRef.current && floatingMaxRef.current.panelId !== panelId) restoreFloatingMaximize();
+    if (floatingMaxRef.current?.panelId === panelId) return;
+    floatingMaxRef.current = { panelId, restore: floatingGeometryOf(api, panelId) ?? fallbackFloatingGeometry(panelId) };
+    const full = maximizedFloatingGeometry({ width: api.width, height: api.height });
+    try {
+      api.addFloatingGroup(p.group, { x: full.x, y: full.y, width: full.width, height: full.height });
+    } catch {
+      floatingMaxRef.current = null;
+      return;
+    }
+    notifyFloatingMax();
+  };
+
+  // ------------------------------------------------ close all / others
+  // The bulk closes (0.8.2): the View menu's "Close all panels",
+  // the Data Tree's "Open forms" Close all, and a tab's right-click
+  // "Close others" / "Close all". Target sets come from the
+  // facade's pure rules (panelIdsForCloseAll /
+  // panelIdsForCloseOthers), and every close goes through the same
+  // path as that panel's own close control: a form panel through
+  // closeFormPanel; a dashboard panel through an accumulated
+  // layout save (visible: false — close hides, never deletes) with
+  // the engine removal under the sync guard, writing the same
+  // per-panel activity entries (with the same reopen undo) the
+  // engine's remove handler writes for a single close.
+  const closeDashboardPanels = (ids: string[]) => {
+    const targets = panels.filter((pn) => pn.visible && ids.includes(pn.id));
+    if (targets.length === 0) return;
+    const clearingMax = maximizedId != null && targets.some((pn) => pn.id === maximizedId);
+    if (clearingMax) {
+      const mp = panels.find((pn) => pn.id === maximizedId);
+      if (mp) pushActivity(`Restored panel “${mp.title}”`);
+    }
+    const closedState = panels.map((pn) => (targets.some((t) => t.id === pn.id) ? { ...pn, visible: false } : pn));
+    for (const pn of targets) {
+      pushActivity(`Closed panel “${pn.title}”`, {
+        label: `closing panel “${pn.title}”`,
+        run: () => persist(closedState.map((x) => (x.id === pn.id ? { ...x, visible: true } : x)), false),
+      });
+    }
+    // ONE save carries the closed panels and the cleared maximized
+    // id together, and it is issued BEFORE the engine removal: the
+    // removal's own events (active-panel changes as the engine
+    // hands activation to the next panel) are sync-guarded, so no
+    // stale snapshot can land after this save and resurrect a
+    // panel the bulk close just closed.
+    saveLayout.mutate({
+      panels: closedState,
+      density: data.density,
+      panelCount: data.panelCount,
+      markCustomized: false,
+      ...(clearingMax ? { maximizedPanelId: "" } : {}),
+    });
+    const api = dockApiRef.current;
+    if (api) {
+      dockSyncingRef.current = true;
+      try {
+        for (const pn of targets) {
+          const p = api.getPanel(pn.id);
+          if (p) {
+            try {
+              api.removePanel(p);
+            } catch {
+              // already gone — the saved state above is authoritative
+            }
+          }
+        }
+      } finally {
+        dockSyncingRef.current = false;
+      }
+    }
+    saveDockArrangement();
+  };
+  const closeAllForms = () => {
+    for (const id of panelIdsForCloseAll(formPanelsRef.current.map((f) => f.id))) closeFormPanel(id);
+  };
+  const closeAllPanels = () => {
+    bulkCloseRef.current = true;
+    try {
+      closeAllForms();
+      closeDashboardPanels(panelIdsForCloseAll(panels.filter((pn) => pn.visible).map((pn) => pn.id)));
+    } finally {
+      bulkCloseRef.current = false;
+    }
+  };
+  const closeOtherPanels = (keepPanelId: string) => {
+    bulkCloseRef.current = true;
+    try {
+      for (const id of panelIdsForCloseOthers(formPanelsRef.current.map((f) => f.id), keepPanelId)) closeFormPanel(id);
+      closeDashboardPanels(panelIdsForCloseOthers(panels.filter((pn) => pn.visible).map((pn) => pn.id), keepPanelId));
+    } finally {
+      bulkCloseRef.current = false;
+    }
+  };
+
   // Cascade the panels' floating groups (the View menu's Cascade
   // panels item): the facade routine staggers positions at restored
   // sizes, the result persists into each panel's saved geometry, and
   // the engine arrangement is rebuilt so floating groups land exactly
-  // there. Sizes are never touched by cascading.
+  // there. Sizes are never touched by cascading. The cascade is
+  // clamped to the engine's live size (0.8.2), so every floating
+  // panel lands FULLY inside the visible dashboard area however far
+  // out its saved position had drifted — and the rebuild reads the
+  // cascaded panel list itself, not the pre-cascade render's list,
+  // so the clamped positions are what the engine actually gets.
   const cascadePanels = () => {
     const visible = panels.filter((pn) => pn.visible);
+    const api = dockApiRef.current;
+    const viewport =
+      api && api.width > 0 && api.height > 0 ? { viewportWidth: api.width, viewportHeight: api.height } : {};
     const geoms = visible.map((pn, i) => {
       const g = overlapPanelGeometry(pn, i, DASHBOARD_BEHAVIOR.overlap);
       return { id: pn.id, x: g.x, y: g.y, width: g.w, height: g.h };
     });
-    const cascaded = cascadeFloatingGroups(geoms, { originPx: DASHBOARD_BEHAVIOR.overlap.originPx, stepPx: DASHBOARD_BEHAVIOR.overlap.cascadeStepPx, wrapAfter: 6 });
+    const cascaded = cascadeFloatingGroups(geoms, { originPx: DASHBOARD_BEHAVIOR.overlap.originPx, stepPx: DASHBOARD_BEHAVIOR.overlap.cascadeStepPx, wrapAfter: 6, ...viewport });
     const byId = new Map(cascaded.map((g) => [g.id, g]));
-    persist(
-      panels.map((pn) => {
-        const g = byId.get(pn.id);
-        return g ? { ...pn, posX: g.x, posY: g.y, winWidth: g.width, winHeight: g.height } : pn;
-      }),
-      false,
-    );
-    const api = dockApiRef.current;
+    const nextPanels = panels.map((pn) => {
+      const g = byId.get(pn.id);
+      return g ? { ...pn, posX: g.x, posY: g.y, winWidth: g.width, winHeight: g.height } : pn;
+    });
+    persist(nextPanels, false);
     if (api && activeLayoutMode === "overlap") {
       dockSyncingRef.current = true;
       try {
         api.clear();
-        buildDockLayoutInto(api, panels, "overlap");
+        buildDockLayoutInto(api, nextPanels, "overlap");
         const combinedIds = [...visible.map((pn) => pn.id), ...formPanelsRef.current.map((f) => f.id)];
         formPanelsRef.current.forEach((fp, i) => addFormPanelInto(api, fp, visible.length + i, combinedIds, "overlap"));
         dockSigRef.current = `${activeLayoutMode}|${combinedIds.join(",")}`;
@@ -2308,7 +2562,12 @@ export function App() {
         const p = api.getPanel(maximizedId);
         if (p) {
           try {
-            api.maximizeGroup(p);
+            // A floating panel restores through the dashboard's own
+            // floating maximize (the engine's is grid-only); its
+            // restore geometry is the arrangement's own, read by
+            // applyFloatingMaximize before it re-anchors the group.
+            if (p.api.location.type === "floating") applyFloatingMaximize(maximizedId);
+            else api.maximizeGroup(p);
           } catch {
             // maximize is best-effort on restore
           }
@@ -2711,6 +2970,7 @@ export function App() {
               pushActivity(`Closed panel “${pn.title}”`, { label: `closing panel “${pn.title}”`, run: () => replacePanel(id, (x) => ({ ...x, visible: true })) });
             replacePanel(id, (x) => ({ ...x, visible }));
           }}
+          onCloseAllPanels={() => closeAllPanels()}
           onLookupOpen={(kind, id) => openRecord(kind, id)}
           windows={formPanels.map((f) => ({ id: f.id, title: f.title }))}
           onCascadeWindows={() => cascadeFormPanels()}
@@ -2805,6 +3065,7 @@ export function App() {
                   focusFormPanel(entry.panelId);
                   requestAnimationFrame(() => document.getElementById("desktop")?.scrollIntoView({ behavior: "smooth", block: "center" }));
                 }}
+                onCloseAllForms={() => closeAllForms()}
               />
               // When the Data Tree is hidden it is hidden ENTIRELY —
               // no rail or leftover strip. The View menu's Data Tree
@@ -2842,6 +3103,17 @@ export function App() {
                   onReady={onDockReady}
                   defaultRenderer="always"
                   className="dockview-theme-dashboard"
+                  getTabContextMenuItems={(params) => [
+                    // The engine's tab context menu (0.8.2), with
+                    // the dashboard's own bulk closes: "Close all"
+                    // here means every panel on the desktop (the
+                    // engine's built-in items are group-scoped,
+                    // which in Overlap is a single panel), and each
+                    // close runs through the same close path as the
+                    // panel's own close control.
+                    { label: "Close others", action: () => closeOtherPanels(params.panel.id) },
+                    { label: "Close all", action: () => closeAllPanels() },
+                  ]}
                 />
               </div>
               {shownPanels.length === 0 && formPanels.length === 0 && (
@@ -7140,6 +7412,7 @@ function DashboardTree({
   onAskSubmit,
   openForms,
   onFocusForm,
+  onCloseAllForms,
 }: {
   data: Data;
   onOpen: (kind: RecordKind, id: number) => void;
@@ -7157,6 +7430,11 @@ function DashboardTree({
    * panel forward — the same panel, never a duplicate. */
   openForms?: { panelId: string; title: string; detail: string; active: boolean }[];
   onFocusForm?: (entry: { panelId: string; title: string; detail: string; active: boolean }) => void;
+  /** Close every open form (0.8.2): the "Close all" control on the
+   * Open forms header. Each form closes through the same path as
+   * its own panel close control, so the list empties by
+   * construction. Hosted copies of the tree may omit it. */
+  onCloseAllForms?: () => void;
 }) {
   // The tree's view state comes from the saved layout, and every change
   // is saved straight back — so when the tree is closed and reopened, or
@@ -7232,7 +7510,20 @@ function DashboardTree({
       <ul>
         {openForms && openForms.length > 0 && (
           <li className="mb-2">
-            <p className="px-2 py-1 ui-label">Open forms · {openForms.length}</p>
+            <div className="flex items-center gap-1 px-2 py-1">
+              <p className="ui-label flex-1">Open forms · {openForms.length}</p>
+              {onCloseAllForms && (
+                <button
+                  type="button"
+                  aria-label="Close all open forms"
+                  title="Close every open form — each closes like its own panel's Close"
+                  onClick={onCloseAllForms}
+                  className="ui-btn-ghost ui-btn-sm shrink-0"
+                >
+                  Close all
+                </button>
+              )}
+            </div>
             <ul className="space-y-0.5">
               {openForms.map((f) => (
                 <li key={f.panelId}>
@@ -11690,6 +11981,10 @@ interface MenuBarProps {
   /** Open or close a panel by id — a panel is open or closed;
    * closed panels reopen here (there is no hidden-panels list). */
   onTogglePanelVisible: (id: string, visible: boolean) => void;
+  /** Close EVERY open panel — dashboard panels and form panels
+   * alike (0.8.2) — each through the same close path as its own
+   * close control. */
+  onCloseAllPanels: () => void;
   onLookupOpen: (kind: RecordKind, id: number) => void;
   // Form panels (the forms/records open in the Dockview engine)
   // are listed in the menu (and in Settings): focusing one brings
@@ -11929,6 +12224,8 @@ function MenuBar(props: MenuBarProps) {
                   }),
                 )}
               {item("Example Form", props.onOpenExampleForm, { hint: "all field types" })}
+              {(data.panels.some((pn) => pn.visible) || props.windows.length > 0) &&
+                item("Close all panels", props.onCloseAllPanels, { hint: "panels + forms" })}
               {sep}
               <p className="px-3 pt-1.5 pb-1 ui-label">Density</p>
               {item("Comfortable", () => props.onDensity("comfortable"), { checked: data.density === "comfortable" })}

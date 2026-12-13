@@ -18,13 +18,18 @@ import {
   LAYOUT_PAYLOAD_VERSION,
   PANEL_ENGINE,
   cascadeFloatingGroups,
+  clampFloatingGeometry,
   escapeClosesPanel,
   formHierarchy,
   hierarchyTitle,
+  maximizedFloatingGeometry,
+  panelIdsForCloseAll,
+  panelIdsForCloseOthers,
   parseDockviewLayout,
   parsePanelListPayload,
   recordPanelAction,
   recordPanelId,
+  restoredFloatingGeometry,
   dedupeFormPanels,
   formPanelAction,
   formPanelForForm,
@@ -170,6 +175,134 @@ describe("cascade over floating groups", () => {
     expect([out[6]!.x, out[6]!.y]).toEqual([24, 24]);
     expect([out[7]!.x, out[7]!.y]).toEqual([60, 60]);
   });
+
+  test("with a viewport, cascade clamps every group FULLY inside the visible area (0.8.2)", () => {
+    // The reported symptom: at ~1200px wide, floating panels sat
+    // out of view and Cascade did not bring them back. Saved
+    // positions from a wider screen must not survive a cascade.
+    const viewport = { viewportWidth: 1200, viewportHeight: 800 };
+    const groups = [
+      { id: "a", x: 1600, y: 900, width: 560, height: 360 },
+      { id: "b", x: -40, y: -10, width: 480, height: 300 },
+      { id: "c", x: 300, y: 200, width: 640, height: 420 },
+      { id: "d", x: 5000, y: 5000, width: 560, height: 360 },
+      { id: "e", x: 5000, y: 5000, width: 560, height: 360 },
+      // Slot 5 lands at 24 + 5·36 = 204 — a wide group there would
+      // end at 204 + 1100 > 1200, so the clamp must pull it back.
+      { id: "g", x: 0, y: 0, width: 1100, height: 700 },
+    ];
+    const out = cascadeFloatingGroups(groups, { ...CASCADE_DEFAULTS, ...viewport });
+    for (const g of out) {
+      expect(g.x).toBeGreaterThanOrEqual(0);
+      expect(g.y).toBeGreaterThanOrEqual(0);
+      expect(g.x + g.width).toBeLessThanOrEqual(1200);
+      expect(g.y + g.height).toBeLessThanOrEqual(800);
+    }
+    // Sizes are still never changed by cascading, clamping included.
+    expect(out.map((g) => [g.width, g.height])).toEqual(groups.map((g) => [g.width, g.height]));
+    // A group that fits at its slot keeps the exact slot position.
+    expect([out[0]!.x, out[0]!.y]).toEqual([CASCADE_DEFAULTS.originPx, CASCADE_DEFAULTS.originPx]);
+    // The wide group is pulled back to the last fully-inside spot.
+    expect(out[5]!.x).toBe(1200 - 1100);
+    expect(out[5]!.y).toBe(800 - 700);
+  });
+
+  test("cascade without a viewport keeps the historical slot math (no clamping)", () => {
+    const groups = [{ id: "a", x: 5000, y: 5000, width: 560, height: 360 }];
+    const out = cascadeFloatingGroups(groups);
+    expect([out[0]!.x, out[0]!.y]).toEqual([CASCADE_DEFAULTS.originPx, CASCADE_DEFAULTS.originPx]);
+  });
+});
+
+describe("floating maximize / restore geometry (0.8.2)", () => {
+  const viewport = { width: 1200, height: 800 };
+
+  test("maximize fills the whole dashboard area exactly — header and close control at the top, inside the area", () => {
+    const full = maximizedFloatingGeometry(viewport);
+    expect(full).toEqual({ x: 0, y: 0, width: 1200, height: 800 });
+    // The maximized group is fully inside the area by construction.
+    expect(full.x + full.width).toBe(viewport.width);
+    expect(full.y + full.height).toBe(viewport.height);
+  });
+
+  test("restore returns the EXACT previous cascade position and size", () => {
+    const before = { id: "p", x: 132, y: 96, width: 560, height: 360 };
+    // Maximize holds `before` aside; restore hands it back
+    // untouched when the area is unchanged (the clamp is a no-op).
+    const back = restoredFloatingGeometry(before, viewport);
+    expect(back).toEqual(before);
+    expect(back).not.toBe(before); // a copy — the held geometry is never aliased
+  });
+
+  test("restore clamps into view when the area shrank while maximized — size still exact", () => {
+    const before = { id: "p", x: 900, y: 600, width: 560, height: 360 };
+    const back = restoredFloatingGeometry(before, { width: 1000, height: 700 });
+    expect(back).toEqual({ id: "p", x: 1000 - 560, y: 700 - 360, width: 560, height: 360 });
+  });
+
+  test("clamp pulls an out-of-view group back with the minimum move, and never resizes", () => {
+    // Off the right / bottom edge (the out-of-view symptom).
+    expect(clampFloatingGeometry({ x: 1500, y: 900, width: 560, height: 360 }, viewport)).toEqual({
+      x: 1200 - 560,
+      y: 800 - 360,
+      width: 560,
+      height: 360,
+    });
+    // Off the left / top edge.
+    expect(clampFloatingGeometry({ x: -120, y: -30, width: 560, height: 360 }, viewport)).toEqual({
+      x: 0,
+      y: 0,
+      width: 560,
+      height: 360,
+    });
+    // Already fully inside: untouched.
+    const inside = { x: 100, y: 80, width: 560, height: 360 };
+    expect(clampFloatingGeometry(inside, viewport)).toEqual(inside);
+    // Wider than the area: pins to the origin on that axis, size kept.
+    expect(clampFloatingGeometry({ x: 300, y: 10, width: 1400, height: 360 }, viewport)).toEqual({
+      x: 0,
+      y: 10,
+      width: 1400,
+      height: 360,
+    });
+    // An unmeasured axis (non-positive span) is left alone.
+    expect(clampFloatingGeometry({ x: 1500, y: 900, width: 560, height: 360 }, { width: 0, height: 800 })).toEqual({
+      x: 1500,
+      y: 800 - 360,
+      width: 560,
+      height: 360,
+    });
+  });
+
+  test("a maximize → restore round-trip over a cascade slot is the identity", () => {
+    const groups = cascadeFloatingGroups([{ id: "p", x: 0, y: 0, width: 560, height: 360 }], { ...CASCADE_DEFAULTS, viewportWidth: viewport.width, viewportHeight: viewport.height });
+    const slot = groups[0]!;
+    const full = maximizedFloatingGeometry(viewport);
+    expect(full.width).toBeGreaterThan(slot.width);
+    expect(restoredFloatingGeometry(slot, viewport)).toEqual(slot);
+  });
+});
+
+describe("close-all / close-others target sets (0.8.2)", () => {
+  test("close-all targets every open panel, in open order, without mutating the input", () => {
+    const open = ["a", "b", "c"];
+    const targets = panelIdsForCloseAll(open);
+    expect(targets).toEqual(["a", "b", "c"]);
+    expect(targets).not.toBe(open);
+    expect(open).toEqual(["a", "b", "c"]);
+    expect(panelIdsForCloseAll([])).toEqual([]);
+  });
+
+  test("close-others targets every open panel except the kept one, order preserved", () => {
+    expect(panelIdsForCloseOthers(["a", "b", "c"], "b")).toEqual(["a", "c"]);
+    expect(panelIdsForCloseOthers(["a"], "a")).toEqual([]);
+    expect(panelIdsForCloseOthers([], "a")).toEqual([]);
+    // A keep id that is not open keeps nothing.
+    expect(panelIdsForCloseOthers(["a", "b"], "zzz")).toEqual(["a", "b"]);
+    const open = ["a", "b"];
+    panelIdsForCloseOthers(open, "a");
+    expect(open).toEqual(["a", "b"]);
+  });
 });
 
 describe("form hierarchy title + keyboard layer", () => {
@@ -244,7 +377,12 @@ class FacadeDouble implements PanelEngineFacade {
     this.setActive(panelId);
     return true;
   }
+  /** Every id that went through closePanel, in order — a bulk
+   * close must appear here id-for-id, proving it used the same
+   * close path as a single close, never a bulk removal beside it. */
+  closeLog: string[] = [];
   closePanel(panelId: string) {
+    this.closeLog.push(panelId);
     const had = this.panels.delete(panelId);
     this.mounted.delete(panelId);
     this.formState.delete(panelId);
@@ -254,6 +392,20 @@ class FacadeDouble implements PanelEngineFacade {
       this.setActive([...this.panels.keys()][0] ?? null);
     }
     return had;
+  }
+  closeAllPanels() {
+    const closed: string[] = [];
+    for (const id of panelIdsForCloseAll([...this.panels.keys()])) {
+      if (this.closePanel(id)) closed.push(id);
+    }
+    return closed;
+  }
+  closeOtherPanels(keepPanelId: string) {
+    const closed: string[] = [];
+    for (const id of panelIdsForCloseOthers([...this.panels.keys()], keepPanelId)) {
+      if (this.closePanel(id)) closed.push(id);
+    }
+    return closed;
   }
   activePanelId() {
     return this.active;
@@ -366,6 +518,63 @@ describe("facade behavior — save → reload round-trip and cascade", () => {
       [24, 24, 560, 360],
       [60, 60, 480, 300],
     ]);
+  });
+});
+
+describe("facade behavior — close all / close others (0.8.2)", () => {
+  const openThreeForms = () => {
+    const engine = new FacadeDouble();
+    const forms: FormPanelDescriptor[] = [
+      formPanelForRecord("master", 1, "Acme Coffee Roasters"),
+      formPanelForRecord("master", 2, "Blue Peak Gear"),
+      formPanelForForm("example", "create", "Example form"),
+    ];
+    for (const f of forms) engine.openPanel({ id: f.id, title: f.title });
+    return { engine, forms };
+  };
+  const openEntries = (engine: FacadeDouble, forms: FormPanelDescriptor[]) =>
+    openFormEntriesFromFormPanels(forms.filter((f) => engine.panels.has(f.id)), engine.activePanelId() ?? "");
+
+  test("close-all closes every panel through closePanel, and the Open forms list empties", () => {
+    const { engine, forms } = openThreeForms();
+    expect(openEntries(engine, forms)).toHaveLength(3);
+    const closed = engine.closeAllPanels();
+    expect(closed).toEqual(forms.map((f) => f.id));
+    // Same close path as a per-panel close: every close is a
+    // closePanel call, in open order — no bulk removal beside it.
+    expect(engine.closeLog).toEqual(forms.map((f) => f.id));
+    expect(engine.panels.size).toBe(0);
+    expect(engine.mounted.size).toBe(0);
+    expect(engine.activePanelId()).toBeNull();
+    // The tree's Open forms list derives from the open panels, so
+    // it empties by construction.
+    expect(openEntries(engine, forms)).toEqual([]);
+  });
+
+  test("close-others closes everything except the kept panel, through closePanel", () => {
+    const { engine, forms } = openThreeForms();
+    const keep = forms[1]!;
+    const closed = engine.closeOtherPanels(keep.id);
+    expect(closed).toEqual([forms[0]!.id, forms[2]!.id]);
+    expect(engine.closeLog).toEqual([forms[0]!.id, forms[2]!.id]);
+    expect([...engine.panels.keys()]).toEqual([keep.id]);
+    // The kept panel is still listed as an open form; the closed
+    // ones are gone from the list.
+    expect(openEntries(engine, forms).map((e) => e.panelId)).toEqual([keep.id]);
+  });
+
+  test("close-all on an empty desktop closes nothing and reports nothing", () => {
+    const engine = new FacadeDouble();
+    expect(engine.closeAllPanels()).toEqual([]);
+    expect(engine.closeOtherPanels("anything")).toEqual([]);
+    expect(engine.closeLog).toEqual([]);
+  });
+
+  test("a panel closed by close-all reopens as a fresh add, never a focus of a ghost", () => {
+    const { engine, forms } = openThreeForms();
+    engine.closeAllPanels();
+    const again = engine.openPanel({ id: forms[0]!.id, title: forms[0]!.title });
+    expect(again).toEqual({ action: "added", panelId: forms[0]!.id });
   });
 });
 
