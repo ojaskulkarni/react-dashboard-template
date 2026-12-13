@@ -6,7 +6,7 @@
     "lucide-react": "0.469.0",
     "react": "19.2.5",
     "react-dom": "19.2.5",
-    "recharts": "2.15.3",
+    "recharts": "^3.0.0",
     "zod": "4.4.3"
   },
   "devDependencies": {
@@ -18,6 +18,21 @@
     "typescript": "5.6.3"
   },
   "name": "hatch-ts-space-react-dashboard-template",
+  "overrides": {
+    "@reduxjs/toolkit": "file:/home/hatch/workspace/space-deps/react-dashboard-template/31901934dbec349accb6dc3ffab7c185acb7fbfcf13d9366b8afe51666a113e4802537a6c56eb8de2f944a9b5883af60b94a21aed52eff8fd75dba1c3b154520.tgz",
+    "@standard-schema/spec": "file:/home/hatch/workspace/space-deps/react-dashboard-template/976685cb98c02e19e21b91e0aab0fa8d72e2feb516acabea37fa89c7aca826c80a85b95577e8aaa94e110976af9bf8cf8adc83a394c2bca327a632a73ab8b2d3.tgz",
+    "@standard-schema/utils": "file:/home/hatch/workspace/space-deps/react-dashboard-template/7bb31ec3af3aa3031a3c954d34bb39e4f52f833dfbd672a0c2c738bf1138f73b0e0e92449f1831468db2fce2abaae79abd781934c0d58f70dd1c595a480794f2.tgz",
+    "@types/use-sync-external-store": "file:/home/hatch/workspace/space-deps/react-dashboard-template/cc50c00feb65a5fdabe1ab2e1c48f45c7ea963a8b483935e0073e7fb5e70937055e8903af5e1111570b58321938439156b5cc2c8aaf98e8c75fb62db57f00c2e.tgz",
+    "es-toolkit": "file:/home/hatch/workspace/space-deps/react-dashboard-template/1491a2ddba115a3dfbc8f5e48cbc52267cf4359a03ac165b996173d4406ee1b8b9ee87a23ae6d4aee70fc26e13105e33e46e1121f0f6f2eb6a32b5dafdebd335.tgz",
+    "eventemitter3": "file:/home/hatch/workspace/space-deps/react-dashboard-template/9a5b1347219a3c18cf79d93a06fc3e6aa6ec5c3b680320339b930eec9814fb2551c8c4393bc6c3e0a71c8bb052f397fddef79e81e08f90bf11e062c29678cb17.tgz",
+    "immer": "file:/home/hatch/workspace/space-deps/react-dashboard-template/5ee8e1fc3f8d58dd6633f7896f7d0048e393ac8ef80c0e8157e49d92f7de22f1edf0f93bd21d253f99782d122f05c12e8f16f0ecb6d54c5bdcc601a0ea982f28.tgz",
+    "react-redux": "file:/home/hatch/workspace/space-deps/react-dashboard-template/bf130b4f495a9548db64f9284dea56c8a0196e320816cb0dc7f0842fd9537f040153a5e99064a608d75c088ae438152007af2e7ed64c9db5d56fa0f01a785129.tgz",
+    "redux": "file:/home/hatch/workspace/space-deps/react-dashboard-template/33dfc42ea17a7f2f05c269299c5d12dd828ea8cca8589e3e092e447e0d9cb77a18f5d690bddfcf73bd45a4666c56c6e5dc2a5bf8821c8c10d49e7c817506eae3.tgz",
+    "redux-thunk": "file:/home/hatch/workspace/space-deps/react-dashboard-template/356dabe53ea4b1429709a6f384bf73fa1db4e87430fcd26470b9b518f226450f08cdf5f0446aa356128919ab878ab4f40c0bb2cba863767319691a00732d0a97.tgz",
+    "reselect": "file:/home/hatch/workspace/space-deps/react-dashboard-template/02067750e666dd89dd7eb2783988e0ad3edb9829bfd62aa48ef11f1ffa188f387a3c3daac3842e4f78e39d722ba5db78313a4c5dc94c4f79576e6458f9745a93.tgz",
+    "use-sync-external-store": "file:/home/hatch/workspace/space-deps/react-dashboard-template/e8bf847a280731085d6883cd20550ac1f5894b058543c8096c9d832ceb39b0321e813c11f5f471be7337b9c8872a3219845cfe280bf67a6856311bc398c718f0.tgz",
+    "victory-vendor": "file:/home/hatch/workspace/space-deps/react-dashboard-template/9a069086e3ee74b950ec484235bbf6ce372bd8dacb95a481e9d6dc224f37e04d305ae05c89ce1139867ea273504b4a3c32f1c69be460883f25c91d918231f7a2.tgz"
+  },
   "packageManager": "bun@1.3.10",
   "private": true,
   "scripts": {
