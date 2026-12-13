@@ -126,6 +126,7 @@ type HostDashboardPayload = HostDashboardData & {
   activePanelId?: string;
   entityFormUrls?: DashboardData["entityFormUrls"];
   dockviewLayout?: string;
+  openViewsInPanels?: boolean;
 };
 
 type FeedItem = { title: string; url: string; source: string; publishedLabel: string };
@@ -142,6 +143,11 @@ export const api = {
       roleTemplates: raw.roleTemplates ?? [],
       activePanelId: raw.activePanelId ?? "",
       entityFormUrls: raw.entityFormUrls ?? {},
+      // The host's state model predates this field, so its Index payload
+      // omits it; the library contract requires it and the space's DB
+      // default is true. Default it here — without it every record click
+      // silently takes the full-page fallback instead of a form panel.
+      openViewsInPanels: raw.openViewsInPanels ?? true,
       dockviewLayout: readLocalDockviewLayout() ?? raw.dockviewLayout ?? "",
     };
   },
