@@ -92,6 +92,41 @@
       "when": 1797117427211,
       "tag": "0013_add_background_setting",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1797120506546,
+      "tag": "0014_add_feed_items_table",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "6",
+      "when": 1797121253256,
+      "tag": "0015_add_open_views_in_panels_setting",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "6",
+      "when": 1797121737704,
+      "tag": "0016_add_active_panel_setting",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "6",
+      "when": 1797123513944,
+      "tag": "0017_add_entity_form_urls_setting",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1797128670665,
+      "tag": "0018_add_query_config_settings",
+      "breakpoints": true
     }
   ]
 }

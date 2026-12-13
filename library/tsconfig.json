@@ -1,1 +1,39 @@
-{"compilerOptions":{"declaration":true,"forceConsistentCasingInFileNames":true,"jsx":"react-jsx","lib":["ES2022","DOM"],"module":"ESNext","moduleResolution":"bundler","outDir":"dist","rootDir":"src","skipLibCheck":true,"strict":true,"target":"ES2022"},"include":["src"]}
+{
+  // The library's own build configuration (build:lib / typecheck).
+  // Two deliberate compile-time choices — neither changes what is
+  // emitted, only how long checking it takes:
+  //
+  // 1. `lib` is ES2022 only — the DOM lib is NOT loaded. The library
+  //    sources use no DOM APIs and import nothing external (the
+  //    standalone-independence test enforces that), so parsing
+  //    lib.dom.d.ts on every check was a pure fixed cost. A host
+  //    compiling these sources inside its own app keeps its own
+  //    `lib` settings; this config governs only the library build.
+  // 2. `types` is an empty list: tsc otherwise auto-includes every
+  //    @types package it finds in enclosing node_modules folders
+  //    (React, Node, the d3 family — over 100k lines of definitions
+  //    in the demo repo) into EVERY check, even though the library
+  //    imports none of them. Explicit imports still resolve their
+  //    types normally; only the automatic ambient inclusion is off.
+  // 3. `incremental` records the program in dist/.tsbuildinfo, so
+  //    repeat builds and typechecks re-check only what changed
+  //    instead of the whole program. Delete `dist` to force a
+  //    full check.
+  "compilerOptions": {
+    "declaration": true,
+    "forceConsistentCasingInFileNames": true,
+    "jsx": "react-jsx",
+    "lib": ["ES2022"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "outDir": "dist",
+    "rootDir": "src",
+    "skipLibCheck": true,
+    "strict": true,
+    "target": "ES2022",
+    "types": [],
+    "incremental": true,
+    "tsBuildInfoFile": "./dist/.tsbuildinfo"
+  },
+  "include": ["src"]
+}

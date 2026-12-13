@@ -1,1 +1,47 @@
-{"description":"Reusable dashboard template library: customizable panels, a data tree, and record pages, all driven by an MVC controller layer designed against a .NET Core MVC service. Integrate it into another project by implementing the documented controller contract (see INTEGRATION.md).","devDependencies":{"typescript":"^5.7.2"},"exports":{".":{"import":"./dist/dashboard-ui.js","types":"./dist/index.d.ts"}},"files":["dist","README.md","INTEGRATION.md","UPGRADING.md"],"keywords":["dashboard","mvc","dotnet","react","panels","template"],"license":"UNLICENSED","main":"./dist/dashboard-ui.js","module":"./dist/dashboard-ui.js","name":"@ojaskulkarni/dashboard-ui","peerDependencies":{"react":"^18.3.1 || ^19.0.0","react-dom":"^18.3.1 || ^19.0.0","recharts":"^2.15.0 || ^3.0.0"},"publishConfig":{"registry":"https://npm.pkg.github.com"},"scripts":{"build:lib":"tsc -p tsconfig.json","typecheck":"tsc -p tsconfig.json --noEmit","test":"bun test tests"},"type":"module","types":"./dist/index.d.ts","version":"0.1.0"}
+{
+  "description": "Reusable dashboard template library: customizable panels, a data tree, and record pages, all driven by an MVC controller layer designed against a .NET Core MVC service. Integrate it into another project by implementing the documented controller contract (see INTEGRATION.md).",
+  "devDependencies": {
+    "typescript": "^5.7.2"
+  },
+  "exports": {
+    ".": {
+      "import": "./dist/dashboard-ui.js",
+      "types": "./dist/index.d.ts"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "INTEGRATION.md",
+    "UPGRADING.md",
+    "CHANGELOG.md"
+  ],
+  "keywords": [
+    "dashboard",
+    "mvc",
+    "dotnet",
+    "react",
+    "panels",
+    "template"
+  ],
+  "license": "UNLICENSED",
+  "main": "./dist/dashboard-ui.js",
+  "module": "./dist/dashboard-ui.js",
+  "name": "@ojaskulkarni/dashboard-ui",
+  "peerDependencies": {
+    "react": "^18.3.1 || ^19.0.0",
+    "react-dom": "^18.3.1 || ^19.0.0",
+    "recharts": "^2.15.0 || ^3.0.0"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "scripts": {
+    "build:lib": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "bun test tests"
+  },
+  "type": "module",
+  "types": "./dist/index.d.ts",
+  "version": "0.3.2"
+}

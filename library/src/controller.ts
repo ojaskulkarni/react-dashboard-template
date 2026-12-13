@@ -16,7 +16,8 @@
 // turn that transport into the dashboard + entity controllers the views
 // consume.
 
-import type { DashboardData, RecordKind, SaveLayoutArgs } from "./types";
+import { declaredFieldValue, ownershipFieldFor, ownershipPasses } from "./mvc";
+import type { CallerContext, DashboardData, RecordKind, SaveLayoutArgs } from "./types";
 
 export interface EntityFields {
   name?: string;
@@ -61,11 +62,14 @@ export interface DashboardApi {
   addActivity(args: { text: string; timeLabel: string; detail: string }): Promise<{ id: number }>;
   updateActivity(args: { id: number; text: string; timeLabel: string; detail: string }): Promise<{ ok: true }>;
   deleteRecord(args: { kind: RecordKind; id: number }): Promise<{ ok: true }>;
+  /** The generic table endpoint (table-only entities): the client sends only the entity, a declared field name, query text, an optional declared view key, and the purpose ("lookup" | "graph" — Graph runs the config's graph query when it has one, else the base query). */
+  queryEntityTable(args: { entity: RecordKind; field?: string; text?: string; createdDaysAgo?: number; limit?: number; view?: string; purpose?: "lookup" | "graph" }): Promise<{ entity: RecordKind; table: string; source: "table"; total: number; views: { key: string; label: string }[]; activeView: string; rows: { id: number; title: string; sub: string; values: Record<string, string> }[] }>;
 }
 
 export function createDashboardController(api: DashboardApi) {
   return {
     load: () => api.getDashboard({}),
+    queryEntityTable: (args: { entity: RecordKind; field?: string; text?: string; createdDaysAgo?: number; limit?: number; view?: string; purpose?: "lookup" | "graph" }) => api.queryEntityTable(args),
     saveLayout: (args: SaveLayoutArgs & { markCustomized?: boolean }) => api.saveLayout(args),
     applyTemplate: (args: { builtinKey: string | null; customId: number | null }) => api.applyTemplate(args),
     unloadTemplate: () => api.unloadTemplate({}),
@@ -84,6 +88,47 @@ const matches = (query: string, ...fields: (string | number)[]) => {
   if (!q) return true;
   return fields.some((f) => String(f).toLowerCase().includes(q) || String(f) === q);
 };
+
+/** A hit's record's ownership-field value, read from the loaded
+ * data (core columns first, then the detail's "Label: value"
+ * lines — the declaredFieldValue rule). */
+function hitOwnershipValue(data: DashboardData, kind: RecordKind, id: number, field: string): string {
+  switch (kind) {
+    case "master": {
+      const m = data.masterRecords.find((x) => x.id === id);
+      return m ? declaredFieldValue(kind, { name: m.name, meta: m.meta, detail: m.detail }, m.detail, field) : "";
+    }
+    case "linked": {
+      for (const m of data.masterRecords) {
+        const l = m.linked.find((x) => x.id === id);
+        if (l) return declaredFieldValue(kind, { label: l.label, detail: l.detail, masterId: String(m.id) }, l.detail, field);
+      }
+      return "";
+    }
+    case "transaction": {
+      const t = data.transactions.find((x) => x.id === id);
+      return t ? declaredFieldValue(kind, { label: t.label, dateLabel: t.dateLabel, amount: t.amount, status: t.status, detail: t.detail }, t.detail, field) : "";
+    }
+    case "activity": {
+      const a = data.activity.find((x) => x.id === id);
+      return a ? declaredFieldValue(kind, { text: a.text, timeLabel: a.timeLabel, detail: a.detail }, a.detail, field) : "";
+    }
+  }
+}
+
+/** Apply the caller's ownership default to lookup hits: a
+ * non-supervisor caller (the context the host passes) sees only
+ * the records whose ownership field names them — plus records
+ * with no creator recorded. Supervisors see everything. This is
+ * the one filter every query path (Lookup, field Lookup,
+ * created-date Lookup — hence the Query window, query panels,
+ * and Ask) runs through. */
+export function applyOwnershipToHits(data: DashboardData, kind: RecordKind, hits: LookupHit[], caller: CallerContext): LookupHit[] {
+  if (caller.supervisor) return hits;
+  const field = ownershipFieldFor(kind, data.ownershipConfig);
+  if (!field) return hits;
+  return hits.filter((h) => ownershipPasses(hitOwnershipValue(data, kind, h.id, field), caller));
+}
 
 export function createEntityController(api: DashboardApi) {
   return {
@@ -135,8 +180,15 @@ export function createEntityController(api: DashboardApi) {
       return await api.deleteRecord({ kind, id });
     },
 
-    /** Generic lookup — search any entity by name/label/text or key (#id). Pure over the loaded data. */
-    lookup(data: DashboardData, kind: RecordKind, query: string): LookupHit[] {
+    /** Generic lookup — search any entity by name/label/text or key (#id). Pure over the loaded data.
+     * The caller context (user, role, supervisor flag) is passed in by the host: a non-supervisor
+     * caller's results are ownership-filtered (see applyOwnershipToHits). */
+    lookup(data: DashboardData, kind: RecordKind, query: string, caller: CallerContext): LookupHit[] {
+      return applyOwnershipToHits(data, kind, this.lookupUnfiltered(data, kind, query), caller);
+    },
+
+    /** The lookup itself, before the caller's ownership default is applied. */
+    lookupUnfiltered(data: DashboardData, kind: RecordKind, query: string): LookupHit[] {
       switch (kind) {
         case "master":
           return data.masterRecords
@@ -171,7 +223,12 @@ export function createEntityController(api: DashboardApi) {
      * the business name": same action, parameters set from the request;
      * the view re-renders with the matches.
      */
-    lookupField(data: DashboardData, kind: RecordKind, field: string, query: string): LookupHit[] {
+    lookupField(data: DashboardData, kind: RecordKind, field: string, query: string, caller: CallerContext): LookupHit[] {
+      return applyOwnershipToHits(data, kind, this.lookupFieldUnfiltered(data, kind, field, query), caller);
+    },
+
+    /** The field lookup itself, before the caller's ownership default. */
+    lookupFieldUnfiltered(data: DashboardData, kind: RecordKind, field: string, query: string): LookupHit[] {
       switch (kind) {
         case "master":
           return data.masterRecords
@@ -211,7 +268,12 @@ export function createEntityController(api: DashboardApi) {
      * date of their own in the contract, so for them the condition
      * applies to the master record they belong to.
      */
-    lookupCreated(data: DashboardData, kind: RecordKind, daysAgo: number, now: Date = new Date()): LookupHit[] {
+    lookupCreated(data: DashboardData, kind: RecordKind, daysAgo: number, caller: CallerContext, now: Date = new Date()): LookupHit[] {
+      return applyOwnershipToHits(data, kind, this.lookupCreatedUnfiltered(data, kind, daysAgo, now), caller);
+    },
+
+    /** The created-date lookup itself, before the caller's ownership default. */
+    lookupCreatedUnfiltered(data: DashboardData, kind: RecordKind, daysAgo: number, now: Date = new Date()): LookupHit[] {
       const target = new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo);
       const onDay = (iso: string) => {
         const d = new Date(iso);

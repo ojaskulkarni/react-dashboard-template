@@ -92,3 +92,49 @@ export function entityCount(data: DashboardData, entity: EntityKind): number | n
   if (entity === "activity") return data.activity.length;
   return null;
 }
+
+/**
+ * The existing MVC navigation flow, as pure functions over a panel's
+ * screens — the same rules the dashboard's workspace implements:
+ * navigating to another view replaces/closes the current view in the
+ * panel (the closed view is kept on the panel's history stack), and
+ * Back pops it back open within the same panel, never leaving it.
+ */
+export interface NavigableScreen {
+  key: string;
+}
+
+/** Navigate from the current view to `next` inside one panel: the
+ * current view closes and is pushed onto the panel's history; the
+ * target becomes the active view (added if it was not open). */
+export function navigateView<S extends NavigableScreen>(
+  screens: S[],
+  history: S[],
+  fromKey: string,
+  next: S,
+): { screens: S[]; history: S[]; activeKey: string } {
+  const from = screens.find((s) => s.key === fromKey);
+  const rest = screens.filter((s) => s.key !== fromKey);
+  const nextScreens = rest.some((s) => s.key === next.key) ? rest : [...rest, next].slice(-12);
+  const nextHistory = from && from.key !== next.key ? [...history, from].slice(-25) : history;
+  return { screens: nextScreens, history: nextHistory, activeKey: next.key };
+}
+
+/** Back inside one panel: pop the most recent closed view off the
+ * panel's history and reopen it as the active view; with no history
+ * left, return to the panel's first (home) view. Back never closes
+ * or leaves the panel. */
+export function backInPanel<S extends NavigableScreen>(
+  screens: S[],
+  history: S[],
+  activeKey: string,
+): { screens: S[]; history: S[]; activeKey: string } {
+  const stack = [...history];
+  while (stack.length > 0) {
+    const prev = stack.pop()!;
+    if (prev.key === activeKey) continue;
+    const nextScreens = screens.some((s) => s.key === prev.key) ? screens : [...screens, prev].slice(-12);
+    return { screens: nextScreens, history: stack, activeKey: prev.key };
+  }
+  return { screens, history: stack, activeKey: screens[0]?.key ?? activeKey };
+}

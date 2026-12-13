@@ -40,6 +40,13 @@ export const dashboardState = sqliteTable("dashboard_state", {
   entityClickTarget: text("entity_click_target", { enum: ["form", "layout"] })
     .notNull()
     .default("layout"),
+  // Whether entity views open in panels (the panel framework). When
+  // off, a view opens full-page like a browser window instead — the
+  // panel layout keeps running in the background, untouched, and is
+  // exactly as left when the user comes back to the dashboard.
+  openViewsInPanels: integer("open_views_in_panels", { mode: "boolean" })
+    .notNull()
+    .default(true),
   // Whether the Data Tree panel is open on the dashboard. The tree is
   // closable like the other panels; closing it only hides it — its main
   // node stays on the dashboard and reopens it, and the dashboard works
@@ -56,6 +63,10 @@ export const dashboardState = sqliteTable("dashboard_state", {
   // live in the layout JSON), so a maximized panel is still maximized
   // when the dashboard is opened again.
   maximizedPanelId: text("maximized_panel_id").notNull().default(""),
+  // The one active panel: whichever panel was last active (brought
+  // to the front / clicked) is recorded here, and on restore that
+  // same panel is the active one again.
+  activePanelId: text("active_panel_id").notNull().default(""),
   // The MDI workspace's state as JSON ({ screens, activeKey, arrangement,
   // zoom }): which screens (MVC controller views) are open as tabs inside
   // the layout, which is active, how the views are arranged (tabbed /
@@ -82,6 +93,27 @@ export const dashboardState = sqliteTable("dashboard_state", {
   deploymentMode: text("deployment_mode").notNull().default("demo"),
   loginUser: text("login_user").notNull().default(""),
   loginPass: text("login_pass").notNull().default(""),
+  // Per-entity configurable form URL templates as JSON ({ master:
+  // "/MasterRecords/Edit/{id}", ... }): the URL that opens the
+  // entity's form from its MVC action, with {id} replaced by the
+  // selected record's key. Defaults live in the contract
+  // (SERVICE_MODEL.formUrl); only overrides are stored here.
+  entityFormUrls: text("entity_form_urls").notNull().default("{}"),
+  // The query configuration data — relationships, filters, and saved
+  // views — stored with the dashboard state like the other settings,
+  // so it travels with the copy and can be exported / imported between
+  // users. `relationships` holds the entity relationship mappings
+  // managed in Settings (JSON array); "" means "not configured yet",
+  // in which case the contract's declared defaults apply.
+  // `ownershipConfig` holds the per-entity filter configuration
+  // (JSON object: entity kind → { field }) — the field each entity's
+  // ownership (created-by) filter uses, "" for no filter.
+  // `savedViews` holds the supervisor's saved views (JSON array):
+  // named queries stored as configuration, opened as views when
+  // needed and promotable to permanent panels.
+  relationships: text("relationships").notNull().default(""),
+  ownershipConfig: text("ownership_config").notNull().default("{}"),
+  savedViews: text("saved_views").notNull().default("[]"),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
@@ -130,6 +162,19 @@ export const activityEntries = sqliteTable("activity_entries", {
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
+});
+
+// Live-feed cache: real items fetched from the web for a feed
+// panel's configured topic, keyed by topic, with the fetch time —
+// the panel serves the cache and refreshes it when stale.
+export const feedItems = sqliteTable("feed_items", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  topic: text("topic").notNull(),
+  title: text("title").notNull(),
+  url: text("url").notNull().default(""),
+  source: text("source").notNull().default(""),
+  publishedLabel: text("published_label").notNull().default(""),
+  fetchedAt: integer("fetched_at", { mode: "timestamp_ms" }).notNull(),
 });
 
 // Templates the user saved from their own customized layout.

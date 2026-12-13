@@ -21,12 +21,39 @@ namespace OjasKulkarni.Dashboard;
 /// </summary>
 public sealed record ScreenFormField(string Name, string Label, string Parameter, string Type);
 
+/// <summary>
+/// The caller context: WHO is calling, passed INTO the library's
+/// methods — never determined by the library itself. The host MVC
+/// app supplies all three values from its own sign-in and claims:
+/// the logged-in user, their role, and the supervisor flag (the
+/// additional flag that, with the role, marks a supervisor
+/// caller). The query methods (Lookup and its variants, the
+/// table-row filters), the saved-view methods, and the
+/// export/import helpers all take a CallerContext, and the
+/// supervisor-gated behavior keys strictly off
+/// <see cref="Supervisor"/> as passed. A non-supervisor caller's
+/// query results default to their own ownership — the records
+/// whose created-by field (declared in every demo table's form
+/// metadata, and carried by the mock data) names them; the field
+/// is configurable per entity in Settings (Relationships &amp;
+/// filters) and can be removed per entity.
+/// </summary>
+public sealed record CallerContext(string User, string Role, bool Supervisor);
+
 public sealed record ScreenForm(
     string Screen,
     string Description,
     string Action,
     string Route,
-    IReadOnlyList<ScreenFormField> Fields);
+    IReadOnlyList<ScreenFormField> Fields,
+    // The CSS classes the MVC view's own <form> carries in the host app.
+    // The panel renders the form with exactly these classes, so the
+    // host's stylesheet styles it in the panel as in the full view.
+    string FormClass = "",
+    // True when the form renders a Search panel generated from its
+    // declared fields (one search box per field — search, load-to-modify,
+    // and delete without leaving the form).
+    bool SearchPanel = false);
 
 public static class DashboardContract
 {
@@ -68,32 +95,72 @@ public static class DashboardContract
             [
                 new("name", "Name (business name)", "name", "text"),
                 new("meta", "Meta line", "meta", "text"),
+                new("referenceCode", "Reference code", "referenceCode", "text"),
+                new("shortSummary", "Short summary", "shortSummary", "text"),
                 new("category", "Category", "category", "select"),
                 new("status", "Status", "status", "select"),
                 new("priority", "Priority", "priority", "radio"),
+                new("region", "Region", "region", "select"),
+                new("source", "Source", "source", "select"),
+                new("startDate", "Start date", "startDate", "date"),
+                new("reviewDate", "Next review date", "reviewDate", "date"),
+                new("annualValue", "Annual value (USD)", "annualValue", "number"),
+                new("employeeCount", "Employee count", "employeeCount", "number"),
+                new("isActive", "Active record", "isActive", "checkbox"),
+                new("contactPerson", "Contact person", "contactPerson", "text"),
+                new("contactRole", "Contact role", "contactRole", "text"),
                 new("email", "Email", "email", "email"),
                 new("phone", "Phone", "phone", "tel"),
+                new("mobile", "Mobile", "mobile", "tel"),
                 new("website", "Website", "website", "url"),
-                new("startDate", "Start date", "startDate", "date"),
-                new("isActive", "Active record", "isActive", "checkbox"),
+                new("streetAddress", "Street address", "streetAddress", "text"),
+                new("city", "City", "city", "text"),
+                new("state", "State / province", "state", "text"),
+                new("postalCode", "Postal code", "postalCode", "text"),
+                new("country", "Country", "country", "text"),
+                new("taxId", "Tax ID", "taxId", "text"),
+                new("paymentTerms", "Payment terms", "paymentTerms", "select"),
+                new("creditLimit", "Credit limit (USD)", "creditLimit", "number"),
+                new("createdBy", "Created by", "createdBy", "text"),
                 new("detail", "Detail", "detail", "textarea"),
-            ]),
+                new("internalNotes", "Internal notes", "internalNotes", "textarea"),
+            ], "mvc-form mvc-form-master form-horizontal", true),
         new("MasterForm",
             "The master record edit form — the full profile: basics, classification, contact, and notes sections. Saving calls Edit; the dashboard then refreshes every related view.",
             "Edit", "GET /MasterRecords/Edit/{id} → POST /MasterRecords/Edit/{id}",
             [
                 new("name", "Name (business name)", "name", "text"),
                 new("meta", "Meta line", "meta", "text"),
+                new("referenceCode", "Reference code", "referenceCode", "text"),
+                new("shortSummary", "Short summary", "shortSummary", "text"),
                 new("category", "Category", "category", "select"),
                 new("status", "Status", "status", "select"),
                 new("priority", "Priority", "priority", "radio"),
+                new("region", "Region", "region", "select"),
+                new("source", "Source", "source", "select"),
+                new("startDate", "Start date", "startDate", "date"),
+                new("reviewDate", "Next review date", "reviewDate", "date"),
+                new("annualValue", "Annual value (USD)", "annualValue", "number"),
+                new("employeeCount", "Employee count", "employeeCount", "number"),
+                new("isActive", "Active record", "isActive", "checkbox"),
+                new("contactPerson", "Contact person", "contactPerson", "text"),
+                new("contactRole", "Contact role", "contactRole", "text"),
                 new("email", "Email", "email", "email"),
                 new("phone", "Phone", "phone", "tel"),
+                new("mobile", "Mobile", "mobile", "tel"),
                 new("website", "Website", "website", "url"),
-                new("startDate", "Start date", "startDate", "date"),
-                new("isActive", "Active record", "isActive", "checkbox"),
+                new("streetAddress", "Street address", "streetAddress", "text"),
+                new("city", "City", "city", "text"),
+                new("state", "State / province", "state", "text"),
+                new("postalCode", "Postal code", "postalCode", "text"),
+                new("country", "Country", "country", "text"),
+                new("taxId", "Tax ID", "taxId", "text"),
+                new("paymentTerms", "Payment terms", "paymentTerms", "select"),
+                new("creditLimit", "Credit limit (USD)", "creditLimit", "number"),
+                new("createdBy", "Created by", "createdBy", "text"),
                 new("detail", "Detail", "detail", "textarea"),
-            ]),
+                new("internalNotes", "Internal notes", "internalNotes", "textarea"),
+            ], "mvc-form mvc-form-master form-horizontal", true),
         new("ExampleForm",
             "The example form — a showcase of every field type and feature the declared-form system supports (sections, two-column rows, required markers, help text, dropdowns, radio pills, toggles, date and number pickers), there to try out the interface. It renders locally and posts nothing; adding a field to any real form is the same declaration this form is built from.",
             "Preview", "PREVIEW /MasterRecords/Example (renders locally — no POST)",

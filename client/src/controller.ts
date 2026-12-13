@@ -36,6 +36,31 @@ export interface DeclaredField {
   type: "text" | "number" | "date";
 }
 
+
+/** One named view of a SQL-configured entity: its own predefined
+ * SELECT, or the entity's base `sql` when `sql` is omitted. */
+export interface SqlEntityView {
+  key: string;
+  label: string;
+  sql?: string;
+}
+
+/** A SQL-configured entity's JSON configuration (see EntityServiceModel.sqlQuery). */
+export interface SqlEntityConfig {
+  sql: string;
+  views?: SqlEntityView[];
+  printUrl?: string;
+  /**
+   * Graph mode's own query, when the config gives one: the generic
+   * table endpoint is asked with purpose "graph" and then runs THIS
+   * sql (and offers THESE views in the Graph mode's view selector)
+   * instead of the base query. When `graph` is absent, Graph mode
+   * falls back to the entity's base query (sql + views) — the config
+   * only overrides where it has something different to say.
+   */
+  graph?: { sql: string; views?: SqlEntityView[] };
+}
+
 export interface EntityServiceModel {
   kind: RecordKind;
   label: string;
@@ -52,6 +77,79 @@ export interface EntityServiceModel {
   fields: DeclaredField[];
   /** MVC action routes: form actions are GET (open the form) + POST (submit). */
   routes: { view: string; open: string; add: string; modify: string; remove: string };
+  /**
+   * The configurable URL template that opens this entity's form from
+   * its MVC action. `{id}` (or `{key}`) in the template is replaced
+   * with the selected record's key — e.g. the key from a master data
+   * Lookup — and the resolved path is appended to the configured
+   * service base. Per-copy overrides are configured in Settings →
+   * Entity form URLs and stored with the layout.
+   */
+  /**
+   * Table-only entity: no per-entity API controller serves its
+   * queries. Lookup, the Query window/panel, and Graph read it
+   * through the generic table endpoint (the queryEntityTable
+   * action), which resolves the entity from this master list,
+   * validates the requested field against `fields`, and queries
+   * `table` server-side. The form link still resolves through
+   * `formUrl` / the configured URL template — or through a view,
+   * when the host has one for the entity.
+   */
+  tableOnly?: boolean;
+  /**
+   * Optional per-entity SQL, stored here in the master list of
+   * entities. When set, the generic table endpoint runs THIS SQL
+   * server-side for the entity instead of its default table query;
+   * the named tokens :text and :limit in it are bound server-side
+   * as parameters. The client never supplies SQL — it sends only
+   * the entity kind, a declared field name, and query text.
+   */
+  /**
+   * The entity's SQL configuration — a JSON-shaped object, separate
+   * from the dashboard settings JSON: the dashboard settings (layout,
+   * panels, colors, user settings) never contain SQL; at most a panel
+   * remembers the KEY of the view the user picked. `sql` is the
+   * predefined SELECT the generic table endpoint runs server-side
+   * for this entity — joins and WHERE conditions are part of it, and
+   * its columns are aliased to the declared field names (plus id /
+   * title / sub). `views` declares named views over the entity: each
+   * view is its own predefined SELECT (or reuses the base `sql`), the
+   * endpoint validates a requested view key against this list, and
+   * the dashboard shows a view selector automatically wherever the
+   * entity's rows appear. `printUrl` is a print URL template: when
+   * the config carries one, the Print button shows automatically on
+   * the entity's records. The named tokens :text and :limit in any
+   * of these statements are bound server-side as parameters — the
+   * client sends only the entity, a declared field name, query text,
+   * and a view key, never SQL. Today this config lives in the master
+   * list (and in the generated contract JSON); later it can be read
+   * from a table instead, behind the same server-side accessor.
+   */
+  sqlQuery?: SqlEntityConfig;
+  formUrl: string;
+  /**
+   * Whether this entity is configured to show in the master data
+   * view (the Data Tree's sections). Part of the entity's query
+   * configuration: absent means show. An entity configured not to
+   * show is still queryable — panels, the Query view, and Ask
+   * (including Ask-only queries) all still reach it; only the
+   * master data list leaves it out. Supervisor mode (the library
+   * flag) shows every entity regardless, with its relations.
+   */
+  showInMasterView?: boolean;
+  /**
+   * The field this entity's ownership filter uses — the filter
+   * that defaults a non-supervisor's query results to the data of
+   * their own ownership. Absent: the default created-by field
+   * (DASHBOARD_BEHAVIOR.ownership.defaultField). A field name:
+   * that field instead. `null`: this entity has NO ownership
+   * filter. The declaration is only the default — the saved
+   * per-entity filter configuration (Settings → Relationships &
+   * filters, stored with the dashboard state) overrides it, so
+   * the filter is adjustable or removable per entity, never
+   * locked to the declaration.
+   */
+  ownershipField?: string | null;
 }
 
 const mvcRoutes = (controller: string): EntityServiceModel["routes"] => ({
@@ -63,6 +161,14 @@ const mvcRoutes = (controller: string): EntityServiceModel["routes"] => ({
 });
 
 const createdField: DeclaredField = { name: "createdAt", label: "Created date", type: "date" };
+
+/** The created-by field, declared on every entity: who created the
+ * record. It is the field the ownership filter uses BY DEFAULT for
+ * non-supervisor query results (see DASHBOARD_BEHAVIOR.ownership);
+ * like every extended field, its value lives with the record (a
+ * "Created by: <user>" line in the record's detail) until a host
+ * gives the entity a real column for it. */
+const createdByField: DeclaredField = { name: "createdBy", label: "Created by", type: "text" };
 
 export const SERVICE_MODEL: EntityServiceModel[] = [
   {
@@ -84,9 +190,18 @@ export const SERVICE_MODEL: EntityServiceModel[] = [
       { name: "phone", label: "Phone", type: "text" },
       { name: "website", label: "Website", type: "text" },
       { name: "startDate", label: "Start date", type: "date" },
+      { name: "referenceCode", label: "Reference code", type: "text" },
+      { name: "contactPerson", label: "Contact person", type: "text" },
+      { name: "city", label: "City", type: "text" },
+      { name: "state", label: "State / province", type: "text" },
+      { name: "region", label: "Region", type: "text" },
+      { name: "annualValue", label: "Annual value (USD)", type: "number" },
+      { name: "reviewDate", label: "Next review date", type: "date" },
+      createdByField,
       createdField,
     ],
     routes: mvcRoutes("MasterRecords"),
+    formUrl: "/MasterRecords/Edit/{id}",
   },
   {
     kind: "linked",
@@ -98,8 +213,13 @@ export const SERVICE_MODEL: EntityServiceModel[] = [
       { name: "detail", label: "Detail", type: "text" },
       { name: "masterId", label: "Master record", type: "number" },
       { name: "linkType", label: "Link type", type: "text" },
+      { name: "contactName", label: "Contact name", type: "text" },
+      { name: "contactEmail", label: "Contact email", type: "text" },
+      { name: "contactPhone", label: "Contact phone", type: "text" },
+      createdByField,
     ],
     routes: mvcRoutes("LinkedRecords"),
+    formUrl: "/LinkedRecords/Edit/{id}",
   },
   {
     kind: "transaction",
@@ -114,9 +234,14 @@ export const SERVICE_MODEL: EntityServiceModel[] = [
       { name: "detail", label: "Detail", type: "text" },
       { name: "category", label: "Category", type: "text" },
       { name: "paymentMethod", label: "Payment method", type: "text" },
+      { name: "reference", label: "Reference", type: "text" },
+      { name: "account", label: "Account", type: "text" },
+      { name: "dueDate", label: "Due date", type: "date" },
+      createdByField,
       createdField,
     ],
     routes: mvcRoutes("Transactions"),
+    formUrl: "/Transactions/Edit/{id}",
   },
   {
     kind: "activity",
@@ -129,13 +254,55 @@ export const SERVICE_MODEL: EntityServiceModel[] = [
       { name: "detail", label: "Detail", type: "text" },
       { name: "category", label: "Category", type: "text" },
       { name: "priority", label: "Priority", type: "text" },
+      { name: "owner", label: "Owner", type: "text" },
+      { name: "location", label: "Location", type: "text" },
+      { name: "dueDate", label: "Follow-up date", type: "date" },
+      createdByField,
       createdField,
     ],
     routes: mvcRoutes("Activity"),
+    formUrl: "/Activity/Edit/{id}",
+    tableOnly: true,
+    showInMasterView: false,
+    sqlQuery: {
+      sql: "SELECT id AS id, text AS title, time_label AS sub, text AS \"text\", time_label AS \"timeLabel\", detail AS \"detail\", created_at AS \"createdAt\" FROM activity_entries WHERE (:text = '' OR text LIKE '%' || :text || '%' OR detail LIKE '%' || :text || '%') ORDER BY id LIMIT :limit",
+      views: [
+        { key: "all", label: "All entries" },
+        { key: "orders", label: "Orders & shipments", sql: "SELECT id AS id, text AS title, time_label AS sub, text AS \"text\", time_label AS \"timeLabel\", detail AS \"detail\", created_at AS \"createdAt\" FROM activity_entries WHERE (text LIKE '%order%' OR text LIKE '%shipment%' OR text LIKE '%invoice%' OR detail LIKE '%order%') AND (:text = '' OR text LIKE '%' || :text || '%' OR detail LIKE '%' || :text || '%') ORDER BY id LIMIT :limit" },
+      ],
+      printUrl: "/Activity/Print/{id}",
+      graph: {
+        sql: "SELECT id AS id, text AS title, time_label AS sub, text AS \"text\", time_label AS \"timeLabel\", detail AS \"detail\", created_at AS \"createdAt\" FROM activity_entries WHERE (:text = '' OR text LIKE '%' || :text || '%' OR detail LIKE '%' || :text || '%') ORDER BY created_at DESC, id DESC LIMIT :limit",
+        views: [
+          { key: "all", label: "All entries, newest first" },
+          { key: "orders", label: "Orders & shipments, newest first", sql: "SELECT id AS id, text AS title, time_label AS sub, text AS \"text\", time_label AS \"timeLabel\", detail AS \"detail\", created_at AS \"createdAt\" FROM activity_entries WHERE (text LIKE '%order%' OR text LIKE '%shipment%' OR text LIKE '%invoice%' OR detail LIKE '%order%') AND (:text = '' OR text LIKE '%' || :text || '%' OR detail LIKE '%' || :text || '%') ORDER BY created_at DESC, id DESC LIMIT :limit" },
+        ],
+      },
+    },
   },
 ];
 
 export const serviceModelFor = (kind: RecordKind) => SERVICE_MODEL.find((m) => m.kind === kind);
+
+/** Per-entity form URL configuration: the URL template plus where the form opens. */
+export interface EntityFormUrlConfig {
+  url: string;
+  open: "panel" | "window";
+  /** Optional print URL template: when set, a Print button beside Open opens it (same {id} / {key} substitution). */
+  printUrl?: string;
+}
+
+/** The form URL template in force for an entity: the Settings override when one is saved, else the contract's declared default. */
+export const formUrlTemplateFor = (kind: RecordKind, overrides?: Record<string, EntityFormUrlConfig>): string =>
+  overrides?.[kind]?.url?.trim() || serviceModelFor(kind)?.formUrl || "/{id}";
+
+/** Where the entity's form opens: "panel" (the MVC panel, workable through Ask) or "window" (the URL in a new window). */
+export const formOpenTargetFor = (kind: RecordKind, overrides?: Record<string, EntityFormUrlConfig>): "panel" | "window" =>
+  overrides?.[kind]?.open ?? "panel";
+
+/** Resolve a form URL template against the service base, replacing the {id} / {key} placeholder with the selected record's key. */
+export const resolveFormUrl = (serviceBase: string, template: string, id: number): string =>
+  `${serviceBase.replace(/\/$/, "")}${template.replaceAll("{id}", String(id)).replaceAll("{key}", String(id))}`;
 
 // ------------------------------------------------------- agentic interface
 // The same MVC controller methods, exposed for agent use: the Ask panel
@@ -149,6 +316,603 @@ export interface AgentMethod {
   description: string;
 }
 
+/**
+ * Panel modes — how an entity-bound panel presents its entity. The
+ * list is the extension point: a new mode is one entry here, one
+ * member on the panel schema's mode enum, and one renderer in the
+ * panel. "view" loads the MVC view from the controller's action;
+ * "lookup" loads a Lookup built from the entity's declared fields;
+ * "graph" shows grouped statistics computed from the entity's fields.
+ */
+export const PANEL_MODES: { mode: "view" | "lookup" | "graph" | "search"; label: string; description: string }[] = [
+  { mode: "view", label: "View", description: "The controller action's view." },
+  { mode: "lookup", label: "Lookup", description: "Master data Lookup — toggle between entities, pick a field, open a record." },
+  { mode: "graph", label: "Graph", description: "Counts by field, as a chart." },
+  { mode: "search", label: "Search", description: "Search the entity's fields and open a match." },
+];
+
+/**
+ * Internal behavior rules — how the dashboard itself behaves, as
+ * opposed to what the user configures. These rules live HERE, in the
+ * library's own internal config: they are NOT Settings, they are NOT
+ * part of the dashboard settings JSON, and no Settings screen exposes
+ * them. A host never asks its users about them; changing one is a
+ * deliberate code change in the library, made by the maintainer (or
+ * by the integrating agent following INTEGRATION.md), never a
+ * settings toggle. User-facing choices (layout mode, colors,
+ * density, which panels are open, the selected SQL view's KEY) stay
+ * in the dashboard settings, exactly as before.
+ */
+export const DASHBOARD_BEHAVIOR = {
+  overlap: {
+    /** Where the first not-yet-placed panel lands on the Overlap
+     * desktop, and how far each following unplaced panel cascades. */
+    originPx: 24,
+    cascadeStepPx: 36,
+    /** Default size of a panel that has never been placed. */
+    defaultPanelWidthPx: 560,
+    defaultPanelHeightPx: 360,
+    /**
+     * Maximize is a separate overlay state: maximizing a panel or a
+     * window NEVER writes its saved geometry, so Restore always
+     * returns it to the exact overlap position and size it had —
+     * the toggle the user asked for, guaranteed by construction.
+     */
+    restoreReturnsToSavedGeometry: true,
+    /** Dragging moves a panel/window by its title bar/chip only;
+     * clicking anywhere on it brings it to the front (z = top + 1). */
+    dragByTitleOnly: true,
+    bringToFrontOnPointerDown: true,
+  },
+  panels: {
+    /** A closed panel keeps its place in the layout (visible: false)
+     * and reopens from the View menu, Settings, or the desktop's
+     * hidden-panel chips — closing never deletes. */
+    closeHidesNeverDeletes: true,
+    /** Closing a master record's window also closes the windows
+     * opened from its linked records. */
+    closeMasterCascadesToLinked: true,
+  },
+  supervisor: {
+    /**
+     * Supervisor mode — the supervisor ROLE, supplied by this
+     * library's config (never by a user setting): OFF by default.
+     * A supervisor turns it on by setting `enabled: true` here
+     * (the flag named by `flag`). While ON:
+     *  - Ask may UPDATE through its commands (create / edit /
+     *    delete records, fill and save forms). While OFF, Ask is
+     *    query-only: it answers the specified queries and refuses
+     *    every update command. (A normal user is read-only on the
+     *    queries they are allowed — which they can still chart.)
+     *  - The master data view shows EVERY entity, with its
+     *    relations — while OFF it shows only the entities whose
+     *    query configuration says to show (showInMasterView).
+     *  - Panels show the underlying table and fields behind
+     *    their view, so a supervisor can see what metadata a
+     *    panel is presenting.
+     * The update capability keys strictly off this role flag
+     * being passed from the library; it is deliberately not a
+     * per-user or per-session switch.
+     */
+    enabled: false,
+    flag: "supervisorMode",
+    /**
+     * Roles (from the host's user → role table) whose callers the
+     * HOST passes as supervisors (CallerContext.supervisor) when it
+     * applies its own rule — the demo host passes supervisor=true
+     * for these roles or when `enabled` is set. The library itself
+     * never decides: every method that gates on the supervisor
+     * role receives the flag in its caller context, supplied by
+     * the host MVC app (see CallerContext in the contract).
+     */
+    roles: ["Admin"],
+  },
+  ownership: {
+    /**
+     * The ownership default for query results: a non-supervisor
+     * caller (CallerContext.supervisor = false) sees only the
+     * records whose ownership field names them — usually the
+     * created-by field, hence `defaultField: "createdBy"`. The
+     * filter is a DEFAULT, not a lock: per entity it is
+     * configurable in Settings → Relationships & filters (a
+     * different declared field, or no filter at all), stored in
+     * the dashboard's configuration data, and an entity's contract
+     * declaration can set its own default the same way. Records
+     * whose ownership field records no creator yet stay visible
+     * to everyone — the filter restricts records that HAVE an
+     * owner, it does not hide unassigned ones. Supervisors are
+     * never filtered. And per panel, ANY caller can toggle the
+     * user-scope dropdown away from the default — to another
+     * user or to all users (see `scopedCaller`); the default is
+     * where a panel starts, not a lock on where it can go.
+     */
+    defaultField: "createdBy",
+  },
+} as const;
+
+export type DashboardBehavior = typeof DASHBOARD_BEHAVIOR;
+/** Whether the library's supervisor role is on (see
+ * DASHBOARD_BEHAVIOR.supervisor). One flag, three effects: Ask
+ * updates, the all-entities master view, and panel provenance. */
+export function supervisorModeEnabled(): boolean {
+  return DASHBOARD_BEHAVIOR.supervisor.enabled;
+}
+
+/** Whether an entity shows in the master data view: supervisor
+ * mode shows every entity (with its relations); otherwise only
+ * the entities whose query configuration says to show
+ * (`showInMasterView` on the entity — absent means show). An
+ * entity hidden here is still fully queryable — through panels,
+ * the Query view, and Ask (including the Ask-only queries). */
+export function entityShowsInMasterView(kind: RecordKind): boolean {
+  if (supervisorModeEnabled()) return true;
+  return SERVICE_MODEL.find((m) => m.kind === kind)?.showInMasterView !== false;
+}
+
+
+
+/** A declared relationship between two tables in the contract. In
+ * entity-based panel modes (Lookup / Graph) a panel for an entity
+ * with relationships can open the related entity's panel directly;
+ * View mode never does — it shows only what the view provides. */
+export interface ContractRelationship {
+  from: RecordKind;
+  to: RecordKind;
+  via: string;
+  description: string;
+}
+
+export const RELATIONSHIPS: ContractRelationship[] = [
+  { from: "master", to: "linked", via: "masterId", description: "A master record owns its linked records." },
+  { from: "master", to: "transaction", via: "masterId", description: "Transactions may belong to a master record (nullable — unassigned transactions exist)." },
+];
+
+// ------------------------------------------------------- caller context
+// The caller context: WHO is calling, passed INTO the library's
+// methods — never determined by the library itself. The host MVC
+// app supplies all three values from its own sign-in and claims:
+// the logged-in user, their role, and the supervisor flag (the
+// additional flag that, with the role, marks a supervisor caller).
+// The query methods (Lookup and its variants, the table-row
+// filters), the saved-view methods, and the export/import helpers
+// all take a CallerContext, and the supervisor-gated behavior keys
+// strictly off `caller.supervisor` as passed. In this demo build
+// the app itself plays the host: `callerContextOf` derives the
+// context from the dashboard's sign-in setting and user → role
+// table, passing supervisor=true when the library's supervisor
+// flag is set or the caller's role is one of the configured
+// supervisor roles (DASHBOARD_BEHAVIOR.supervisor).
+
+export interface CallerContext {
+  /** The logged-in user, as the host supplies it. */
+  user: string;
+  /** The caller's role, as the host supplies it. */
+  role: string;
+  /** The supervisor flag, as the host supplies it. */
+  supervisor: boolean;
+}
+
+/** The demo host's derivation of the caller context from the
+ * loaded dashboard: the signed-in user (the copy's login user, or
+ * the user → role table's first user), their role from that
+ * table, and the supervisor flag (the library flag, or a
+ * supervisor role). A real host passes its own claims instead —
+ * the library methods only ever read the context they are given. */
+export function callerContextOf(data: DashboardData): CallerContext {
+  const users = data.entityGroups?.users ?? [];
+  const user = data.loginUser || users[0]?.username || "owner";
+  const role = users.find((u) => u.username === user)?.role ?? users[0]?.role ?? "Admin";
+  const supervisor = supervisorModeEnabled() || (DASHBOARD_BEHAVIOR.supervisor.roles as readonly string[]).includes(role);
+  return { user, role, supervisor };
+}
+
+// ------------------------------------------------- ownership (created-by)
+// The ownership default: for a non-supervisor caller, query
+// results default to the data of their own ownership — the
+// records whose ownership field (usually the created-by field)
+// names the caller. Supervisors are never filtered. The field is
+// configurable per entity, in this order: the saved filter
+// configuration (Settings → Relationships & filters) wins; then
+// the entity's contract declaration; then the behavior default.
+// A resolved field of "" / null means the entity has no ownership
+// filter.
+
+/** The per-entity filter configuration, as stored with the
+ * dashboard state: entity kind → the field its ownership filter
+ * uses ("" = no filter for that entity). */
+export type OwnershipConfig = Record<string, { field: string }>;
+
+/** Resolve the ownership field for an entity: saved config →
+ * contract declaration → behavior default; null = no filter. */
+export function ownershipFieldFor(kind: RecordKind, config?: OwnershipConfig | null): string | null {
+  const saved = config?.[kind];
+  if (saved) return saved.field.trim() ? saved.field.trim() : null;
+  const model = SERVICE_MODEL.find((m) => m.kind === kind);
+  if (model && "ownershipField" in model) {
+    if (model.ownershipField === null) return null;
+    if (typeof model.ownershipField === "string" && model.ownershipField.trim()) return model.ownershipField.trim();
+  }
+  const def = DASHBOARD_BEHAVIOR.ownership.defaultField;
+  return model?.fields.some((f) => f.name === def) ? def : null;
+}
+
+/** The label of an entity's field (for display and for reading the
+ * "Label: value" lines extended values live in). */
+export function fieldLabelFor(kind: RecordKind, field: string): string {
+  return SERVICE_MODEL.find((m) => m.kind === kind)?.fields.find((f) => f.name === field)?.label ?? field;
+}
+
+/** A record's value for a declared field: the record's own column
+ * when it has one, else the "Label: value" line folded into its
+ * detail — the same rule the field Lookup uses. */
+export function declaredFieldValue(kind: RecordKind, core: Record<string, string>, detail: string, field: string): string {
+  if (core[field] !== undefined) return core[field];
+  const label = fieldLabelFor(kind, field);
+  for (const line of (detail ?? "").split("\n")) if (label && line.startsWith(`${label}: `)) return line.slice(label.length + 2);
+  return "";
+}
+
+/** Whether one record (identified by its ownership-field value)
+ * passes the caller's ownership filter: supervisors pass
+ * everything; a record with no creator recorded passes (the
+ * filter restricts owned records, it does not hide unassigned
+ * ones); otherwise the value must name the caller. */
+export function ownershipPasses(ownerValue: string, caller: CallerContext): boolean {
+  if (caller.supervisor) return true;
+  const v = ownerValue.trim().toLowerCase();
+  if (!v) return true;
+  return v === caller.user.trim().toLowerCase();
+}
+
+/** Filter table/panel rows ({ values }) by the ownership rule for
+ * an entity. Pure: the caller context and the saved filter
+ * configuration are inputs, exactly as the host passes them. */
+export function filterRowsByOwnership<T extends { values: Record<string, string> }>(rows: T[], kind: RecordKind, caller: CallerContext, config?: OwnershipConfig | null): T[] {
+  if (caller.supervisor) return rows;
+  const field = ownershipFieldFor(kind, config);
+  if (!field) return rows;
+  return rows.filter((r) => ownershipPasses(r.values[field] ?? "", caller));
+}
+
+// ------------------------------------------------------------ grid engines
+// Every row-rendering panel carries a grid-engine setting
+// (Panel.gridEngine): "list" — the regular list built into the
+// dashboard; "kendo" — the third-party Telerik Kendo grid. The
+// Kendo grid is a HOST-registered renderer: a host that has Kendo
+// installed and licensed registers its grid component with
+// `registerGridRenderer`, and panels set to "kendo" render
+// through it. When Kendo is requested but no renderer is
+// registered — the package not installed, or not licensed in
+// that copy — the panel falls back to the regular list and says
+// so; the rows are the same either way. This copy registers no
+// Kendo renderer (the Kendo packages are not installed in it).
+
+export type GridEngine = "list" | "kendo";
+export interface GridRendererProps {
+  rows: { id: number; title: string; sub: string; values: Record<string, string> }[];
+  columns: { field: string; label: string }[];
+}
+export type GridRenderer = (props: GridRendererProps) => unknown;
+
+const GRID_RENDERERS = new Map<string, GridRenderer>();
+
+/** Register a host's grid renderer for an engine (the Kendo seam). */
+export function registerGridRenderer(engine: string, renderer: GridRenderer): void {
+  GRID_RENDERERS.set(engine, renderer);
+}
+
+/** The renderer registered for an engine, or null — null is the
+ * fallback signal: render the regular list. */
+export function gridRendererFor(engine: string): GridRenderer | null {
+  return GRID_RENDERERS.get(engine) ?? null;
+}
+
+/** Whether a panel's chosen engine will actually render with that
+ * engine (vs. falling back to the regular list). */
+export function gridEngineAvailable(engine: GridEngine): boolean {
+  return engine === "list" || gridRendererFor(engine) != null;
+}
+
+// ------------------------------------------------------------ saved views
+// A saved view: a named query stored in the configuration data
+// (dashboard_state.saved_views) — NOT a panel. A supervisor
+// writes queries for the functions they need, pulling a related
+// entity in through a relationship mapping where the query needs
+// one, and saves them as views. A saved view opens as a view when
+// needed (in the Query window); a supervisor may also promote it
+// to a permanent panel, which carries the view's query spec plus
+// the view's name — the view itself stays in the configuration.
+
+export interface SavedView {
+  id: string;
+  name: string;
+  /** The username of the supervisor who saved the view. */
+  owner: string;
+  entity: RecordKind;
+  /** Related entity kind pulled in through a relationship mapping ("" = none). */
+  related: string;
+  field: string;
+  text: string;
+  createdDaysAgo: number | null;
+  sqlView: string;
+}
+
+/** A relationship mapping as stored in the configuration data:
+ * the contract relationship plus its stored id. The mappings are
+ * managed in Settings → Relationships & filters; RELATIONSHIPS
+ * above are the contract defaults a copy starts from. */
+export interface RelationshipMapping extends ContractRelationship {
+  id: string;
+}
+
+/** The relationship mappings in force: the saved configuration
+ * when the dashboard carries it, else the contract defaults. */
+export function relationshipsOf(data: DashboardData): RelationshipMapping[] {
+  const saved = (data as { relationships?: RelationshipMapping[] }).relationships;
+  if (Array.isArray(saved)) return saved;
+  return RELATIONSHIPS.map((r, i) => ({ ...r, id: `rel-${i + 1}` }));
+}
+
+/** Whether this caller may author saved views and promote them
+ * to panels: strictly the supervisor flag as passed by the host. */
+export function canAuthorViews(caller: CallerContext): boolean {
+  return caller.supervisor;
+}
+
+/** The effective caller for a panel with a user-scope selection
+ * (the panel's ownerScope dropdown). The dropdown is open to
+ * every caller: it DEFAULTS to the signed-in user — a
+ * non-supervisor with no selection gets exactly their own
+ * ownership scope, and a supervisor with no selection is
+ * unfiltered — but any caller may toggle the panel to another
+ * user or to all users:
+ *  - "" (no selection): the caller's own context, unchanged —
+ *    the default above.
+ *  - "all": an all-users VIEW scope — every record passes the
+ *    ownership filter. For a supervisor that is their own
+ *    context; for anyone else the returned context carries the
+ *    supervisor flag ONLY so the row filter passes everything.
+ *    It is a view scope for filtering rows, never an
+ *    authorization context: authoring and update gates always
+ *    read the REAL caller, never a scoped one.
+ *  - a username: that user's ownership scope (supervisor flag
+ *    off) — the panel then runs exactly the ownership filter
+ *    that user would get, whoever picked it.
+ * Pure. */
+export function scopedCaller(caller: CallerContext, scope: string): CallerContext {
+  const s = (scope ?? "").trim();
+  if (!s) return caller;
+  if (s.toLowerCase() === "all") {
+    return caller.supervisor ? caller : { user: caller.user, role: caller.role, supervisor: true };
+  }
+  return { user: s, role: caller.role, supervisor: false };
+}
+
+// ------------------------------------------- views export / import (JSON)
+// The relationship mappings, the filter configuration, and the
+// saved views travel together as one JSON file — between
+// environments AND between users: one user exports, another
+// imports. Import semantics (stated in Settings where the import
+// runs): the file's relationship mappings and filter
+// configuration REPLACE the current ones (they are configuration);
+// its saved views are ADDED, skipping any whose name the importer
+// already has (views are content, and each keeps its original
+// owner's name as provenance).
+
+export interface ViewsExport {
+  version: number;
+  kind: "dashboard-views";
+  exportedBy: string;
+  exportedAt: string;
+  relationships: RelationshipMapping[];
+  ownershipConfig: OwnershipConfig;
+  savedViews: SavedView[];
+}
+
+export const VIEWS_EXPORT_VERSION = 1;
+
+export function buildViewsExport(args: { relationships: RelationshipMapping[]; ownershipConfig: OwnershipConfig; savedViews: SavedView[]; exportedBy: string }): ViewsExport {
+  return {
+    version: VIEWS_EXPORT_VERSION,
+    kind: "dashboard-views",
+    exportedBy: args.exportedBy,
+    exportedAt: new Date().toISOString(),
+    relationships: args.relationships,
+    ownershipConfig: args.ownershipConfig,
+    savedViews: args.savedViews,
+  };
+}
+
+const RECORD_KINDS: readonly string[] = ["master", "linked", "transaction", "activity"];
+
+/** Parse and validate a views export file's JSON. Returns the
+ * export, or a readable error string. Pure. */
+export function parseViewsExport(json: string): { ok: true; value: ViewsExport } | { ok: false; error: string } {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(json);
+  } catch {
+    return { ok: false, error: "That file isn't valid JSON." };
+  }
+  if (!raw || typeof raw !== "object") return { ok: false, error: "That file doesn't hold a views export." };
+  const o = raw as Record<string, unknown>;
+  if (o.kind !== "dashboard-views") return { ok: false, error: "That file isn't a dashboard views export (its kind isn't “dashboard-views”)." };
+  const rels: RelationshipMapping[] = [];
+  if (Array.isArray(o.relationships)) {
+    for (const [i, r] of o.relationships.entries()) {
+      if (!r || typeof r !== "object") return { ok: false, error: `Relationship ${i + 1} in the file isn't an object.` };
+      const m = r as Record<string, unknown>;
+      if (!RECORD_KINDS.includes(String(m.from)) || !RECORD_KINDS.includes(String(m.to)) || typeof m.via !== "string" || !m.via.trim())
+        return { ok: false, error: `Relationship ${i + 1} in the file needs a from entity, a to entity, and a via field.` };
+      rels.push({ id: typeof m.id === "string" && m.id ? m.id : `rel-imported-${i + 1}`, from: String(m.from) as RecordKind, to: String(m.to) as RecordKind, via: m.via, description: typeof m.description === "string" ? m.description : "" });
+    }
+  }
+  const views: SavedView[] = [];
+  if (Array.isArray(o.savedViews)) {
+    for (const [i, v] of o.savedViews.entries()) {
+      if (!v || typeof v !== "object") return { ok: false, error: `Saved view ${i + 1} in the file isn't an object.` };
+      const s = v as Record<string, unknown>;
+      if (typeof s.name !== "string" || !s.name.trim() || !RECORD_KINDS.includes(String(s.entity)))
+        return { ok: false, error: `Saved view ${i + 1} in the file needs a name and a valid entity.` };
+      views.push({
+        id: typeof s.id === "string" && s.id ? s.id : `view-imported-${i + 1}`,
+        name: s.name,
+        owner: typeof s.owner === "string" ? s.owner : "",
+        entity: String(s.entity) as RecordKind,
+        related: typeof s.related === "string" ? s.related : "",
+        field: typeof s.field === "string" ? s.field : "",
+        text: typeof s.text === "string" ? s.text : "",
+        createdDaysAgo: typeof s.createdDaysAgo === "number" ? s.createdDaysAgo : null,
+        sqlView: typeof s.sqlView === "string" ? s.sqlView : "",
+      });
+    }
+  }
+  const cfg: OwnershipConfig = {};
+  if (o.ownershipConfig && typeof o.ownershipConfig === "object" && !Array.isArray(o.ownershipConfig)) {
+    for (const [k, v] of Object.entries(o.ownershipConfig as Record<string, unknown>)) {
+      if (v && typeof v === "object" && typeof (v as { field?: unknown }).field === "string") cfg[k] = { field: (v as { field: string }).field };
+    }
+  }
+  return {
+    ok: true,
+    value: {
+      version: typeof o.version === "number" ? o.version : VIEWS_EXPORT_VERSION,
+      kind: "dashboard-views",
+      exportedBy: typeof o.exportedBy === "string" ? o.exportedBy : "",
+      exportedAt: typeof o.exportedAt === "string" ? o.exportedAt : "",
+      relationships: rels,
+      ownershipConfig: cfg,
+      savedViews: views,
+    },
+  };
+}
+
+/** Merge an imported export into the current configuration:
+ * relationships and filter config are replaced by the file's;
+ * saved views are added, skipping names already present. Pure —
+ * returns the next configuration plus what happened, for the
+ * import's confirmation line. */
+export function mergeViewsImport(
+  current: { relationships: RelationshipMapping[]; ownershipConfig: OwnershipConfig; savedViews: SavedView[] },
+  imported: ViewsExport,
+): { relationships: RelationshipMapping[]; ownershipConfig: OwnershipConfig; savedViews: SavedView[]; addedViews: number; skippedViews: number } {
+  const names = new Set(current.savedViews.map((v) => v.name.trim().toLowerCase()));
+  const added: SavedView[] = [];
+  let skipped = 0;
+  for (const v of imported.savedViews) {
+    if (names.has(v.name.trim().toLowerCase())) {
+      skipped += 1;
+      continue;
+    }
+    names.add(v.name.trim().toLowerCase());
+    added.push(v);
+  }
+  return {
+    relationships: imported.relationships,
+    ownershipConfig: imported.ownershipConfig,
+    savedViews: [...current.savedViews, ...added],
+    addedViews: added.length,
+    skippedViews: skipped,
+  };
+}
+
+/**
+ * Layout profiles — exportable / importable between users as a JSON
+ * file. A profile is the whole layout state: panels (with modes and
+ * overlap geometry), density, color scheme, background, layout mode,
+ * click target, data-tree state, workspace state, and entity groups.
+ * Long-term this belongs in a table replicated between users; for
+ * now the JSON file IS the format — `buildLayoutProfile` writes it,
+ * `parseLayoutProfile` reads it back, and the Dashboard controller's
+ * ImportProfile action validates and applies it server-side.
+ */
+export const LAYOUT_PROFILE_VERSION = 1;
+
+export interface LayoutProfile {
+  version: number;
+  name: string;
+  exportedAt: string;
+  panels: Panel[];
+  density: "comfortable" | "compact";
+  panelCount: number;
+  colorScheme?: "indigo" | "teal" | "amber" | "rose" | "slate";
+  background?: "light" | "dark" | "system";
+  layoutMode?: "docked" | "stacked" | "desktop" | "overlap";
+  entityClickTarget?: "form" | "layout";
+  openViewsInPanels?: boolean;
+  dataTreeOpen?: boolean;
+  dataTreeState?: DashboardData["dataTreeState"];
+  workspaceState?: DashboardData["workspaceState"];
+  entityGroups?: DashboardData["entityGroups"];
+  layoutFilter?: string;
+  /** The query configuration (relationship mappings, per-entity
+   * filter configuration, saved views) travels with a profile too,
+   * alongside the dedicated views export. */
+  relationships?: RelationshipMapping[];
+  ownershipConfig?: OwnershipConfig;
+  savedViews?: SavedView[];
+}
+
+export function buildLayoutProfile(data: DashboardData, name: string): LayoutProfile {
+  return {
+    version: LAYOUT_PROFILE_VERSION,
+    name,
+    exportedAt: new Date().toISOString(),
+    panels: data.panels,
+    density: data.density,
+    panelCount: data.panelCount,
+    colorScheme: data.colorScheme as LayoutProfile["colorScheme"],
+    background: data.background as LayoutProfile["background"],
+    layoutMode: data.layoutMode as LayoutProfile["layoutMode"],
+    entityClickTarget: data.entityClickTarget as LayoutProfile["entityClickTarget"],
+    openViewsInPanels: data.openViewsInPanels,
+    dataTreeOpen: data.dataTreeOpen,
+    dataTreeState: data.dataTreeState,
+    workspaceState: data.workspaceState,
+    entityGroups: data.entityGroups,
+    layoutFilter: data.layoutFilter,
+    relationships: relationshipsOf(data),
+    ownershipConfig: data.ownershipConfig,
+    savedViews: data.savedViews,
+  };
+}
+
+/** Structural read of a profile file: returns null when the JSON is
+ * not a layout profile (the server action validates it fully). */
+export function parseLayoutProfile(raw: unknown): LayoutProfile | null {
+  const p = raw as Partial<LayoutProfile> | null;
+  if (!p || typeof p !== "object") return null;
+  if (typeof p.version !== "number" || !Array.isArray(p.panels)) return null;
+  if (!p.panels.every((x) => x && typeof x.id === "string" && typeof x.type === "string" && typeof x.title === "string")) return null;
+  return p as LayoutProfile;
+}
+
+/** The settings file: on a desktop host there is no database for
+ * the library's settings, so they live in ONE JSON file on the
+ * client computer. The library loads it at startup — creating it
+ * once, with the start layout, when it does not exist — and the
+ * host writes it back whenever a setting changes. The same file is
+ * what gets shared with other users: they load it and their
+ * dashboard takes the same settings. The file wraps the layout
+ * profile; a bare profile JSON (shared on its own) parses too. */
+export interface DashboardSettingsFile {
+  kind: "dashboard-settings";
+  version: number;
+  profile: LayoutProfile;
+}
+
+export function serializeSettingsFile(profile: LayoutProfile): string {
+  const file: DashboardSettingsFile = { kind: "dashboard-settings", version: LAYOUT_PROFILE_VERSION, profile };
+  return JSON.stringify(file, null, 2);
+}
+
+export function parseSettingsFile(raw: unknown): LayoutProfile | null {
+  if (raw && typeof raw === "object" && (raw as { kind?: unknown }).kind === "dashboard-settings") {
+    return parseLayoutProfile((raw as DashboardSettingsFile).profile);
+  }
+  return parseLayoutProfile(raw);
+}
+
 export const AGENT_METHODS: AgentMethod[] = [
   ...SERVICE_MODEL.flatMap((m): AgentMethod[] => [
     { method: `${m.controller}.Index`, route: m.routes.view, description: `List ${m.label.toLowerCase()} (the view a panel or the tree renders).` },
@@ -158,8 +922,11 @@ export const AGENT_METHODS: AgentMethod[] = [
     { method: `${m.controller}.Delete`, route: m.routes.remove, description: `Delete a ${m.label.toLowerCase().replace(/s$/, "")}.` },
     { method: `${m.controller}.Lookup`, route: `LOOKUP /${m.controller}`, description: `Search ${m.label.toLowerCase()} by name, detail, or #key.` },
   ]),
+  { method: "Forms.SearchPanel", route: "LOOKUP /{controller} (per-field, from the form's declared fields)", description: "Every MVC form's built-in Search panel: one search box per declared field of the form, generated from the same declaration — type values, run the entity's Lookup, then load a match into the form to modify it or delete it, without leaving the form." },
   { method: "Dashboard.GetDashboard", route: "GET /Dashboard/Index", description: "Load the full dashboard payload: records, templates, and all saved layout/workspace/group state." },
   { method: "Dashboard.SaveLayout", route: "POST /Dashboard/SaveLayout", description: "Persist layout state: panels, data tree, workspace windows, entity click target, entity groups & roles." },
+  { method: "Dashboard.SaveQueryConfig", route: "POST /Dashboard/SaveLayout (relationships / ownershipConfig / savedViews)", description: "Persist the query configuration: the relationship mappings and per-entity filter configuration managed in Settings → Relationships & filters, and the saved views. Every method takes the caller context (user, role, supervisor flag) the host MVC app passes; a non-supervisor caller's query results default to their own ownership (the created-by field, configurable per entity), and only a supervisor caller may author saved views." },
+  { method: "Dashboard.ExportViews", route: "FILE /dashboard-views.json", description: "Export the relationship mappings, filter configuration, and saved views as one JSON file — between environments and between users (one user exports, another imports; imported views keep their original owner's name)." },
   { method: "Dashboard.ApplyTemplate", route: "POST /Dashboard/ApplyTemplate", description: "Load a template as the active layout." },
   { method: "Dashboard.UnloadTemplate", route: "POST /Dashboard/UnloadTemplate", description: "Return to the default layout without deleting the template." },
   { method: "Dashboard.OpenScreen", route: "WORKSPACE /Screens", description: "Open an MVC view (panel, record, Query, Data Tree) as a screen in an MDI workspace window." },
@@ -233,6 +1000,25 @@ export interface ScreenForm {
   description: string;
   action: string;
   route: string;
+  /**
+   * The CSS classes the MVC view's own <form> carries in the host app
+   * (e.g. the host's form / card classes). The panel renders the form
+   * with exactly these classes, so the host's stylesheet — loaded with
+   * the panel — styles the form in the panel the same way it styles it
+   * in the full MVC view. Changing the classes in the view's
+   * declaration changes them in the panel: nothing is copied or
+   * attached between the two, both render from this declaration.
+   */
+  formClass?: string;
+  /**
+   * Every record form also renders a Search panel, generated from the
+   * same field declaration — one search box per declared field, so a
+   * field added to the form is searchable in its panel with no extra
+   * configuration. The search runs the entity controller's Lookup with
+   * the typed values; results can be loaded into the form (modify),
+   * deleted, or left while a new record is added in the same form.
+   */
+  searchPanel?: boolean;
   fields: ScreenFormField[];
 }
 
@@ -245,18 +1031,47 @@ export type FormEntity = RecordKind | "example";
 // record's own columns; the rest are extended-profile fields the form
 // carries with the record's detail (see DemoFormScreen's save), which
 // is how a form gains fields ahead of any table change.
+
+/** The created-by field, declared in every demo table's form
+ * metadata: who created the record. It is the field the ownership
+ * filter reads (its value folds into the record's detail as the
+ * "Created by: <user>" line), so the declared metadata, the mock
+ * data, and the ownership default all line up — that is what makes
+ * the ownership filter testable against the demo tables. */
+const CREATED_BY_FORM_FIELD: ScreenFormField = { name: "createdBy", label: "Created by", parameter: "createdBy", type: "text", placeholder: "e.g. owner", helpText: "Who created this record — a non-supervisor's query results default to the records created by them.", section: "Basics", span: "half" };
+
 const MASTER_FIELDS: ScreenFormField[] = [
   { name: "name", label: "Name (business name)", parameter: "name", type: "text", required: true, placeholder: "e.g. Morgan Bakery LLC", section: "Basics", span: "half" },
   { name: "meta", label: "Meta line", parameter: "meta", type: "text", placeholder: "Short line shown under the name", section: "Basics", span: "half" },
+  { name: "referenceCode", label: "Reference code", parameter: "referenceCode", type: "text", placeholder: "e.g. CLI-1001", helpText: "The code other records and invoices refer to this record by.", section: "Basics", span: "half" },
+  { name: "shortSummary", label: "Short summary", parameter: "shortSummary", type: "text", placeholder: "One line about this record", section: "Basics", span: "half" },
   { name: "category", label: "Category", parameter: "category", type: "select", options: ["Client", "Product", "Project", "Vendor", "Partner", "Other"], section: "Classification", span: "half" },
   { name: "status", label: "Status", parameter: "status", type: "select", options: ["Active", "Pending", "On hold", "Completed", "Archived"], section: "Classification", span: "half" },
   { name: "priority", label: "Priority", parameter: "priority", type: "radio", options: ["Low", "Normal", "High", "Urgent"], section: "Classification" },
+  { name: "region", label: "Region", parameter: "region", type: "select", options: ["North", "South", "East", "West", "Central", "Online"], section: "Classification", span: "half" },
+  { name: "source", label: "Source", parameter: "source", type: "select", options: ["Referral", "Website", "Walk-in", "Partner", "Import", "Other"], section: "Classification", span: "half" },
+  { name: "startDate", label: "Start date", parameter: "startDate", type: "date", section: "Classification", span: "half" },
+  { name: "reviewDate", label: "Next review date", parameter: "reviewDate", type: "date", section: "Classification", span: "half" },
+  { name: "annualValue", label: "Annual value (USD)", parameter: "annualValue", type: "number", placeholder: "0", section: "Classification", span: "half" },
+  { name: "employeeCount", label: "Employee count", parameter: "employeeCount", type: "number", placeholder: "0", section: "Classification", span: "half" },
+  { name: "isActive", label: "Active record", parameter: "isActive", type: "checkbox", section: "Classification" },
+  { name: "contactPerson", label: "Contact person", parameter: "contactPerson", type: "text", placeholder: "e.g. Alex Morgan", section: "Contact", span: "half" },
+  { name: "contactRole", label: "Contact role", parameter: "contactRole", type: "text", placeholder: "e.g. Owner, Manager", section: "Contact", span: "half" },
   { name: "email", label: "Email", parameter: "email", type: "email", placeholder: "name@example.com", section: "Contact", span: "half" },
   { name: "phone", label: "Phone", parameter: "phone", type: "tel", placeholder: "(555) 010-2030", section: "Contact", span: "half" },
-  { name: "website", label: "Website", parameter: "website", type: "url", placeholder: "https://example.com", section: "Contact" },
-  { name: "startDate", label: "Start date", parameter: "startDate", type: "date", section: "Classification", span: "half" },
-  { name: "isActive", label: "Active record", parameter: "isActive", type: "checkbox", section: "Classification" },
+  { name: "mobile", label: "Mobile", parameter: "mobile", type: "tel", placeholder: "(555) 010-2031", section: "Contact", span: "half" },
+  { name: "website", label: "Website", parameter: "website", type: "url", placeholder: "https://example.com", section: "Contact", span: "half" },
+  { name: "streetAddress", label: "Street address", parameter: "streetAddress", type: "text", placeholder: "e.g. 120 Main Street", section: "Address" },
+  { name: "city", label: "City", parameter: "city", type: "text", section: "Address", span: "half" },
+  { name: "state", label: "State / province", parameter: "state", type: "text", section: "Address", span: "half" },
+  { name: "postalCode", label: "Postal code", parameter: "postalCode", type: "text", section: "Address", span: "half" },
+  { name: "country", label: "Country", parameter: "country", type: "text", placeholder: "e.g. United States", section: "Address", span: "half" },
+  { name: "taxId", label: "Tax ID", parameter: "taxId", type: "text", placeholder: "e.g. 47-1020304", section: "Billing", span: "half" },
+  { name: "paymentTerms", label: "Payment terms", parameter: "paymentTerms", type: "select", options: ["Due on receipt", "Net 15", "Net 30", "Net 60", "Prepaid"], section: "Billing", span: "half" },
+  { name: "creditLimit", label: "Credit limit (USD)", parameter: "creditLimit", type: "number", placeholder: "0", section: "Billing", span: "half" },
+  CREATED_BY_FORM_FIELD,
   { name: "detail", label: "Detail", parameter: "detail", type: "textarea", rows: 4, placeholder: "Everything else worth keeping with this record…", section: "Notes" },
+  { name: "internalNotes", label: "Internal notes", parameter: "internalNotes", type: "textarea", rows: 3, placeholder: "Notes the team keeps with this record…", section: "Notes" },
 ];
 
 const TRANSACTION_FIELDS: ScreenFormField[] = [
@@ -264,9 +1079,17 @@ const TRANSACTION_FIELDS: ScreenFormField[] = [
   { name: "dateLabel", label: "Date", parameter: "dateLabel", type: "text", placeholder: "e.g. Entry 01 · Jan 5", section: "Basics", span: "half" },
   { name: "amount", label: "Amount", parameter: "amount", type: "text", placeholder: "0.00", section: "Basics", span: "half" },
   { name: "status", label: "Status", parameter: "status", type: "select", options: ["Pending", "Posted", "Cleared", "Sample"], section: "Basics", span: "half" },
+  { name: "reference", label: "Reference", parameter: "reference", type: "text", placeholder: "e.g. INV-2091", section: "Basics", span: "half" },
+  { name: "dueDate", label: "Due date", parameter: "dueDate", type: "date", section: "Basics", span: "half" },
+  { name: "quantity", label: "Quantity", parameter: "quantity", type: "number", placeholder: "1", section: "Amounts", span: "half" },
+  { name: "unitPrice", label: "Unit price", parameter: "unitPrice", type: "number", placeholder: "0.00", section: "Amounts", span: "half" },
+  { name: "taxAmount", label: "Tax amount", parameter: "taxAmount", type: "number", placeholder: "0.00", section: "Amounts", span: "half" },
+  { name: "discount", label: "Discount", parameter: "discount", type: "number", placeholder: "0.00", section: "Amounts", span: "half" },
   { name: "category", label: "Category", parameter: "category", type: "select", options: ["Income", "Expense", "Adjustment", "Transfer", "Other"], section: "Classification", span: "half" },
   { name: "paymentMethod", label: "Payment method", parameter: "paymentMethod", type: "select", options: ["Card", "Cash", "Bank transfer", "Check", "Other"], section: "Classification", span: "half" },
+  { name: "account", label: "Account", parameter: "account", type: "select", options: ["Operating", "Savings", "Payroll", "Petty cash", "Other"], section: "Classification", span: "half" },
   { name: "isRecurring", label: "Recurring transaction", parameter: "isRecurring", type: "checkbox", section: "Classification" },
+  CREATED_BY_FORM_FIELD,
   { name: "detail", label: "Detail", parameter: "detail", type: "textarea", rows: 3, section: "Notes" },
 ];
 
@@ -275,6 +1098,24 @@ const ACTIVITY_FIELDS: ScreenFormField[] = [
   { name: "timeLabel", label: "When", parameter: "timeLabel", type: "text", placeholder: "e.g. Today · 9:00 AM", section: "Basics", span: "half" },
   { name: "category", label: "Category", parameter: "category", type: "select", options: ["Update", "Milestone", "Alert", "Note"], section: "Basics", span: "half" },
   { name: "priority", label: "Priority", parameter: "priority", type: "radio", options: ["Low", "Normal", "High"], section: "Basics" },
+  { name: "owner", label: "Owner", parameter: "owner", type: "text", placeholder: "Who owns the follow-up", section: "Follow-up", span: "half" },
+  { name: "dueDate", label: "Follow-up date", parameter: "dueDate", type: "date", section: "Follow-up", span: "half" },
+  { name: "durationMinutes", label: "Duration (minutes)", parameter: "durationMinutes", type: "number", placeholder: "0", section: "Follow-up", span: "half" },
+  { name: "location", label: "Location", parameter: "location", type: "text", placeholder: "Where it happened", section: "Follow-up", span: "half" },
+  { name: "isFlagged", label: "Flagged for review", parameter: "isFlagged", type: "checkbox", section: "Follow-up" },
+  CREATED_BY_FORM_FIELD,
+  { name: "detail", label: "Detail", parameter: "detail", type: "textarea", rows: 3, section: "Notes" },
+];
+
+const LINKED_FIELDS: ScreenFormField[] = [
+  { name: "label", label: "Label", parameter: "label", type: "text", required: true, section: "Basics", span: "half" },
+  { name: "linkType", label: "Link type", parameter: "linkType", type: "select", options: ["Contact", "Address", "Tag", "File", "Member", "Other"], section: "Basics", span: "half" },
+  { name: "contactName", label: "Contact name", parameter: "contactName", type: "text", section: "Contact", span: "half" },
+  { name: "contactEmail", label: "Contact email", parameter: "contactEmail", type: "email", placeholder: "name@example.com", section: "Contact", span: "half" },
+  { name: "contactPhone", label: "Contact phone", parameter: "contactPhone", type: "tel", placeholder: "(555) 010-2030", section: "Contact", span: "half" },
+  { name: "sortOrder", label: "Sort order", parameter: "sortOrder", type: "number", placeholder: "0", section: "Basics", span: "half" },
+  { name: "isPrimary", label: "Primary link", parameter: "isPrimary", type: "checkbox", section: "Basics" },
+  CREATED_BY_FORM_FIELD,
   { name: "detail", label: "Detail", parameter: "detail", type: "textarea", rows: 3, section: "Notes" },
 ];
 
@@ -293,67 +1134,77 @@ export const SCREEN_FORMS: ScreenForm[] = [
   },
   {
     screen: "MasterForm",
-    description: "The master record edit form — the full profile: basics, classification, contact, and notes sections. Saving calls Edit; the dashboard then refreshes every related view. Fields beyond the record's own columns (category, contact, dates) are stored with the record's detail, so a form can grow new fields without a table change.",
+    description: "The master record edit form — the full profile: basics, classification, contact, address, billing, and notes sections. Saving calls Edit; the dashboard then refreshes every related view. Fields beyond the record's own columns (category, contact, dates) are stored with the record's detail, so a form can grow new fields without a table change. Its Search panel is generated from the same fields: type in any of them to find records, load one to modify it, or delete it — search, add, modify, and delete all live in this one form.",
     action: "Edit",
     route: "GET /MasterRecords/Edit/{id} → POST /MasterRecords/Edit/{id}",
+    formClass: "mvc-form mvc-form-master form-horizontal",
+    searchPanel: true,
     fields: MASTER_FIELDS,
   },
   {
     screen: "CreateMasterForm",
-    description: "The add-master-record form. An agent fills it field by field against this declaration and posts one structured Create submit on “save”.",
+    description: "The add-master-record form. An agent fills it field by field against this declaration and posts one structured Create submit on “save”. Its Search panel (generated from the same fields) finds existing records first, so a duplicate is spotted before adding.",
     action: "Create",
     route: "GET /MasterRecords/Create → POST /MasterRecords/Create",
+    formClass: "mvc-form mvc-form-master form-horizontal",
+    searchPanel: true,
     fields: MASTER_FIELDS,
   },
   {
     screen: "CreateLinkedForm",
-    description: "The add-linked-record form. The master field names the master record the new record goes under.",
+    description: "The add-linked-record form. The master field names the master record the new record goes under. Its Search panel is generated from the same fields.",
     action: "Create",
     route: "GET /LinkedRecords/Create → POST /LinkedRecords/Create",
+    formClass: "mvc-form mvc-form-linked",
+    searchPanel: true,
     fields: [
       { name: "master", label: "Master record", parameter: "masterId", type: "text", section: "Basics" },
-      { name: "label", label: "Label", parameter: "label", type: "text", required: true, section: "Basics", span: "half" },
-      { name: "linkType", label: "Link type", parameter: "linkType", type: "select", options: ["Contact", "Address", "Tag", "File", "Member", "Other"], section: "Basics", span: "half" },
-      { name: "detail", label: "Detail", parameter: "detail", type: "textarea", rows: 3, section: "Notes" },
+      ...LINKED_FIELDS,
     ],
   },
   {
     screen: "CreateTransactionForm",
-    description: "The add-transaction form in the transactions panel, with category, payment method, and a recurring toggle alongside the ledger fields.",
+    description: "The add-transaction form in the transactions panel, with category, payment method, and a recurring toggle alongside the ledger fields. Its Search panel is generated from the same fields.",
     action: "Create",
     route: "GET /Transactions/Create → POST /Transactions/Create",
+    formClass: "mvc-form mvc-form-transaction",
+    searchPanel: true,
     fields: TRANSACTION_FIELDS,
   },
   {
     screen: "CreateActivityForm",
-    description: "The add-activity-entry form in the activity panel.",
+    description: "The add-activity-entry form in the activity panel. Its Search panel is generated from the same fields.",
     action: "Create",
     route: "GET /Activity/Create → POST /Activity/Create",
+    formClass: "mvc-form mvc-form-activity",
+    searchPanel: true,
     fields: ACTIVITY_FIELDS,
   },
   {
     screen: "LinkedForm",
-    description: "The linked record edit form.",
+    description: "The linked record edit form, with its generated Search panel: find a linked record by any of its fields, load it to modify, or delete it.",
     action: "Edit",
     route: "GET /LinkedRecords/Edit/{id} → POST /LinkedRecords/Edit/{id}",
-    fields: [
-      { name: "label", label: "Label", parameter: "label", type: "text", required: true, section: "Basics", span: "half" },
-      { name: "linkType", label: "Link type", parameter: "linkType", type: "select", options: ["Contact", "Address", "Tag", "File", "Member", "Other"], section: "Basics", span: "half" },
-      { name: "detail", label: "Detail", parameter: "detail", type: "textarea", rows: 3, section: "Notes" },
-    ],
+    formClass: "mvc-form mvc-form-linked",
+    searchPanel: true,
+    fields: LINKED_FIELDS,
   },
   {
     screen: "TransactionForm",
-    description: "The transaction edit form.",
+    description: "The transaction edit form, with its generated Search panel.",
     action: "Edit",
     route: "GET /Transactions/Edit/{id} → POST /Transactions/Edit/{id}",
+    formClass: "mvc-form mvc-form-transaction",
+    searchPanel: true,
     fields: TRANSACTION_FIELDS,
   },
   {
     screen: "ActivityForm",
-    description: "The activity entry edit form.",
+    description: "The activity entry edit form, with its generated Search panel.",
     action: "Edit",
     route: "GET /Activity/Edit/{id} → POST /Activity/Edit/{id}",
+    formClass: "mvc-form mvc-form-activity",
+    searchPanel: true,
     fields: ACTIVITY_FIELDS,
   },
   {
@@ -362,6 +1213,7 @@ export const SCREEN_FORMS: ScreenForm[] = [
       "The example form — a showcase of every field type and feature the portal's declared-form system supports, there to try out the interface: grouped sections, two-column rows, required markers, help text, dropdowns, radio pills, toggles, date and number pickers, and a live summary of what was entered. It renders locally and posts nothing; adding a field to any real form is the same declaration this form is built from. It also carries a small form builder: name a field, pick its type, and it joins the form so you can try that too.",
     action: "Preview",
     route: "PREVIEW /MasterRecords/Example (renders locally — no POST)",
+    formClass: "mvc-form mvc-form-example form-horizontal",
     fields: [
       { name: "fullName", label: "Full name", parameter: "fullName", type: "text", required: true, placeholder: "e.g. Alex Morgan", section: "Basics", span: "half" },
       { name: "businessName", label: "Business / organization", parameter: "businessName", type: "text", placeholder: "e.g. Morgan Bakery LLC", section: "Basics", span: "half" },
@@ -376,6 +1228,17 @@ export const SCREEN_FORMS: ScreenForm[] = [
       { name: "budget", label: "Budget (USD)", parameter: "budget", type: "number", placeholder: "0", helpText: "Numbers only — the control is a number picker.", section: "Classification", span: "half" },
       { name: "emailUpdates", label: "Email me updates about this record", parameter: "emailUpdates", type: "checkbox", section: "Preferences" },
       { name: "isPublic", label: "Visible to the whole team", parameter: "isPublic", type: "checkbox", section: "Preferences" },
+      { name: "contactPerson", label: "Contact person", parameter: "contactPerson", type: "text", placeholder: "e.g. Alex Morgan", section: "Contact", span: "half" },
+      { name: "mobile", label: "Mobile", parameter: "mobile", type: "tel", placeholder: "(555) 010-2031", section: "Contact", span: "half" },
+      { name: "streetAddress", label: "Street address", parameter: "streetAddress", type: "text", placeholder: "e.g. 120 Main Street", section: "Address" },
+      { name: "city", label: "City", parameter: "city", type: "text", section: "Address", span: "half" },
+      { name: "state", label: "State / province", parameter: "state", type: "text", section: "Address", span: "half" },
+      { name: "postalCode", label: "Postal code", parameter: "postalCode", type: "text", section: "Address", span: "half" },
+      { name: "country", label: "Country", parameter: "country", type: "text", section: "Address", span: "half" },
+      { name: "region", label: "Region", parameter: "region", type: "select", options: ["North", "South", "East", "West", "Central", "Online"], section: "Classification", span: "half" },
+      { name: "reviewDate", label: "Next review date", parameter: "reviewDate", type: "date", section: "Classification", span: "half" },
+      { name: "annualValue", label: "Annual value (USD)", parameter: "annualValue", type: "number", placeholder: "0", section: "Classification", span: "half" },
+      { name: "referenceCode", label: "Reference code", parameter: "referenceCode", type: "text", placeholder: "e.g. CLI-1001", section: "Basics", span: "half" },
       { name: "notes", label: "Notes", parameter: "notes", type: "textarea", rows: 4, placeholder: "Anything else worth keeping with this record…", section: "Notes" },
     ],
   },
@@ -396,8 +1259,9 @@ export const dashboardController = {
     serviceBase?: string;
     colorScheme?: "indigo" | "teal" | "amber" | "rose" | "slate";
     background?: "light" | "dark" | "system";
-    layoutMode?: "docked" | "stacked" | "overlap";
+    layoutMode?: "docked" | "stacked" | "desktop" | "overlap";
     entityClickTarget?: "form" | "layout";
+  openViewsInPanels?: boolean;
     dataTreeOpen?: boolean;
     dataTreeState?: { maximized: boolean; openSections: string[]; openMasters: number[] | null };
     maximizedPanelId?: string;
@@ -408,7 +1272,7 @@ export const dashboardController = {
         open: boolean;
         minimized: boolean;
         summary: boolean;
-        screens: { key: string; kind: "panel" | "record" | "query" | "tree" | "form"; panelId?: string; recordKind?: "master" | "linked" | "transaction" | "activity"; recordId?: number; title: string; query?: { entity: "master" | "linked" | "transaction" | "activity"; text: string; field: string }; form?: { action: "create" | "edit"; entity: "master" | "linked" | "transaction" | "activity" | "example" } }[];
+        screens: { key: string; kind: "panel" | "record" | "query" | "tree" | "form" | "settings"; panelId?: string; recordKind?: "master" | "linked" | "transaction" | "activity"; recordId?: number; title: string; query?: { entity: "master" | "linked" | "transaction" | "activity"; text: string; field: string }; form?: { action: "create" | "edit"; entity: "master" | "linked" | "transaction" | "activity" | "example" } }[];
         activeKey: string;
         arrangement: "tabbed" | "docked" | "stacked";
         zoom: number;
@@ -426,8 +1290,21 @@ export const dashboardController = {
       users: { username: string; role: string }[];
     };
     layoutFilter?: string;
+    entityFormUrls?: Record<string, { url: string; open: "panel" | "window"; printUrl?: string }>;
+    relationships?: RelationshipMapping[];
+    ownershipConfig?: OwnershipConfig;
+    savedViews?: SavedView[];
   }) => api.saveLayout(args),
   applyTemplate: (args: { builtinKey: string | null; customId: number | null }) => api.applyTemplate(args),
+  applyRoleTemplate: (args: { role: string }) => api.applyRoleTemplate(args),
+  importProfile: (args: { profile: LayoutProfile }) => api.importProfile(args),
+  getFeed: (args: { topic: string; force?: boolean }) => api.getFeed({ topic: args.topic, force: args.force ?? false }),
+  // The generic table endpoint — the table-only entity path. The
+  // client sends only the entity, a declared field name, and query
+  // text; the server resolves the table (and any configured SQL)
+  // from its own copy of the contract's master list.
+  queryEntityTable: (args: { entity: "master" | "linked" | "transaction" | "activity"; field?: string; text?: string; createdDaysAgo?: number; limit?: number; view?: string; purpose?: "lookup" | "graph" }) =>
+    api.queryEntityTable({ entity: args.entity, field: args.field ?? "", text: args.text ?? "", createdDaysAgo: args.createdDaysAgo ?? -1, limit: args.limit ?? 100, view: args.view ?? "", purpose: args.purpose ?? "lookup" }),
   unloadTemplate: () => api.unloadTemplate({}),
   seedDemoData: () => api.seedDemoData({}),
   setDeployment: (args: { mode: "demo" | "login"; loginUser?: string; loginPass?: string }) => api.setDeployment(args),
@@ -475,6 +1352,47 @@ const matches = (query: string, ...fields: (string | number)[]) => {
   if (!q) return true;
   return fields.some((f) => String(f).toLowerCase().includes(q) || String(f) === q);
 };
+
+/** A hit's record's ownership-field value, read from the loaded
+ * data (core columns first, then the detail's "Label: value"
+ * lines — the declaredFieldValue rule). */
+function hitOwnershipValue(data: DashboardData, kind: RecordKind, id: number, field: string): string {
+  switch (kind) {
+    case "master": {
+      const m = data.masterRecords.find((x) => x.id === id);
+      return m ? declaredFieldValue(kind, { name: m.name, meta: m.meta, detail: m.detail }, m.detail, field) : "";
+    }
+    case "linked": {
+      for (const m of data.masterRecords) {
+        const l = m.linked.find((x) => x.id === id);
+        if (l) return declaredFieldValue(kind, { label: l.label, detail: l.detail, masterId: String(m.id) }, l.detail, field);
+      }
+      return "";
+    }
+    case "transaction": {
+      const t = data.transactions.find((x) => x.id === id);
+      return t ? declaredFieldValue(kind, { label: t.label, dateLabel: t.dateLabel, amount: t.amount, status: t.status, detail: t.detail }, t.detail, field) : "";
+    }
+    case "activity": {
+      const a = data.activity.find((x) => x.id === id);
+      return a ? declaredFieldValue(kind, { text: a.text, timeLabel: a.timeLabel, detail: a.detail }, a.detail, field) : "";
+    }
+  }
+}
+
+/** Apply the caller's ownership default to lookup hits: a
+ * non-supervisor caller (the context the host passes) sees only
+ * the records whose ownership field names them — plus records
+ * with no creator recorded. Supervisors see everything. This is
+ * the one filter every query path (Lookup, field Lookup,
+ * created-date Lookup — hence the Query window, query panels,
+ * and Ask) runs through. */
+export function applyOwnershipToHits(data: DashboardData, kind: RecordKind, hits: LookupHit[], caller: CallerContext): LookupHit[] {
+  if (caller.supervisor) return hits;
+  const field = ownershipFieldFor(kind, data.ownershipConfig);
+  if (!field) return hits;
+  return hits.filter((h) => ownershipPasses(hitOwnershipValue(data, kind, h.id, field), caller));
+}
 
 export const entityController = {
   /**
@@ -530,20 +1448,27 @@ export const entityController = {
   },
 
   /** Generic lookup — search any entity by name/label/text or key (#id). */
-  lookup(data: DashboardData, kind: RecordKind, query: string): LookupHit[] {
+  lookup(data: DashboardData, kind: RecordKind, query: string, caller: CallerContext): LookupHit[] {
+    return applyOwnershipToHits(data, kind, this.lookupUnfiltered(data, kind, query), caller);
+  },
+
+  /** The lookup itself, before the caller's ownership default is
+   * applied. Internal: query callers use `lookup`, which takes the
+   * caller context the host passes. */
+  lookupUnfiltered(data: DashboardData, kind: RecordKind, query: string): LookupHit[] {
     switch (kind) {
       case "master":
         return data.masterRecords
-          .filter((m) => matches(query, m.name, m.meta, m.id))
+          .filter((m) => matches(query, m.name, m.meta, m.detail, m.id))
           .map((m) => ({ kind, id: m.id, title: m.name, subtitle: m.meta, badge: `${m.linked.length} linked` }));
       case "linked":
         return data.masterRecords
           .flatMap((m) => m.linked.map((l) => ({ master: m, linked: l })))
-          .filter((x) => matches(query, x.linked.label, x.linked.id, x.master.name))
+          .filter((x) => matches(query, x.linked.label, x.linked.detail, x.linked.id, x.master.name))
           .map((x) => ({ kind, id: x.linked.id, title: x.linked.label, subtitle: `under ${x.master.name}`, badge: "" }));
       case "transaction":
         return data.transactions
-          .filter((t) => matches(query, t.label, t.status, t.dateLabel, t.id))
+          .filter((t) => matches(query, t.label, t.status, t.dateLabel, t.amount, t.detail, t.id))
           .map((t) => ({
             kind,
             id: t.id,
@@ -553,7 +1478,7 @@ export const entityController = {
           }));
       case "activity":
         return data.activity
-          .filter((a) => matches(query, a.text, a.timeLabel, a.id))
+          .filter((a) => matches(query, a.text, a.timeLabel, a.detail, a.id))
           .map((a) => ({ kind, id: a.id, title: a.text, subtitle: a.timeLabel, badge: "" }));
     }
   },
@@ -565,22 +1490,34 @@ export const entityController = {
    * same action, parameters set from the request; the view re-renders
    * with the matches.
    */
-  lookupField(data: DashboardData, kind: RecordKind, field: string, query: string): LookupHit[] {
+  lookupField(data: DashboardData, kind: RecordKind, field: string, query: string, caller: CallerContext): LookupHit[] {
+    return applyOwnershipToHits(data, kind, this.lookupFieldUnfiltered(data, kind, field, query), caller);
+  },
+
+  /** The field lookup itself, before the caller's ownership default. */
+  lookupFieldUnfiltered(data: DashboardData, kind: RecordKind, field: string, query: string): LookupHit[] {
+    // A declared field's value: the record's own column when it has
+    // one, otherwise the "Label: value" line the form folded into its
+    // detail — so EVERY declared field is searchable, not just names.
+    const fv = (k: RecordKind, core: Record<string, string>, detail: string): string => {
+      if (core[field] !== undefined) return core[field];
+      const label = SERVICE_MODEL.find((s) => s.kind === k)?.fields.find((f) => f.name === field)?.label ?? "";
+      for (const line of (detail ?? "").split("\n")) if (label && line.startsWith(`${label}: `)) return line.slice(label.length + 2);
+      return "";
+    };
     switch (kind) {
       case "master":
         return data.masterRecords
-          .filter((m) => matches(query, field === "meta" ? m.meta : field === "detail" ? m.detail : m.name))
+          .filter((m) => matches(query, fv("master", { name: m.name, meta: m.meta, detail: m.detail }, m.detail)))
           .map((m) => ({ kind, id: m.id, title: m.name, subtitle: m.meta, badge: `${m.linked.length} linked` }));
       case "linked":
         return data.masterRecords
           .flatMap((m) => m.linked.map((l) => ({ master: m, linked: l })))
-          .filter((x) => matches(query, field === "detail" ? x.linked.detail : x.linked.label))
+          .filter((x) => matches(query, fv("linked", { label: x.linked.label, detail: x.linked.detail }, x.linked.detail)))
           .map((x) => ({ kind, id: x.linked.id, title: x.linked.label, subtitle: `under ${x.master.name}`, badge: "" }));
       case "transaction":
         return data.transactions
-          .filter((t) =>
-            matches(query, field === "status" ? t.status : field === "amount" ? t.amount : field === "dateLabel" ? t.dateLabel : field === "detail" ? t.detail : t.label),
-          )
+          .filter((t) => matches(query, fv("transaction", { label: t.label, dateLabel: t.dateLabel, amount: t.amount, status: t.status, detail: t.detail }, t.detail)))
           .map((t) => ({
             kind,
             id: t.id,
@@ -590,7 +1527,7 @@ export const entityController = {
           }));
       case "activity":
         return data.activity
-          .filter((a) => matches(query, field === "timeLabel" ? a.timeLabel : field === "detail" ? a.detail : a.text))
+          .filter((a) => matches(query, fv("activity", { text: a.text, timeLabel: a.timeLabel, detail: a.detail }, a.detail)))
           .map((a) => ({ kind, id: a.id, title: a.text, subtitle: a.timeLabel, badge: "" }));
     }
   },
@@ -605,7 +1542,12 @@ export const entityController = {
    * of their own in the contract, so for them the condition applies to
    * the master record they belong to.
    */
-  lookupCreated(data: DashboardData, kind: RecordKind, daysAgo: number, now: Date = new Date()): LookupHit[] {
+  lookupCreated(data: DashboardData, kind: RecordKind, daysAgo: number, caller: CallerContext, now: Date = new Date()): LookupHit[] {
+    return applyOwnershipToHits(data, kind, this.lookupCreatedUnfiltered(data, kind, daysAgo, now), caller);
+  },
+
+  /** The created-date lookup itself, before the caller's ownership default. */
+  lookupCreatedUnfiltered(data: DashboardData, kind: RecordKind, daysAgo: number, now: Date = new Date()): LookupHit[] {
     const target = new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo);
     const onDay = (iso: string) => {
       const d = new Date(iso);
@@ -631,3 +1573,311 @@ export const entityController = {
     }
   },
 };
+
+// ------------------------------------------------------------ Ask surface
+// The Ask panel's command surface as pure functions — the exact
+// recognizers and rules the panel runs, factored out of the view so
+// they are testable and so a host implementing its own Ask surface
+// gets identical behavior:
+//
+// - Field navigation against an open form ("go to next line",
+//   "add this text …") — the spoken entry commands that work a form
+//   opened in a panel field by field.
+// - The form walkthrough: name each field, dictate each value,
+//   skip / save / stop — the step machine below decides each step.
+// - Field filling by name ("set <field> to <value>", "type … in the
+//   next text box", "make … selected"), resolved against the form's
+//   DECLARED fields (name or label), never against the DOM.
+// - Save through validation: a form saves through its own submit;
+//   the required-field rule the submit enforces is
+//   `missingRequiredFields` — a save with a required field empty
+//   does not post, and the missing labels are what the user hears.
+// - Tabular options: a query's results are offered as a list (the
+//   table) or a chart; `parseResultView` reads which one was asked
+//   for.
+// - The voice surface: dictation (an icon-only microphone button —
+//   no "Mic" word — writing into the prompt) and spoken replies
+//   (the speaker toggle). Both are feature-detected browser APIs;
+//   typing always works.
+
+/** A declared form field, as the Ask surface needs it. */
+export interface AskFormField {
+  name: string;
+  label: string;
+  required?: boolean;
+  type?: string;
+}
+
+/** Spoken field navigation on the open form. */
+export type AskFieldNavigation = { kind: "next" } | { kind: "append"; text: string };
+
+/**
+ * "go to next line" / "next" advances to the next field of the open
+ * form; "add this text: …" / "add … to the field" appends dictated
+ * text to the current field. Anything else is not field navigation.
+ */
+export function parseFieldNavigation(text: string): AskFieldNavigation | null {
+  const q = text.trim();
+  if (/^(go to )?(the )?next (line|field|one)[.!]?$/i.test(q) || /^next[.!]?$/i.test(q)) return { kind: "next" };
+  const m = q.match(/^(?:add|append)(?: this)? text[:\s]+(.+)$/i) ?? q.match(/^add (.+) to (?:the )?(?:field|line)[.!]?$/i);
+  if (m?.[1]) return { kind: "append", text: m[1].trim() };
+  return null;
+}
+
+export function isWalkthroughStart(text: string): boolean {
+  const q = text.trim();
+  return /^(walk me through|walk through|guide me through)( the| this)? form[.!]?$/i.test(q) || /^form walkthrough[.!]?$/i.test(q);
+}
+
+export function isWalkthroughStop(text: string): boolean {
+  return /^(stop|cancel|end)( walkthrough)?[.!]?$/i.test(text.trim());
+}
+
+export function isWalkthroughSave(text: string): boolean {
+  return /^(save|done|finish)( the form| it| now)?[.!]?$/i.test(text.trim());
+}
+
+export function isWalkthroughSkip(text: string): boolean {
+  return /^(skip|next|pass|next (line|field)|go to (the )?next (line|field))[.!]?$/i.test(text.trim());
+}
+
+/** "set <field> to <value>" — the field is resolved by findFieldIndex. */
+export function matchSetField(text: string): { field: string; value: string } | null {
+  const m = text.trim().match(/^set (?:the )?(.+?) to (.+)$/i);
+  return m?.[1] && m[2] ? { field: m[1].trim(), value: m[2].trim() } : null;
+}
+
+/** "type <value> in the next text box" — fills the next empty field. */
+export function matchTypeInNextBox(text: string): string | null {
+  const m = text.trim().match(/^type (.+?) in(?:to)? (?:the )?next(?: text)? ?box[.!]?$/i);
+  return m?.[1]?.trim() ?? null;
+}
+
+/** "make <option> selected" — picks an option of the form's select field. */
+export function matchMakeSelected(text: string): string | null {
+  const m = text.trim().match(/^make (.+?) selected[.!]?$/i);
+  return m?.[1]?.trim() ?? null;
+}
+
+/**
+ * Resolve a spoken field name against the declared fields: exact
+ * field name, exact label (a trailing "(…)" note ignored), or a
+ * label containing the spoken words. Returns -1 when nothing
+ * matches — the panel then names the form's fields back.
+ */
+export function findFieldIndex(fields: { name: string; label: string }[], spoken: string): number {
+  const s = spoken
+    .toLowerCase()
+    .replace(/\s*(field|text ?box|box)$/, "")
+    .trim();
+  return fields.findIndex(
+    (f) => f.name.toLowerCase() === s || f.label.toLowerCase().replace(/\s*\(.*\)$/, "") === s || f.label.toLowerCase().includes(s),
+  );
+}
+
+/** The labels of required fields with no value yet — what blocks a save. */
+export function missingRequiredFields(fields: AskFormField[], values: Record<string, string>): string[] {
+  return fields.filter((f) => f.required && !(values[f.name] ?? "").trim()).map((f) => f.label);
+}
+
+/** Save-through-validation: the form's own submit posts only when
+ * every required field carries a value. */
+export function validateBeforeSave(fields: AskFormField[], values: Record<string, string>): { ok: boolean; missing: string[] } {
+  const missing = missingRequiredFields(fields, values);
+  return { ok: missing.length === 0, missing };
+}
+
+export type WalkthroughAction = "set" | "skip" | "save" | "stop";
+
+/**
+ * One step of the voice walkthrough. Any input that is not a
+ * walkthrough command IS the current field's value ("set"); "skip"
+ * advances without setting; "save" / "stop" end the walkthrough
+ * (save posts through the form's own submit, stop leaves the
+ * values in the form unsaved). `finished` is true when the step
+ * moved past the last field.
+ */
+export function walkthroughStep(fieldCount: number, index: number, input: string): { action: WalkthroughAction; nextIndex: number; finished: boolean } {
+  if (isWalkthroughStop(input)) return { action: "stop", nextIndex: index, finished: true };
+  if (isWalkthroughSave(input)) return { action: "save", nextIndex: index, finished: true };
+  const nextIndex = index + 1;
+  if (isWalkthroughSkip(input)) return { action: "skip", nextIndex, finished: nextIndex >= fieldCount };
+  return { action: "set", nextIndex, finished: nextIndex >= fieldCount };
+}
+
+/** Which presentation of a query's results was asked for: the list
+ * (the table) or the chart. Null when the text doesn't say. */
+export function parseResultView(text: string): "list" | "chart" | null {
+  const q = text.trim().toLowerCase();
+  if (q === "table" || q === "list" || /(as a|in a|show( it| that| them)? as a?) (table|list)\b/.test(q)) return "list";
+  if (q === "chart" || q === "graph" || /(as a|in a|show( it| that| them)? as a?) (chart|graph)\b/.test(q)) return "chart";
+  return null;
+}
+
+/**
+ * The Ask panel's voice surface, declared so hosts and tests can
+ * rely on it: dictation is an ICON-ONLY microphone button (there is
+ * no "Mic" word on it) whose words land in the prompt box; the
+ * speaker toggle reads each reply aloud. Both are feature-detected
+ * — where the browser has no speech recognition, or the microphone
+ * is blocked, the panel says so and typing still works.
+ */
+export const ASK_VOICE_SURFACE = [
+  {
+    id: "dictation",
+    control: "microphone button",
+    iconOnly: true,
+    label: "Dictate with the microphone",
+    engine: "SpeechRecognition (feature-detected)",
+    behavior: "Dictated words (interim and final) land in the prompt box; Send treats them exactly like typed text.",
+  },
+  {
+    id: "spoken-replies",
+    control: "speaker toggle",
+    iconOnly: false,
+    label: "Speak replies aloud",
+    engine: "speechSynthesis",
+    behavior: "While on, each new reply is spoken as it arrives; turning it off cancels speech. A per-answer Speak button stays available either way.",
+  },
+] as const;
+
+// ------------------------------------------------------------
+// The Ask guardrail: query-only by default, supervisor override.
+//
+// Ask answers the queries the configuration specifies — the
+// declared entity queries behind the master data view, plus the
+// Ask-only queries declared below. It does NOT create, change, or
+// delete anything: no new records, no renames, no field edits, no
+// form filling or saving, no deletes. The one exception is
+// supervisor mode: a supervisor sets the library flag
+// (DASHBOARD_BEHAVIOR.supervisor, flag name "supervisorMode") in
+// this library's config, and only then do the update commands
+// work. The classifier below recognizes exactly the update
+// commands the interpreter itself offers, so the gate and the
+// interpreter can never drift apart silently — a command the
+// classifier misses is still just a command the interpreter
+// would have run, and the tests pin the pairs together.
+
+/** Classify a text as an Ask UPDATE command, returning a short
+ * label of what it would do, or null when it is a query /
+ * navigation / anything else. Pure and shared: the panel gates on
+ * this before the interpreter runs. */
+export function parseAskUpdateIntent(text: string): string | null {
+  const q = text.trim();
+  if (!q) return null;
+  if (isWalkthroughStart(q)) return "walk through a form";
+  const nav = parseFieldNavigation(q);
+  if (nav?.kind === "append") return "add text to a form field";
+  if (nav?.kind === "next") return "fill in a form field by field";
+  if (/^delete\s+(master|linked|transaction|activity)\s+/i.test(q)) return "delete a record";
+  if (/^rename\s+.+\s+to\s+/i.test(q)) return "rename a record";
+  if (/^set\s+status\s+of\s+/i.test(q)) return "change a record's status";
+  if (/^set\s+amount\s+of\s+/i.test(q)) return "change a record's amount";
+  if (
+    /^(?:start|begin|open)(?:\s+a)?\s+new\s+(master|linked|transaction|activity)(?:\s+record|\s+entry)?\s+form/i.test(q) ||
+    /^new\s+(master|linked|transaction|activity)\s+form/i.test(q) ||
+    /^(?:start|begin)(?:\s+a)?\s+new\s+form/i.test(q)
+  )
+    return "start a new record form";
+  if (/^add\s+(?:a\s+)?master(?:\s+record)?[:\s]+/i.test(q)) return "add a record";
+  if (/^add\s+linked\s+/i.test(q)) return "add a record";
+  if (/^add\s+(?:a\s+)?transaction[:\s]+/i.test(q)) return "add a record";
+  if (/^add\s+(?:an\s+)?activity(?:\s+entry)?[:\s]+/i.test(q)) return "add a record";
+  if (/^(?:apply|load|use)(?: the)? \w+ role template$/i.test(q) || /^role template (?:for (?:the )?)?\w+$/i.test(q)) return "apply a role template (it creates sample records)";
+  if (matchSetField(q)) return "set a form field";
+  if (matchTypeInNextBox(q) != null) return "type into a form field";
+  if (matchMakeSelected(q) != null) return "select a form field value";
+  if (isWalkthroughSave(q) || /^save\b/i.test(q)) return "save";
+  return null;
+}
+
+/** The refusal Ask gives an update command while the supervisor
+ * flag is off. It names what Ask CAN do (the specified queries)
+ * and the exact flag a supervisor sets to enable updates. */
+export function askQueryOnlyRefusal(intent: string): string {
+  return (
+    `I can't ${intent} — Ask is query-only in this dashboard. Ask answers the queries the configuration specifies: lookups and counts over the declared entities (the ones behind the master data view) and the Ask-only queries declared in the library config. ` +
+    `Creating, changing, or deleting records — and filling or saving forms through Ask — is enabled only in supervisor mode, when a supervisor sets the “supervisorMode” flag in the library's internal config (DASHBOARD_BEHAVIOR.supervisor). It isn't set here. ` +
+    `You can still make that change by hand in the record's own form; Ask will gladly look anything up for you.`
+  );
+}
+
+// ------------------------------------------------------------
+// Ask-only queries: query results declared in the library's query
+// configuration that Ask can answer but that do NOT appear in the
+// master data list and get no panel — for users who cannot or do
+// not want to add a panel. Each entry is answered through the
+// same declared Lookup machinery (here: the created-date
+// condition over the entity's declared createdAt field). New
+// prompts from the prompt log (below) are folded in by adding
+// entries here — that is how the query set grows: configuration,
+// reviewed by a supervisor, never improvised at runtime. Later
+// this list can be read from a shared table behind the same
+// shape, exactly like the SQL entity config.
+
+export type AskEntityKind = "master" | "linked" | "transaction" | "activity";
+
+export interface AskOnlyQuery {
+  key: string;
+  label: string;
+  /** Phrases (lowercase) that ask for this query. */
+  phrases: string[];
+  kind: AskEntityKind;
+  /** The created-date condition, in days ago (0 = today). */
+  createdDaysAgo: number;
+}
+
+export const ASK_ONLY_QUERIES: AskOnlyQuery[] = [
+  {
+    key: "activity-last-7-days",
+    label: "Activity in the last 7 days",
+    phrases: ["activity in the last seven days", "activity in the last 7 days", "activity this week", "recent activity entries"],
+    kind: "activity",
+    createdDaysAgo: 7,
+  },
+  {
+    key: "transactions-created-today",
+    label: "Transactions created today",
+    phrases: ["transactions created today", "transactions from today", "todays transactions", "today's transactions"],
+    kind: "transaction",
+    createdDaysAgo: 0,
+  },
+];
+
+/** Find the Ask-only query a text is asking for, if any. */
+export function matchAskOnlyQuery(text: string): AskOnlyQuery | null {
+  const t = text.toLowerCase();
+  return ASK_ONLY_QUERIES.find((q) => q.phrases.some((p) => t.includes(p))) ?? null;
+}
+
+// ------------------------------------------------------------
+// The prompt log: prompts Ask could not answer from the
+// specified queries, kept so a supervisor can fold them into
+// the query configuration (a declared field/query, or an
+// Ask-only query above). For now the log lives with the
+// library's own configuration — the library cannot create a
+// table in a host — so the app keeps the running log in the
+// shared Ask session and shows it in the Ask panel; entries are
+// meant to be copied into the config at review time. The shape
+// is the contract a future table-backed log keeps.
+
+export interface AskPromptCandidate {
+  prompt: string;
+  /** Why it was logged (e.g. "no answer in the specified queries"). */
+  reason: string;
+  /** ISO timestamp of the (latest) time it was asked. */
+  at: string;
+}
+
+export const ASK_PROMPT_LOG_LIMIT = 50;
+
+/** Append a candidate prompt to the log: trimmed, de-duplicated
+ * by normalized text (a repeat updates the timestamp), capped
+ * at ASK_PROMPT_LOG_LIMIT with the oldest dropped. Pure. */
+export function appendPromptCandidate(log: AskPromptCandidate[], prompt: string, reason: string, atIso: string): AskPromptCandidate[] {
+  const text = prompt.trim();
+  if (!text) return log;
+  const norm = text.toLowerCase();
+  const rest = log.filter((e) => e.prompt.trim().toLowerCase() !== norm);
+  return [...rest, { prompt: text, reason, at: atIso }].slice(-ASK_PROMPT_LOG_LIMIT);
+}

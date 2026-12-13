@@ -162,4 +162,66 @@
     backdrop-filter: blur(3px);
     -webkit-backdrop-filter: blur(3px);
   }
+
+  /* MVC form classes — each declared form carries the CSS classes of
+     its MVC view in the contract (formClass, e.g. "mvc-form
+     mvc-form-master form-horizontal"), and the panel renders the form
+     with exactly those classes, so a host stylesheet loaded with the
+     panel styles the form here as it does in the view. These rules are
+     this template's own stand-in for that host stylesheet: the form's
+     field sections and its generated search panel scroll inside the
+     panel with a thin scrollbar, however many fields the form
+     declares. */
+  .mvc-form-fields,
+  .mvc-search-panel [role="group"] {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+  .mvc-form-fields::-webkit-scrollbar,
+  .mvc-search-panel [role="group"]::-webkit-scrollbar {
+    width: 6px;
+  }
+  .mvc-form-fields::-webkit-scrollbar-thumb,
+  .mvc-search-panel [role="group"]::-webkit-scrollbar-thumb {
+    background: var(--border);
+    border-radius: 3px;
+  }
+}
+
+/* Print: a report or a record page prints as the content alone —
+   white page, black text, no chrome. The banner, menu bar, Data Tree
+   dock, Ask launcher/panel, taskbar, sheets, and floating panel
+   controls are screen furniture and never print; panels avoid
+   breaking across pages where the browser can manage it. */
+@media print {
+  :root {
+    --bg: #ffffff;
+    --surface: #ffffff;
+    --surface-alt: #ffffff;
+    --text: #000000;
+    --dim: #333333;
+    --border: #999999;
+  }
+  body {
+    background: #ffffff !important;
+  }
+  header,
+  nav,
+  aside,
+  [role="dialog"],
+  .window-backdrop {
+    display: none !important;
+  }
+  main {
+    padding: 0 !important;
+  }
+  article,
+  section {
+    break-inside: avoid;
+    box-shadow: none !important;
+  }
+  a {
+    color: #000000;
+    text-decoration: none;
+  }
 }

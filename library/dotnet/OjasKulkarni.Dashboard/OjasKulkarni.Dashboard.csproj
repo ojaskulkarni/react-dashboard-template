@@ -17,9 +17,23 @@
     <TargetFramework>net8.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>0.1.0</Version>
+    <Version>0.3.2</Version>
     <Authors>Ojas Kulkarni</Authors>
     <Description>Dashboard library source for MVC hosts: entity/dashboard controller contract, declared form metadata, and the Ask-panel (agentic interface) bridge. Included in the host project and builds with it. Pair with the @ojaskulkarni/dashboard-ui JS package.</Description>
+  </PropertyGroup>
+
+  <!--
+    Compile-time: this project is contract + declared metadata only,
+    and it builds inside the HOST's solution on every host build. The
+    .NET SDK analyzers are switched off for this project so a host
+    build doesn't pay analyzer cost for it on every compile; they
+    only ever produce diagnostics, so the emitted code is unchanged.
+    Delete these two lines if you want analyzer warnings for the
+    library project itself.
+  -->
+  <PropertyGroup>
+    <RunAnalyzersDuringBuild>false</RunAnalyzersDuringBuild>
+    <RunAnalyzersDuringLiveAnalysis>false</RunAnalyzersDuringLiveAnalysis>
   </PropertyGroup>
 
   <ItemGroup>

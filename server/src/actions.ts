@@ -8,7 +8,7 @@
 // as rows in `custom_templates`.
 
 import { defineAction, z, type ActionsModule, type Ctx } from "@hatch/space-sdk";
-import { asc, eq } from "drizzle-orm";
+import { asc, eq, sql } from "drizzle-orm";
 import { privileged } from "@space/privileged";
 import * as schema from "./schema";
 
@@ -51,6 +51,16 @@ const querySpecSchema = z.object({
   createdDaysAgo: z.number().int().min(0).max(3650).nullable().default(null),
   view: z.enum(["list", "chart"]).default("list"),
   group: z.string().max(80).default(""),
+  sqlView: z.string().max(40).default(""),
+  // The related entity this query pulls in through a relationship
+  // mapping ("" = none) — set when a supervisor's saved view that
+  // uses a relationship is opened or promoted to a panel.
+  related: z.string().max(40).default(""),
+  // The name of the saved view this panel was promoted from
+  // ("" = not promoted from a saved view). The view itself stays in
+  // the configuration data (dashboard_state.saved_views); the panel
+  // only remembers its name.
+  savedView: z.string().max(80).default(""),
 });
 
 export const panelSchema = z.object({
@@ -69,6 +79,8 @@ export const panelSchema = z.object({
     "clock",
     "list",
     "query",
+    "feed",
+    "itinerary",
   ]),
   title: z.string().min(1).max(80),
   body: z.string().max(800).default(""),
@@ -90,6 +102,52 @@ export const panelSchema = z.object({
   entries: z.array(entrySchema).max(30).default([]),
   // Only for type "query": the declared query this result panel runs.
   querySpec: querySpecSchema.nullable().default(null),
+  // Only for type "feed": the live-feed topic configured for the
+  // panel (in Settings / the panel editor) — e.g. "ODA food safety".
+  // The panel shows real items fetched from the web for this topic.
+  feedTopic: z.string().max(120).default(""),
+  // Persisted panel-mode settings, restored on reload like the rest
+  // of the panel: the Search (lookup) mode's field + text, and the
+  // Graph mode's group-by field + chart style.
+  lookupField: z.string().max(60).default(""),
+  lookupText: z.string().max(120).default(""),
+  graphField: z.string().max(60).default(""),
+  graphStyle: z.enum(["pie", "bars"]).default("pie"),
+  // For a SQL-configured entity: the KEY of the config view picked
+  // for this panel — a selection only; the SQL itself lives in the
+  // separate entity/SQL config, never in the dashboard settings.
+  sqlView: z.string().max(40).default(""),
+  // How this panel's rows render when it shows a grid: "list" — the
+  // regular list built into the dashboard; "kendo" — the third-party
+  // Telerik Kendo grid, when the host has registered a Kendo renderer
+  // (the library's grid seam). When Kendo is requested but not
+  // available, the panel falls back to the regular list and says so.
+  gridEngine: z.enum(["list", "kendo"]).default("list"),
+  // The supervisor's per-panel ownership scope, chosen from the
+  // panel's own dropdown: "" = the default for the caller (a
+  // supervisor sees all users' data; a non-supervisor sees their
+  // own), "all" = all users explicitly, or a username = show that
+  // user's ownership scope in this panel. Only a supervisor caller
+  // gets the dropdown; the stored value is inert for anyone else.
+  ownerScope: z.string().max(60).default(""),
+  // Overlap-desktop geometry for the panel itself: in the Overlap
+  // layout the dashboard's own panels float as windows on the desktop
+  // (position, size, stacking order), and — like every other layout
+  // state — this is stored in the layout JSON and restored exactly as
+  // left when the app is reopened. The defaults (24,24 / z 1) mean
+  // "not placed yet": the client cascades unplaced panels by index.
+  // The panel's mode: how an entity-bound panel presents its entity.
+  // "view" — the MVC view itself, loaded from the controller action;
+  // "lookup" — a Lookup over the entity's declared fields; "graph" —
+  // grouped statistics over the entity's fields. The list is
+  // extensible: a new mode is a new enum value plus a renderer.
+  // Stored with the layout like everything else.
+  mode: z.enum(["view", "lookup", "graph", "search"]).default("view"),
+  posX: z.number().min(-200).max(4000).default(24),
+  posY: z.number().min(-100).max(4000).default(24),
+  winWidth: z.number().min(280).max(2400).default(560),
+  winHeight: z.number().min(200).max(2000).default(360),
+  z: z.number().int().min(0).max(9999).default(1),
 });
 export type Panel = z.infer<typeof panelSchema>;
 
@@ -114,6 +172,20 @@ function p(partial: Partial<Panel> & Pick<Panel, "id" | "type" | "title">): Pane
     segments: [],
     entries: [],
     querySpec: null,
+    feedTopic: "",
+    lookupField: "",
+    lookupText: "",
+    graphField: "",
+    graphStyle: "pie" as const,
+    sqlView: "",
+    gridEngine: "list" as const,
+    ownerScope: "",
+    mode: "view",
+    posX: 24,
+    posY: 24,
+    winWidth: 560,
+    winHeight: 360,
+    z: 1,
     ...partial,
   };
 }
@@ -202,7 +274,7 @@ export type ColorScheme = z.infer<typeof colorSchemeSchema>;
 const backgroundSchema = z.enum(["light", "dark", "system"]);
 export type Background = z.infer<typeof backgroundSchema>;
 
-const layoutModeSchema = z.enum(["docked", "stacked", "overlap"]);
+const layoutModeSchema = z.enum(["docked", "stacked", "desktop", "overlap"]);
 export type LayoutMode = z.infer<typeof layoutModeSchema>;
 
 const entityClickTargetSchema = z.enum(["form", "layout"]);
@@ -237,7 +309,7 @@ function parseTreeState(json: string): DataTreeState {
 // view, the Query view, or the Data Tree view.
 const workspaceScreenSchema = z.object({
   key: z.string().min(1).max(80),
-  kind: z.enum(["panel", "record", "query", "tree", "form"]),
+  kind: z.enum(["panel", "record", "query", "tree", "form", "settings"]),
   panelId: z.string().max(64).optional(),
   recordKind: z.enum(["master", "linked", "transaction", "activity"]).optional(),
   recordId: z.number().int().optional(),
@@ -281,6 +353,12 @@ const workspaceWindowSchema = z.object({
   summary: z.boolean(),
   screens: z.array(workspaceScreenSchema).max(12),
   activeKey: z.string().max(80),
+  // Per-panel navigation history (the screens themselves): navigating
+  // to another view closes the current one and pushes it here, and
+  // Back pops it back open — Back navigates WITHIN the same
+  // panel/window and never leaves it. Defaults keep windows saved
+  // before this field existed valid.
+  history: z.array(workspaceScreenSchema).max(25).default([]),
   arrangement: z.enum(["tabbed", "docked", "stacked"]),
   zoom: z.number().min(0.5).max(1.5),
   // Overlap (free-floating desktop) geometry — used when the layout
@@ -297,7 +375,7 @@ const workspaceWindowSchema = z.object({
   z: z.number().int().min(0).max(9999).default(1),
 });
 const workspaceStateSchema = z.object({
-  windows: z.array(workspaceWindowSchema).max(6),
+  windows: z.array(workspaceWindowSchema).max(24),
   maximizedWindowId: z.string().max(40),
 });
 export type WorkspaceState = z.infer<typeof workspaceStateSchema>;
@@ -352,6 +430,91 @@ function parseEntityGroups(json: string): EntityGroups {
   }
 }
 
+// ------------------------------------------------- query configuration
+// The query configuration data — relationship mappings, the
+// per-entity filter configuration, and saved views — stored with the
+// dashboard state (its own columns, separate from the layout JSON),
+// managed in Settings → Relationships & filters, and exportable /
+// importable between users as one JSON file. Supervisor queries and
+// the metadata views are built from these mappings.
+
+const entityKindSchema = z.enum(["master", "linked", "transaction", "activity"]);
+
+const relationshipMappingSchema = z.object({
+  id: z.string().min(1).max(40),
+  from: entityKindSchema,
+  to: entityKindSchema,
+  // The field on the TO entity that points back at the FROM entity
+  // (the foreign key, e.g. linked.masterId).
+  via: z.string().min(1).max(60),
+  description: z.string().max(200).default(""),
+});
+export type RelationshipMapping = z.infer<typeof relationshipMappingSchema>;
+
+// The contract's declared default mappings — what a copy uses until
+// its own mappings are saved in Settings. Mirrors RELATIONSHIPS in
+// the client contract / the library.
+const RELATIONSHIP_DEFAULTS: RelationshipMapping[] = [
+  { id: "rel-master-linked", from: "master", to: "linked", via: "masterId", description: "A master record owns its linked records." },
+  { id: "rel-master-transaction", from: "master", to: "transaction", via: "masterId", description: "Transactions may belong to a master record (nullable — unassigned transactions exist)." },
+];
+function parseRelationships(json: string): RelationshipMapping[] {
+  if (!json || !json.trim()) return RELATIONSHIP_DEFAULTS;
+  try {
+    const parsed = z.array(relationshipMappingSchema).max(40).safeParse(JSON.parse(json));
+    return parsed.success ? parsed.data : RELATIONSHIP_DEFAULTS;
+  } catch {
+    return RELATIONSHIP_DEFAULTS;
+  }
+}
+
+// Per-entity filter configuration: entity kind → the field the
+// entity's ownership (created-by) filter uses. A kind absent from
+// the record uses the contract default (the created-by field); a
+// kind mapped to "" has NO ownership filter. Managed in Settings →
+// Relationships & filters; adjustable or removable per entity.
+const ownershipConfigSchema = z.record(z.string().max(40), z.object({ field: z.string().max(60) }));
+export type OwnershipConfig = z.infer<typeof ownershipConfigSchema>;
+function parseOwnershipConfig(json: string): OwnershipConfig {
+  try {
+    const parsed = ownershipConfigSchema.safeParse(JSON.parse(json || "{}"));
+    return parsed.success ? parsed.data : {};
+  } catch {
+    return {};
+  }
+}
+
+// A saved view: a named query a supervisor wrote — through the
+// relationship mappings where it pulls in a related entity — stored
+// in the configuration data. It is NOT a panel: it opens as a view
+// when needed, and a supervisor may promote it to a permanent panel
+// (the panel then carries the query spec plus this view's name).
+const savedViewSchema = z.object({
+  id: z.string().min(1).max(40),
+  name: z.string().min(1).max(80),
+  // The username of the supervisor who saved the view — provenance
+  // that travels with the view when it is exported and imported by
+  // another user.
+  owner: z.string().max(60).default(""),
+  entity: entityKindSchema,
+  // The related entity pulled in through a relationship mapping
+  // ("" = the query stands on its own entity).
+  related: z.string().max(40).default(""),
+  field: z.string().max(40).default(""),
+  text: z.string().max(120).default(""),
+  createdDaysAgo: z.number().int().min(0).max(3650).nullable().default(null),
+  sqlView: z.string().max(40).default(""),
+});
+export type SavedView = z.infer<typeof savedViewSchema>;
+function parseSavedViews(json: string): SavedView[] {
+  try {
+    const parsed = z.array(savedViewSchema).max(60).safeParse(JSON.parse(json || "[]"));
+    return parsed.success ? parsed.data : [];
+  } catch {
+    return [];
+  }
+}
+
 interface BuiltinTemplate {
   key: string;
   name: string;
@@ -363,17 +526,43 @@ interface BuiltinTemplate {
 
 const BUILTIN_TEMPLATES: BuiltinTemplate[] = [
   {
+    // The start layout — the main dashboard: the Data Tree docked on
+    // the left as a thin menu (the dock is part of the dashboard, not
+    // a panel), and the desktop on the right holding the panels. The
+    // Query View is a default panel of its own on the desktop,
+    // present from the start like the Data Tree dock; both can be
+    // hidden and reopened from the View menu. It is the fallback
+    // template, so a fresh copy and a reset land here.
+    key: "desktop-start",
+    name: "Desktop — Start",
+    description:
+      "The main dashboard: the Data Tree docked on the left as a thin menu, the desktop on the right, and the Query View panel on the desktop by default. Open a record in the Data Tree and its form opens on the desktop; hide the Data Tree or the Query View and reopen either from the View menu.",
+    panelCount: 1,
+    colorScheme: "indigo",
+    panels: [
+      p({
+        id: "ds-query",
+        type: "query",
+        title: "Query View",
+        span: 2,
+        accent: "teal",
+        body: "The Query View — a panel of its own on the desktop. Search any declared table here and open records from the results; their forms open on the desktop.",
+        querySpec: { entity: "master", text: "", field: "", createdDaysAgo: null, view: "list" as const, group: "", sqlView: "", related: "", savedView: "" },
+      }),
+    ],
+  },
+  {
     key: "desktop-overview",
     name: "Desktop Overview",
     description:
-      "Four big sections for a desktop screen: master data with its linked records on top, transaction / subsidiary detail at bottom-left, and a pie breakdown plus activity log down the right side.",
+      "The base layout: four panels in four boxes on the desktop — master data top-left, the breakdown top-right, transaction / subsidiary detail bottom-left, and the activity log bottom-right.",
     panelCount: 4,
     colorScheme: "indigo",
     panels: [
-      masterPanel("ov-master"),
-      piePanel("ov-pie"),
-      transactionsPanel("ov-transactions"),
-      activityPanel("ov-activity"),
+      { ...masterPanel("ov-master"), span: 1 },
+      { ...piePanel("ov-pie"), span: 1 },
+      { ...transactionsPanel("ov-transactions"), span: 1 },
+      { ...activityPanel("ov-activity"), span: 1 },
     ],
   },
   {
@@ -434,6 +623,80 @@ const BUILTIN_TEMPLATES: BuiltinTemplate[] = [
   },
 ];
 
+// ------------------------------------------------- role templates
+// Roles are defined per user (Settings → Groups & roles carries the
+// user → role table). Each role has a mapping to the tables and forms
+// its users most commonly use — that mapping PRIORITIZES: it puts the
+// common tables and forms first and creates the role's sample
+// entities. It never restricts: by default every table, form, and
+// view is accessible and customizable in the panel and the Settings
+// layout, whatever the role. A role template bundles that mapping
+// with a starting layout; applying one loads the layout AND creates
+// the role's sample entities (idempotently — existing rows by name
+// are left untouched).
+interface RoleTemplate {
+  role: string;
+  name: string;
+  description: string;
+  commonEntities: string[];
+  templateKey: string;
+  sampleMasters: { name: string; meta: string; detail: string; linked: { label: string; detail: string }[] }[];
+}
+
+const ROLE_TEMPLATES: RoleTemplate[] = [
+  {
+    role: "Admin",
+    name: "Admin — full board",
+    description:
+      "Everything up front: master data, charts, transactions, and activity. Common tables for an admin: all of them — the mapping lists them first, nothing is held back.",
+    commonEntities: ["master", "linked", "transactions", "activity"],
+    templateKey: "full-board",
+    sampleMasters: [
+      {
+        name: "Admin workspace — sample",
+        meta: "Role sample · Admin",
+        detail: "Created by the Admin role template so the role's common tables and forms can be tried right away.",
+        linked: [
+          { label: "Sample linked record", detail: "A linked record under the Admin sample master." },
+          { label: "Sample checklist", detail: "Second linked record for the Admin sample." },
+        ],
+      },
+    ],
+  },
+  {
+    role: "Manager",
+    name: "Manager — overview",
+    description:
+      "The overview layout: master data with linked records, transactions, and the activity log. A manager's common tables come first; every other table and form stays available.",
+    commonEntities: ["master", "transactions", "activity"],
+    templateKey: "desktop-overview",
+    sampleMasters: [
+      {
+        name: "Manager workspace — sample",
+        meta: "Role sample · Manager",
+        detail: "Created by the Manager role template so the role's common tables and forms can be tried right away.",
+        linked: [{ label: "Sample team record", detail: "A linked record under the Manager sample master." }],
+      },
+    ],
+  },
+  {
+    role: "Viewer",
+    name: "Viewer — compact pair",
+    description:
+      "The compact pair: master data and the activity log. A viewer's common tables come first; every other table and form stays available and customizable.",
+    commonEntities: ["master", "activity"],
+    templateKey: "compact-pair",
+    sampleMasters: [
+      {
+        name: "Viewer workspace — sample",
+        meta: "Role sample · Viewer",
+        detail: "Created by the Viewer role template so the role's common tables and forms can be tried right away.",
+        linked: [{ label: "Sample reference", detail: "A linked record under the Viewer sample master." }],
+      },
+    ],
+  },
+];
+
 // ---------------------------------------------------------------- helpers
 
 type Db = ReturnType<Ctx["db"]>;
@@ -457,6 +720,7 @@ async function ensureState(ctx: Ctx) {
       colorScheme: fallback.colorScheme,
       layoutMode: "docked",
       entityClickTarget: "layout",
+      openViewsInPanels: true,
       dataTreeOpen: true,
       dataTreeState: JSON.stringify(DATA_TREE_STATE_DEFAULT),
       maximizedPanelId: "",
@@ -495,9 +759,11 @@ async function writeState(
     background: "light" | "dark" | "system";
     layoutMode: string;
     entityClickTarget: "form" | "layout";
+    openViewsInPanels: boolean;
     dataTreeOpen: boolean;
     dataTreeState: string;
     maximizedPanelId: string;
+    activePanelId: string;
     workspaceState: string;
     entityGroups: string;
     layoutFilter: string;
@@ -677,6 +943,17 @@ const demoDateFor = (label: string, fallbackDaysAgo: number): Date => {
   return new Date(Date.now() - fallbackDaysAgo * 86_400_000);
 };
 
+// Demo rows carry a creator — the "Created by" extended-profile line
+// folded into the record's detail, the same way every extended field
+// is stored — so the ownership (created-by) filter has real values to
+// bite on in the demo: about half the rows belong to "owner" (the
+// demo's default signed-in user) and the rest to two other demo
+// users. Rows seeded before this line existed simply have no creator
+// recorded, and the filter's rule keeps those visible to everyone.
+const DEMO_CREATORS = ["owner", "alex", "priya"];
+const demoCreator = (i: number, salt = 0): string => DEMO_CREATORS[(i + salt) % DEMO_CREATORS.length]!;
+const withCreator = (detail: string, creator: string): string => `${detail}\nCreated by: ${creator}`;
+
 // Inserts any demo rows that are missing (matched by name / label / text),
 // resolving transaction → master relationships by master name. Returns how
 // many rows were added. Used for the first-run seed and by the seedDemoData
@@ -691,7 +968,7 @@ async function insertMissingDemoData(ctx: Ctx): Promise<number> {
     if (masterId == null) {
       const [row] = await db
         .insert(schema.masterRecords)
-        .values({ name: m.name, meta: m.meta, detail: m.detail, createdAt: new Date(Date.now() - mi * 86_400_000) })
+        .values({ name: m.name, meta: m.meta, detail: withCreator(m.detail, demoCreator(mi)), createdAt: new Date(Date.now() - mi * 86_400_000) })
         .returning();
       if (!row) continue;
       masterId = row.id;
@@ -700,9 +977,9 @@ async function insertMissingDemoData(ctx: Ctx): Promise<number> {
     }
     const existingLinked = await db.select().from(schema.linkedRecords);
     const haveLabels = new Set(existingLinked.filter((l) => l.masterId === masterId).map((l) => l.label));
-    for (const l of m.linked) {
+    for (const [li, l] of m.linked.entries()) {
       if (haveLabels.has(l.label)) continue;
-      await db.insert(schema.linkedRecords).values({ masterId, label: l.label, detail: l.detail });
+      await db.insert(schema.linkedRecords).values({ masterId, label: l.label, detail: withCreator(l.detail, demoCreator(mi + li, 1)) });
       added += 1;
     }
   }
@@ -716,7 +993,7 @@ async function insertMissingDemoData(ctx: Ctx): Promise<number> {
       label: t.label,
       amount: t.amount,
       status: t.status,
-      detail: t.detail,
+      detail: withCreator(t.detail, demoCreator(ti, ti % 2)),
       createdAt: demoDateFor(t.dateLabel, ti + 1),
     });
     added += 1;
@@ -725,7 +1002,7 @@ async function insertMissingDemoData(ctx: Ctx): Promise<number> {
   const haveActTexts = new Set(existingActs.map((a) => a.text));
   for (const [ai, a] of DEMO_ACTIVITY.entries()) {
     if (haveActTexts.has(a.text)) continue;
-    await db.insert(schema.activityEntries).values({ timeLabel: a.timeLabel, text: a.text, detail: a.detail, createdAt: demoDateFor(a.timeLabel, ai + 1) });
+    await db.insert(schema.activityEntries).values({ timeLabel: a.timeLabel, text: a.text, detail: withCreator(a.detail, demoCreator(ai, 2)), createdAt: demoDateFor(a.timeLabel, ai + 1) });
     added += 1;
   }
   return added;
@@ -759,6 +1036,15 @@ const dashboardResponse = z.object({
     }),
   ),
   customTemplates: z.array(customTemplateSchema),
+  roleTemplates: z.array(
+    z.object({
+      role: z.string(),
+      name: z.string(),
+      description: z.string(),
+      commonEntities: z.array(z.string()),
+      sampleNames: z.array(z.string()),
+    }),
+  ),
   masterRecords: z.array(masterRecordSchema),
   transactions: z.array(transactionSchema),
   activity: z.array(activitySchema),
@@ -768,15 +1054,21 @@ const dashboardResponse = z.object({
   background: z.string(),
   layoutMode: z.string(),
   entityClickTarget: z.string(),
+  openViewsInPanels: z.boolean(),
   dataTreeOpen: z.boolean(),
   dataTreeState: dataTreeStateSchema,
   maximizedPanelId: z.string(),
+  activePanelId: z.string(),
   workspaceState: workspaceStateSchema,
   entityGroups: entityGroupsSchema,
   layoutFilter: z.string(),
   deploymentMode: z.string(),
   loginUser: z.string(),
   loginConfigured: z.boolean(),
+  entityFormUrls: z.record(z.string(), z.object({ url: z.string(), open: z.enum(["panel", "window"]), printUrl: z.string().optional() })),
+  relationships: z.array(relationshipMappingSchema),
+  ownershipConfig: ownershipConfigSchema,
+  savedViews: z.array(savedViewSchema),
 });
 
 type DashboardResponse = z.infer<typeof dashboardResponse>;
@@ -785,6 +1077,14 @@ async function loadDashboard(ctx: Ctx): Promise<DashboardResponse> {
   const db = ctx.db<typeof schema>();
   const state = await ensureState(ctx);
   await ensureRecordSeed(ctx);
+  // Legacy layouts saved by earlier versions: the old "master-preview"
+  // start (no panels, a preview concept that no longer exists) reads
+  // as today's Desktop — Start with its default Query View panel. The
+  // "overlap" layout mode is a real mode: panels and windows float on
+  // the desktop at their saved geometry, beside the docked Data Tree.
+  const legacyStart = state.activeTemplateKey === "master-preview";
+  const savedPanels = parsePanels(state.layoutJson);
+  const dashboardPanels = legacyStart && savedPanels.length === 0 ? BUILTIN_TEMPLATES[0]!.panels : savedPanels;
   const customs = await db
     .select()
     .from(schema.customTemplates)
@@ -806,9 +1106,9 @@ async function loadDashboard(ctx: Ctx): Promise<DashboardResponse> {
     .from(schema.activityEntries)
     .orderBy(asc(schema.activityEntries.id));
   return {
-    activeTemplateKey: state.activeTemplateKey,
-    activeTemplateName: state.activeTemplateName,
-    panels: parsePanels(state.layoutJson),
+    activeTemplateKey: legacyStart ? "desktop-start" : state.activeTemplateKey,
+    activeTemplateName: legacyStart ? "Desktop — Start" : state.activeTemplateName,
+    panels: dashboardPanels,
     density: state.density === "compact" ? "compact" : "comfortable",
     panelCount: state.panelCount,
     updatedAt: state.updatedAt.toISOString(),
@@ -820,6 +1120,13 @@ async function loadDashboard(ctx: Ctx): Promise<DashboardResponse> {
       panels: parsePanels(t.layoutJson),
       colorScheme: t.colorScheme,
       updated_at: t.updatedAt.toISOString(),
+    })),
+    roleTemplates: ROLE_TEMPLATES.map((r) => ({
+      role: r.role,
+      name: r.name,
+      description: r.description,
+      commonEntities: r.commonEntities,
+      sampleNames: r.sampleMasters.map((s) => s.name),
     })),
     masterRecords: masters.map((m) => ({
       id: m.id,
@@ -854,15 +1161,35 @@ async function loadDashboard(ctx: Ctx): Promise<DashboardResponse> {
     background: state.background,
     layoutMode: state.layoutMode,
     entityClickTarget: state.entityClickTarget === "form" ? "form" : "layout",
+    openViewsInPanels: state.openViewsInPanels,
     dataTreeOpen: state.dataTreeOpen,
     dataTreeState: parseTreeState(state.dataTreeState),
     maximizedPanelId: state.maximizedPanelId,
+    activePanelId: state.activePanelId,
     workspaceState: parseWorkspaceState(state.workspaceState),
     entityGroups: parseEntityGroups(state.entityGroups),
     layoutFilter: state.layoutFilter,
     deploymentMode: state.deploymentMode,
     loginUser: state.loginUser,
     loginConfigured: state.loginUser !== "" && state.loginPass !== "",
+    entityFormUrls: (() => {
+      try {
+        const parsed: unknown = JSON.parse(state.entityFormUrls || "{}");
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+        const out: Record<string, { url: string; open: "panel" | "window"; printUrl?: string }> = {};
+        for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+          if (v && typeof v === "object" && typeof (v as { url?: unknown }).url === "string") {
+            out[k] = { url: (v as { url: string }).url, open: (v as { open?: unknown }).open === "window" ? "window" : "panel", ...((v as { printUrl?: unknown }).printUrl ? { printUrl: String((v as { printUrl?: unknown }).printUrl) } : {}) };
+          }
+        }
+        return out;
+      } catch {
+        return {};
+      }
+    })(),
+    relationships: parseRelationships(state.relationships),
+    ownershipConfig: parseOwnershipConfig(state.ownershipConfig),
+    savedViews: parseSavedViews(state.savedViews),
   };
 }
 
@@ -883,6 +1210,196 @@ const librarySourceResponse = z.object({
 type LibrarySourceResponse = z.infer<typeof librarySourceResponse>;
 
 // ---------------------------------------------------------------- actions
+
+
+// ------------------------------------------------- generic table endpoint
+// The server-side mirror of the contract's master list of entities
+// (SERVICE_MODEL in the client contract / the library): each entity's
+// table, its declared fields (name + label), and its optional
+// configured SQL. The generic table endpoint (the queryEntityTable
+// action below) resolves the entity from THIS list only: the client
+// sends an entity kind, a field name, and query text — never a table
+// name and never SQL. A requested field is validated against the
+// entity's declared fields before anything runs.
+
+interface TableRow {
+  id: number;
+  title: string;
+  sub: string;
+  values: Record<string, string>;
+  createdMs: number | null;
+}
+
+interface EntityTableContract {
+  label: string;
+  tableName: string;
+  fields: { name: string; label: string }[];
+  sqlQuery?: SqlEntityConfig;
+}
+
+interface SqlEntityView {
+  key: string;
+  label: string;
+  sql?: string;
+}
+
+// The entity/SQL configuration — a JSON-shaped object kept SEPARATE
+// from the dashboard settings JSON (layout, panels, colors, user
+// settings never contain SQL). Today it lives in this master list;
+// later it can be read from a config table behind the same accessor
+// (sqlQueryFor) without the endpoint or the dashboard changing.
+interface SqlEntityConfig {
+  sql: string;
+  views?: SqlEntityView[];
+  printUrl?: string;
+  /** Graph mode's own query, when configured (see the client
+   * contract's SqlEntityConfig): the endpoint runs it for purpose
+   * "graph"; absent, Graph falls back to the base query. */
+  graph?: { sql: string; views?: SqlEntityView[] };
+}
+
+function sqlQueryFor(kind: "master" | "linked" | "transaction" | "activity"): SqlEntityConfig | undefined {
+  return ENTITY_TABLE_CONTRACT[kind].sqlQuery;
+}
+
+const F = (pairs: [string, string][]): { name: string; label: string }[] => pairs.map(([name, label]) => ({ name, label }));
+
+const ENTITY_TABLE_CONTRACT: Record<"master" | "linked" | "transaction" | "activity", EntityTableContract> = {
+  master: {
+    label: "Master records",
+    tableName: "master_records",
+    fields: F([["name", "Name (business name)"], ["meta", "Meta"], ["detail", "Detail"], ["category", "Category"], ["status", "Status"], ["priority", "Priority"], ["email", "Email"], ["phone", "Phone"], ["website", "Website"], ["startDate", "Start date"], ["referenceCode", "Reference code"], ["contactPerson", "Contact person"], ["city", "City"], ["state", "State / province"], ["region", "Region"], ["annualValue", "Annual value (USD)"], ["reviewDate", "Next review date"], ["createdBy", "Created by"], ["createdAt", "Created date"]]),
+  },
+  linked: {
+    label: "Linked records",
+    tableName: "linked_records",
+    fields: F([["label", "Label"], ["detail", "Detail"], ["masterId", "Master record"], ["linkType", "Link type"], ["contactName", "Contact name"], ["contactEmail", "Contact email"], ["contactPhone", "Contact phone"], ["createdBy", "Created by"]]),
+  },
+  transaction: {
+    label: "Transactions",
+    tableName: "transactions",
+    fields: F([["label", "Label"], ["dateLabel", "Date"], ["amount", "Amount"], ["status", "Status"], ["detail", "Detail"], ["category", "Category"], ["paymentMethod", "Payment method"], ["reference", "Reference"], ["account", "Account"], ["dueDate", "Due date"], ["createdBy", "Created by"], ["createdAt", "Created date"]]),
+  },
+  activity: {
+    label: "Activity entries",
+    tableName: "activity_entries",
+    fields: F([["text", "Text"], ["timeLabel", "When"], ["detail", "Detail"], ["category", "Category"], ["priority", "Priority"], ["owner", "Owner"], ["location", "Location"], ["dueDate", "Follow-up date"], ["createdBy", "Created by"], ["createdAt", "Created date"]]),
+    // The entity's configured SQL, from the same master list: a
+    // single SELECT the endpoint runs server-side, with :text and
+    // :limit bound as parameters.
+    sqlQuery: {
+      sql: "SELECT id AS id, text AS title, time_label AS sub, text AS \"text\", time_label AS \"timeLabel\", detail AS \"detail\", created_at AS \"createdAt\" FROM activity_entries WHERE (:text = '' OR text LIKE '%' || :text || '%' OR detail LIKE '%' || :text || '%') ORDER BY id LIMIT :limit",
+      views: [
+        { key: "all", label: "All entries" },
+        { key: "orders", label: "Orders & shipments", sql: "SELECT id AS id, text AS title, time_label AS sub, text AS \"text\", time_label AS \"timeLabel\", detail AS \"detail\", created_at AS \"createdAt\" FROM activity_entries WHERE (text LIKE '%order%' OR text LIKE '%shipment%' OR text LIKE '%invoice%' OR detail LIKE '%order%') AND (:text = '' OR text LIKE '%' || :text || '%' OR detail LIKE '%' || :text || '%') ORDER BY id LIMIT :limit" },
+      ],
+      printUrl: "/Activity/Print/{id}",
+      // Graph mode's own query: the same rows, newest first, with
+      // its own pair of views. Lookup/Query keep the base query
+      // above; only purpose "graph" runs this one.
+      graph: {
+        sql: "SELECT id AS id, text AS title, time_label AS sub, text AS \"text\", time_label AS \"timeLabel\", detail AS \"detail\", created_at AS \"createdAt\" FROM activity_entries WHERE (:text = '' OR text LIKE '%' || :text || '%' OR detail LIKE '%' || :text || '%') ORDER BY created_at DESC, id DESC LIMIT :limit",
+        views: [
+          { key: "all", label: "All entries, newest first" },
+          { key: "orders", label: "Orders & shipments, newest first", sql: "SELECT id AS id, text AS title, time_label AS sub, text AS \"text\", time_label AS \"timeLabel\", detail AS \"detail\", created_at AS \"createdAt\" FROM activity_entries WHERE (text LIKE '%order%' OR text LIKE '%shipment%' OR text LIKE '%invoice%' OR detail LIKE '%order%') AND (:text = '' OR text LIKE '%' || :text || '%' OR detail LIKE '%' || :text || '%') ORDER BY created_at DESC, id DESC LIMIT :limit" },
+        ],
+      },
+    },
+  },
+};
+
+// Extended-profile values live in a record's detail as "Label: value"
+// lines (the same rule the forms and the client Lookup use): parse
+// them back into the declared fields the core columns don't cover.
+function tableExtras(fields: { name: string; label: string }[], detail: string, into: Record<string, string>): void {
+  for (const line of (detail ?? "").split("\n")) {
+    const f = fields.find((x) => line.startsWith(`${x.label}: `));
+    if (f && into[f.name] === undefined) into[f.name] = line.slice(f.label.length + 2);
+  }
+}
+
+async function defaultTableRows(ctx: Ctx, kind: "master" | "linked" | "transaction" | "activity"): Promise<TableRow[]> {
+  const db = ctx.db<typeof schema>();
+  const entry = ENTITY_TABLE_CONTRACT[kind];
+  if (kind === "master") {
+    const ms = await db.select().from(schema.masterRecords).orderBy(asc(schema.masterRecords.id));
+    return ms.map((m) => {
+      const values: Record<string, string> = { name: m.name, meta: m.meta, detail: m.detail };
+      tableExtras(entry.fields, m.detail, values);
+      values.createdAt = m.createdAt.toISOString();
+      return { id: m.id, title: m.name, sub: m.meta, values, createdMs: m.createdAt.getTime() };
+    });
+  }
+  if (kind === "linked") {
+    const ms = await db.select().from(schema.masterRecords);
+    const byId = new Map(ms.map((m) => [m.id, m]));
+    const ls = await db.select().from(schema.linkedRecords).orderBy(asc(schema.linkedRecords.id));
+    return ls.map((l) => {
+      const master = byId.get(l.masterId);
+      const values: Record<string, string> = { label: l.label, detail: l.detail, masterId: String(l.masterId) };
+      tableExtras(entry.fields, l.detail, values);
+      return { id: l.id, title: l.label, sub: master ? `under ${master.name}` : "", values, createdMs: master ? master.createdAt.getTime() : null };
+    });
+  }
+  if (kind === "transaction") {
+    const ts = await db.select().from(schema.transactions).orderBy(asc(schema.transactions.id));
+    return ts.map((t) => {
+      const values: Record<string, string> = { label: t.label, dateLabel: t.dateLabel, amount: t.amount, status: t.status, detail: t.detail };
+      tableExtras(entry.fields, t.detail, values);
+      values.createdAt = t.createdAt.toISOString();
+      return { id: t.id, title: t.label, sub: t.dateLabel, values, createdMs: t.createdAt.getTime() };
+    });
+  }
+  const acts = await db.select().from(schema.activityEntries).orderBy(asc(schema.activityEntries.id));
+  return acts.map((a) => {
+    const values: Record<string, string> = { text: a.text, timeLabel: a.timeLabel, detail: a.detail };
+    tableExtras(entry.fields, a.detail, values);
+    values.createdAt = a.createdAt.toISOString();
+    return { id: a.id, title: a.text, sub: a.timeLabel, values, createdMs: a.createdAt.getTime() };
+  });
+}
+
+// Runs an entity's configured SQL (from the master list above). The
+// SQL is server-side configuration, never client input; it must be a
+// single SELECT, and its :text / :limit tokens are bound as
+// parameters — the query text itself is never interpolated.
+async function configuredSqlRows(ctx: Ctx, kind: "master" | "linked" | "transaction" | "activity", sqlText: string, text: string, limit: number): Promise<TableRow[]> {
+  const entry = ENTITY_TABLE_CONTRACT[kind];
+  const configured = sqlText;
+  if (!/^\s*select\b/i.test(configured) || /;/.test(configured.replace(/;\s*$/, "")) || /\b(insert|update|delete|drop|alter|create|replace|attach|detach|pragma|vacuum)\b/i.test(configured)) {
+    throw new Error(`The configured SQL for the ${entry.label} entity is not a single SELECT — the generic table endpoint only runs single SELECT statements from the server-side contract.`);
+  }
+  const db = ctx.db<typeof schema>();
+  const parts = configured.split(/:(text|limit)\b/);
+  let query = sql.raw(parts[0] ?? "");
+  for (let i = 1; i < parts.length; i += 2) {
+    const value = parts[i] === "limit" ? limit : text;
+    query = sql`${query}${value}${sql.raw(parts[i + 1] ?? "")}`;
+  }
+  const raw = (await db.all(query)) as unknown as Record<string, unknown>[];
+  return raw.map((r) => {
+    const createdRaw = r.createdAt;
+    const createdMs = typeof createdRaw === "number" ? createdRaw : createdRaw instanceof Date ? createdRaw.getTime() : typeof createdRaw === "string" ? (Number.isNaN(Date.parse(createdRaw)) ? null : Date.parse(createdRaw)) : null;
+    const values: Record<string, string> = {};
+    for (const f of entry.fields) {
+      const v = r[f.name];
+      if (v === undefined || v === null) continue;
+      values[f.name] = f.name === "createdAt" && createdMs != null ? new Date(createdMs).toISOString() : v instanceof Date ? v.toISOString() : String(v);
+    }
+    tableExtras(entry.fields, typeof r.detail === "string" ? r.detail : "", values);
+    return { id: Number(r.id ?? 0), title: String(r.title ?? ""), sub: String(r.sub ?? ""), values, createdMs };
+  });
+}
+
+const queryEntityTableResponse = z.object({
+  entity: z.enum(["master", "linked", "transaction", "activity"]),
+  table: z.string(),
+  source: z.literal("table"),
+  total: z.number(),
+  views: z.array(z.object({ key: z.string(), label: z.string() })).default([]),
+  activeView: z.string().default(""),
+  rows: z.array(z.object({ id: z.number(), title: z.string(), sub: z.string(), values: z.record(z.string(), z.string()) })),
+});
 
 export const Actions = {
   getDashboard: defineAction({
@@ -959,12 +1476,18 @@ export const Actions = {
       background: backgroundSchema.optional(),
       layoutMode: layoutModeSchema.optional(),
       entityClickTarget: entityClickTargetSchema.optional(),
+      openViewsInPanels: z.boolean().optional(),
       dataTreeOpen: z.boolean().optional(),
       dataTreeState: dataTreeStateSchema.optional(),
       maximizedPanelId: z.string().max(64).optional(),
+      activePanelId: z.string().max(64).optional(),
       workspaceState: workspaceStateSchema.optional(),
       entityGroups: entityGroupsSchema.optional(),
       layoutFilter: z.string().trim().max(120).optional(),
+      entityFormUrls: z.record(z.string().max(40), z.object({ url: z.string().trim().max(300), open: z.enum(["panel", "window"]), printUrl: z.string().trim().max(300).optional() })).optional(),
+      relationships: z.array(relationshipMappingSchema).max(40).optional(),
+      ownershipConfig: ownershipConfigSchema.optional(),
+      savedViews: z.array(savedViewSchema).max(60).optional(),
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args) {
@@ -978,12 +1501,18 @@ export const Actions = {
         ...(args.background !== undefined ? { background: args.background } : {}),
         ...(args.layoutMode !== undefined ? { layoutMode: args.layoutMode } : {}),
         ...(args.entityClickTarget !== undefined ? { entityClickTarget: args.entityClickTarget } : {}),
+        ...(args.openViewsInPanels !== undefined ? { openViewsInPanels: args.openViewsInPanels } : {}),
         ...(args.dataTreeOpen !== undefined ? { dataTreeOpen: args.dataTreeOpen } : {}),
         ...(args.dataTreeState !== undefined ? { dataTreeState: JSON.stringify(args.dataTreeState) } : {}),
         ...(args.maximizedPanelId !== undefined ? { maximizedPanelId: args.maximizedPanelId } : {}),
+        ...(args.activePanelId !== undefined ? { activePanelId: args.activePanelId } : {}),
         ...(args.workspaceState !== undefined ? { workspaceState: JSON.stringify(args.workspaceState) } : {}),
         ...(args.entityGroups !== undefined ? { entityGroups: JSON.stringify(args.entityGroups) } : {}),
         ...(args.layoutFilter !== undefined ? { layoutFilter: args.layoutFilter } : {}),
+        ...(args.entityFormUrls !== undefined ? { entityFormUrls: JSON.stringify(args.entityFormUrls) } : {}),
+        ...(args.relationships !== undefined ? { relationships: JSON.stringify(args.relationships) } : {}),
+        ...(args.ownershipConfig !== undefined ? { ownershipConfig: JSON.stringify(args.ownershipConfig) } : {}),
+        ...(args.savedViews !== undefined ? { savedViews: JSON.stringify(args.savedViews) } : {}),
         ...(args.markCustomized && state.activeTemplateKey !== "custom"
           ? {
               activeTemplateKey: "custom",
@@ -1031,6 +1560,253 @@ export const Actions = {
           colorScheme: t.colorScheme,
         });
       }
+      ctx.invalidateQueries();
+      return { ok: true as const };
+    },
+  }),
+
+  applyRoleTemplate: defineAction({
+    description:
+      "Applies a predefined role template: loads the role's starting layout and creates the role's sample entities (idempotently). The role's table/form mapping prioritizes its common tables and forms — it never restricts access to any table, form, or view.",
+    request: z.object({ role: z.string().min(1).max(40) }),
+    response: z.object({ ok: z.literal(true), created: z.number() }),
+    async handler(ctx, args) {
+      const rt = ROLE_TEMPLATES.find((r) => r.role.toLowerCase() === args.role.trim().toLowerCase());
+      if (!rt) throw new Error(`No predefined template for the role “${args.role}”.`);
+      const db = ctx.db<typeof schema>();
+      const existing = await db.select().from(schema.masterRecords);
+      const existingNames = new Set(existing.map((m) => m.name));
+      let created = 0;
+      for (const sample of rt.sampleMasters) {
+        if (existingNames.has(sample.name)) continue;
+        const [row] = await db
+          .insert(schema.masterRecords)
+          .values({ name: sample.name, meta: sample.meta, detail: sample.detail })
+          .returning();
+        if (!row) continue;
+        created += 1;
+        for (const l of sample.linked) {
+          await db.insert(schema.linkedRecords).values({ masterId: row.id, label: l.label, detail: l.detail });
+        }
+      }
+      const t = BUILTIN_TEMPLATES.find((b) => b.key === rt.templateKey) ?? BUILTIN_TEMPLATES[0]!;
+      await writeState(ctx, {
+        activeTemplateKey: `role-${rt.role.toLowerCase()}`,
+        activeTemplateName: rt.name,
+        layoutJson: JSON.stringify(t.panels),
+        panelCount: t.panelCount,
+        colorScheme: t.colorScheme,
+      });
+      ctx.invalidateQueries();
+      return { ok: true as const, created };
+    },
+  }),
+
+  getFeed: defineAction({
+    description:
+      "Returns the live feed for a topic: real items fetched from the web (web search, distilled to typed rows), cached per topic for an hour. Serves the cache when fresh; refreshes when stale or when forced. Never invents items — on failure it returns the stale cache labeled with its fetch time, or an honest empty result.",
+    request: z.object({
+      topic: z.string().trim().min(1).max(120),
+      force: z.boolean().default(false),
+    }),
+    response: z.object({
+      topic: z.string(),
+      items: z.array(
+        z.object({
+          title: z.string(),
+          url: z.string(),
+          source: z.string(),
+          publishedLabel: z.string(),
+        }),
+      ),
+      asOf: z.string(),
+      status: z.enum(["live", "empty", "error"]),
+      message: z.string(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const topic = args.topic;
+      const cached = await db
+        .select()
+        .from(schema.feedItems)
+        .where(eq(schema.feedItems.topic, topic))
+        .orderBy(asc(schema.feedItems.id));
+      const latestFetch = cached.reduce((max, r) => Math.max(max, r.fetchedAt.getTime()), 0);
+      const fresh = cached.length > 0 && Date.now() - latestFetch < 60 * 60 * 1000;
+      const serveCache = (status: "live" | "empty" | "error", message: string) => ({
+        topic,
+        items: cached.map((r) => ({ title: r.title, url: r.url, source: r.source, publishedLabel: r.publishedLabel })),
+        asOf: latestFetch ? new Date(latestFetch).toISOString() : "",
+        status,
+        message,
+      });
+      if (fresh && !args.force) return serveCache("live", "");
+      try {
+        const search = await ctx.tool.web_search(`Latest news and updates: ${topic}`);
+        const distilled = await ctx.inference.complete(
+          `Below is web search output about the topic "${topic}". Extract up to 8 real items from it. Use only items that actually appear in the search output; copy each item's URL exactly as it appears in the output — never construct, shorten, or guess a URL. For each item give its headline/title, the URL, the source/publication name, and a short published-date label as shown in the output (empty when none is shown).\n\n${JSON.stringify(search.content).slice(0, 24000)}`,
+          {
+            schema: z.object({
+              items: z.array(
+                z.object({
+                  title: z.string(),
+                  url: z.string(),
+                  source: z.string(),
+                  publishedLabel: z.string(),
+                }),
+              ),
+            }),
+          },
+        );
+        const items = distilled.items.filter((i) => i.title.trim().length > 0).slice(0, 8);
+        if (items.length === 0) {
+          return cached.length > 0 ? serveCache("live", "The latest search found nothing new — showing the last fetched items.") : serveCache("empty", "The web search returned no items for this topic yet.");
+        }
+        const now = new Date();
+        await db.delete(schema.feedItems).where(eq(schema.feedItems.topic, topic));
+        for (const i of items) {
+          await db.insert(schema.feedItems).values({
+            topic,
+            title: i.title.slice(0, 300),
+            url: i.url.slice(0, 1000),
+            source: i.source.slice(0, 120),
+            publishedLabel: i.publishedLabel.slice(0, 60),
+            fetchedAt: now,
+          });
+        }
+        return { topic, items, asOf: now.toISOString(), status: "live" as const, message: "" };
+      } catch {
+        return cached.length > 0
+          ? serveCache("live", "Couldn't refresh just now — showing the last fetched items.")
+          : serveCache("error", "The feed couldn't be fetched — check the topic and try Refresh.");
+      }
+    },
+  }),
+
+  queryEntityTable: defineAction({
+    description: "Generic table query for any contract-declared entity — the table-only entity path: resolves the entity from the contract's master list, validates the requested field against that entity's declared fields only, runs the entity's configured SQL (from the same master list) or its default table query server-side, and returns JSON rows for Lookup, Query, and Graph. The client sends only the entity, a declared field name, and query text — never a table name or SQL.",
+    request: z.object({
+      entity: z.enum(["master", "linked", "transaction", "activity"]),
+      field: z.string().max(60).default(""),
+      text: z.string().max(200).default(""),
+      createdDaysAgo: z.number().int().min(-1).max(3650).default(-1),
+      limit: z.number().int().min(1).max(200).default(100),
+      view: z.string().max(40).default(""),
+      // What the rows are FOR: "lookup" (Lookup / Search / Query) or
+      // "graph" (Graph mode). A SQL-configured entity may carry a
+      // graph-specific query in its config; purpose "graph" runs it
+      // when present and falls back to the base query when not.
+      purpose: z.enum(["lookup", "graph"]).default("lookup"),
+    }),
+    response: queryEntityTableResponse,
+    handler: async (ctx, args): Promise<z.infer<typeof queryEntityTableResponse>> => {
+      const entry = ENTITY_TABLE_CONTRACT[args.entity];
+      const field = args.field.trim();
+      if (field && !entry.fields.some((f) => f.name === field)) {
+        throw new Error(`"${field}" is not a declared field of the ${entry.label} entity — the generic table endpoint only queries fields declared in the contract.`);
+      }
+      // Resolve the SQL config (separate from the dashboard
+      // settings): the base SELECT, or the requested view's own
+      // predefined SELECT. A view key is validated against the
+      // config's declared views, exactly like the field check.
+      const cfg = sqlQueryFor(args.entity);
+      // Graph mode's own query when the config gives one; otherwise
+      // the entity's base query — for the SQL, the views, and the
+      // view validation alike.
+      const eff = args.purpose === "graph" && cfg?.graph ? cfg.graph : cfg;
+      const declaredViews = (eff?.views ?? []).map((v) => ({ key: v.key, label: v.label }));
+      let sqlText: string | undefined;
+      let activeView = "";
+      if (eff) {
+        const wanted = args.view.trim();
+        const chosen = wanted ? eff.views?.find((v) => v.key === wanted) : eff.views?.[0];
+        if (wanted && !chosen) {
+          throw new Error(`"${wanted}" is not a declared view of the ${entry.label} entity — the generic table endpoint only runs the views declared in the entity's SQL config.`);
+        }
+        activeView = chosen?.key ?? "";
+        sqlText = chosen?.sql ?? eff.sql;
+      }
+      let rows = sqlText ? await configuredSqlRows(ctx, args.entity, sqlText, args.text, args.limit) : await defaultTableRows(ctx, args.entity);
+      if (args.createdDaysAgo >= 0) {
+        const now = new Date();
+        const target = new Date(now.getFullYear(), now.getMonth(), now.getDate() - args.createdDaysAgo);
+        rows = rows.filter((r) => {
+          if (r.createdMs == null) return false;
+          const d = new Date(r.createdMs);
+          return d.getFullYear() === target.getFullYear() && d.getMonth() === target.getMonth() && d.getDate() === target.getDate();
+        });
+      }
+      if (!sqlText) {
+        const t = args.text.trim().toLowerCase();
+        if (t) {
+          rows = rows.filter((r) =>
+            field
+              ? (r.values[field] ?? "").toLowerCase().includes(t)
+              : r.title.toLowerCase().includes(t) || Object.values(r.values).some((v) => v.toLowerCase().includes(t)),
+          );
+        }
+      }
+      const total = rows.length;
+      return {
+        entity: args.entity,
+        table: entry.tableName,
+        source: "table" as const,
+        total,
+        views: declaredViews,
+        activeView,
+        rows: rows.slice(0, args.limit).map((r) => ({ id: r.id, title: r.title, sub: r.sub, values: r.values })),
+      };
+    },
+  }),
+
+  importProfile: defineAction({
+    description:
+      "Imports a layout profile (the JSON file another user exported): replaces the current layout and settings with the profile's — panels (with their modes), density, color scheme, background, layout mode, click target, data-tree state, workspace state, and entity groups. Validated against the same schemas as saveLayout.",
+    request: z.object({
+      profile: z.object({
+        version: z.number().int().min(1).max(99).default(1),
+        name: z.string().trim().max(80).default("Imported layout profile"),
+        panels: panelListSchema,
+        density: z.enum(["comfortable", "compact"]).default("comfortable"),
+        panelCount: z.number().int().min(1).max(6).default(4),
+        colorScheme: colorSchemeSchema.optional(),
+        background: backgroundSchema.optional(),
+        layoutMode: layoutModeSchema.optional(),
+        entityClickTarget: entityClickTargetSchema.optional(),
+        openViewsInPanels: z.boolean().optional(),
+        dataTreeOpen: z.boolean().optional(),
+        dataTreeState: dataTreeStateSchema.optional(),
+        workspaceState: workspaceStateSchema.optional(),
+        entityGroups: entityGroupsSchema.optional(),
+        layoutFilter: z.string().trim().max(120).optional(),
+        relationships: z.array(relationshipMappingSchema).max(40).optional(),
+        ownershipConfig: ownershipConfigSchema.optional(),
+        savedViews: z.array(savedViewSchema).max(60).optional(),
+      }),
+    }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args) {
+      const pr = args.profile;
+      await writeState(ctx, {
+        activeTemplateKey: "imported",
+        activeTemplateName: pr.name,
+        layoutJson: JSON.stringify(pr.panels),
+        density: pr.density,
+        panelCount: pr.panelCount,
+        ...(pr.colorScheme !== undefined ? { colorScheme: pr.colorScheme } : {}),
+        ...(pr.background !== undefined ? { background: pr.background } : {}),
+        ...(pr.layoutMode !== undefined ? { layoutMode: pr.layoutMode } : {}),
+        ...(pr.entityClickTarget !== undefined ? { entityClickTarget: pr.entityClickTarget } : {}),
+        ...(pr.openViewsInPanels !== undefined ? { openViewsInPanels: pr.openViewsInPanels } : {}),
+        ...(pr.dataTreeOpen !== undefined ? { dataTreeOpen: pr.dataTreeOpen } : {}),
+        ...(pr.dataTreeState !== undefined ? { dataTreeState: JSON.stringify(pr.dataTreeState) } : {}),
+        ...(pr.workspaceState !== undefined ? { workspaceState: JSON.stringify(pr.workspaceState) } : {}),
+        ...(pr.entityGroups !== undefined ? { entityGroups: JSON.stringify(pr.entityGroups) } : {}),
+        ...(pr.layoutFilter !== undefined ? { layoutFilter: pr.layoutFilter } : {}),
+        ...(pr.relationships !== undefined ? { relationships: JSON.stringify(pr.relationships) } : {}),
+        ...(pr.ownershipConfig !== undefined ? { ownershipConfig: JSON.stringify(pr.ownershipConfig) } : {}),
+        ...(pr.savedViews !== undefined ? { savedViews: JSON.stringify(pr.savedViews) } : {}),
+      });
       ctx.invalidateQueries();
       return { ok: true as const };
     },

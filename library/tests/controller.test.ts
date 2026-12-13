@@ -113,35 +113,41 @@ describe("entity controller — Create/Edit/Delete dispatch", () => {
   });
 });
 
+// The caller context the host passes to the query methods: this
+// suite's default caller is a supervisor (results unfiltered, the
+// pre-ownership behavior); the ownership suite in
+// views-and-ownership.test.ts covers the filtered callers.
+const SUPERVISOR = { user: "owner", role: "Admin", supervisor: true };
+
 describe("lookup — the Query window's search (API-controller JSON in the host)", () => {
   test("blank query returns the whole table (the reporting/export base)", () => {
     const { api } = fakeApi(fixture);
     const entities = createEntityController(api);
-    expect(entities.lookup(fixture, "master", "")).toHaveLength(2);
-    expect(entities.lookup(fixture, "linked", "")).toHaveLength(2);
-    expect(entities.lookup(fixture, "transaction", "")).toHaveLength(3);
-    expect(entities.lookup(fixture, "activity", "")).toHaveLength(2);
+    expect(entities.lookup(fixture, "master", "", SUPERVISOR)).toHaveLength(2);
+    expect(entities.lookup(fixture, "linked", "", SUPERVISOR)).toHaveLength(2);
+    expect(entities.lookup(fixture, "transaction", "", SUPERVISOR)).toHaveLength(3);
+    expect(entities.lookup(fixture, "activity", "", SUPERVISOR)).toHaveLength(2);
   });
 
   test("matches by name, label, status, and #key", () => {
     const { api } = fakeApi(fixture);
     const entities = createEntityController(api);
-    expect(entities.lookup(fixture, "master", "bakery").map((h) => h.title)).toEqual(["Acme Bakery"]);
-    expect(entities.lookup(fixture, "transaction", "pending").map((h) => h.id)).toEqual([22]);
-    expect(entities.lookup(fixture, "master", "2").map((h) => h.title)).toEqual(["Globex"]);
-    expect(entities.lookup(fixture, "linked", "van").map((h) => h.subtitle)).toEqual(["under Acme Bakery"]);
+    expect(entities.lookup(fixture, "master", "bakery", SUPERVISOR).map((h) => h.title)).toEqual(["Acme Bakery"]);
+    expect(entities.lookup(fixture, "transaction", "pending", SUPERVISOR).map((h) => h.id)).toEqual([22]);
+    expect(entities.lookup(fixture, "master", "2", SUPERVISOR).map((h) => h.title)).toEqual(["Globex"]);
+    expect(entities.lookup(fixture, "linked", "van", SUPERVISOR).map((h) => h.subtitle)).toEqual(["under Acme Bakery"]);
   });
 
   test("lookupField searches only the named field (the declared-parameter search)", () => {
     const { api } = fakeApi(fixture);
     const entities = createEntityController(api);
     // "paid" is a status, not a label: field=label finds nothing, field=status finds both.
-    expect(entities.lookupField(fixture, "transaction", "label", "paid")).toHaveLength(0);
-    expect(entities.lookupField(fixture, "transaction", "status", "paid").map((h) => h.id)).toEqual([21, 23]);
+    expect(entities.lookupField(fixture, "transaction", "label", "paid", SUPERVISOR)).toHaveLength(0);
+    expect(entities.lookupField(fixture, "transaction", "status", "paid", SUPERVISOR).map((h) => h.id)).toEqual([21, 23]);
     // The worked example: search the master table on the business name.
-    expect(entities.lookupField(fixture, "master", "name", "acme").map((h) => h.title)).toEqual(["Acme Bakery"]);
-    expect(entities.lookupField(fixture, "master", "name", "small business")).toHaveLength(0);
-    expect(entities.lookupField(fixture, "master", "meta", "small business")).toHaveLength(1);
+    expect(entities.lookupField(fixture, "master", "name", "acme", SUPERVISOR).map((h) => h.title)).toEqual(["Acme Bakery"]);
+    expect(entities.lookupField(fixture, "master", "name", "small business", SUPERVISOR)).toHaveLength(0);
+    expect(entities.lookupField(fixture, "master", "meta", "small business", SUPERVISOR)).toHaveLength(1);
   });
 });
 
@@ -155,7 +161,7 @@ describe("created-date lookup (the API controller's createdDaysAgo condition)", 
     const entities = createEntityController(api);
     // Entity resolved from the contract: small businesses = master.
     // Condition resolved from the declared createdAt field: 5 days ago.
-    const hits = entities.lookupCreated(fixture, "master", 5, now);
+    const hits = entities.lookupCreated(fixture, "master", 5, SUPERVISOR, now);
     expect(hits.map((h) => h.title)).toEqual(["Acme Bakery"]);
     expect(hits[0]!.subtitle).toBe("Small business");
   });
@@ -163,17 +169,17 @@ describe("created-date lookup (the API controller's createdDaysAgo condition)", 
   test("created today and yesterday resolve to their own days", () => {
     const { api } = fakeApi(fixture);
     const entities = createEntityController(api);
-    expect(entities.lookupCreated(fixture, "master", 0, now).map((h) => h.title)).toEqual(["Globex"]);
-    expect(entities.lookupCreated(fixture, "master", 1, now)).toHaveLength(0);
-    expect(entities.lookupCreated(fixture, "transaction", 5, now).map((h) => h.title)).toEqual(["Flour purchase"]);
-    expect(entities.lookupCreated(fixture, "transaction", 0, now).map((h) => h.title)).toEqual(["Oven repair", "Bank fee"]);
-    expect(entities.lookupCreated(fixture, "activity", 5, now).map((h) => h.title)).toEqual(["Delivery completed"]);
+    expect(entities.lookupCreated(fixture, "master", 0, SUPERVISOR, now).map((h) => h.title)).toEqual(["Globex"]);
+    expect(entities.lookupCreated(fixture, "master", 1, SUPERVISOR, now)).toHaveLength(0);
+    expect(entities.lookupCreated(fixture, "transaction", 5, SUPERVISOR, now).map((h) => h.title)).toEqual(["Flour purchase"]);
+    expect(entities.lookupCreated(fixture, "transaction", 0, SUPERVISOR, now).map((h) => h.title)).toEqual(["Oven repair", "Bank fee"]);
+    expect(entities.lookupCreated(fixture, "activity", 5, SUPERVISOR, now).map((h) => h.title)).toEqual(["Delivery completed"]);
   });
 
   test("linked records follow their master record's creation day", () => {
     const { api } = fakeApi(fixture);
     const entities = createEntityController(api);
-    expect(entities.lookupCreated(fixture, "linked", 5, now).map((h) => h.title)).toEqual(["Storefront", "Delivery van"]);
-    expect(entities.lookupCreated(fixture, "linked", 0, now)).toHaveLength(0);
+    expect(entities.lookupCreated(fixture, "linked", 5, SUPERVISOR, now).map((h) => h.title)).toEqual(["Storefront", "Delivery van"]);
+    expect(entities.lookupCreated(fixture, "linked", 0, SUPERVISOR, now)).toHaveLength(0);
   });
 });

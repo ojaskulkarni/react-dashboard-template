@@ -14,6 +14,115 @@ The two markers always match. Check this file for the notes on your
 version jump before rebuilding; contract changes are called out
 explicitly, and anything not mentioned here is additive or internal.
 
+## 0.3.2 — compile-time optimization and diagrams
+
+No behavior or contract changes — copy the new source over and
+rebuild. The emitted JS/declarations are byte-identical to 0.3.1.
+
+- **Take the new `tsconfig.json` with the sources.** It adds
+  `types: []`, drops the DOM lib, and enables `incremental`. If
+  your copy of the library sources carries files of your own that
+  use DOM APIs or ambient `@types`, keep them out of the library
+  folder's program (or extend a copy of the config for them) —
+  the shipped config intentionally covers the library's sources
+  only.
+- **The .NET project now disables SDK analyzers for itself**
+  (two properties in the `.csproj`). Host builds get faster;
+  nothing about the compiled output changes. Delete the two
+  properties if you want analyzer diagnostics for the library
+  project.
+- **INTEGRATION.md gained** a Build performance note and two
+  Mermaid diagrams (integration architecture; UI flow) in the
+  Packaging section — orientation for the next integrator, no
+  action required.
+
+## 0.3.1 — the user-scope dropdown opens to every caller
+
+A behavior change only — no contract, payload, or host-code
+changes; copy the new source over and rebuild:
+
+- **`scopedCaller` honors the panel scope for every caller.**
+  In 0.3.0 the panel user dropdown was locked for
+  non-supervisors (their scope selection was inert). In 0.3.1
+  the dropdown still defaults to the signed-in user, but any
+  signed-in user can toggle a panel to another user or to all
+  users, and the panel runs that ownership scope. Hosts that
+  implemented their own scope handling to the 0.3.0 rule should
+  drop it and use `scopedCaller` as shipped. Authorization is
+  unchanged: saved-view authoring and Ask updates still gate on
+  the REAL caller's supervisor flag — never pass a scoped
+  context to those gates.
+
+## 0.3.0 — caller context, ownership, saved views, Kendo seam
+
+0.3.0 ships as **additive contract changes only** — no removed
+actions, no renamed fields; a 0.2.0 host upgrades by copying the new
+source over and rebuilding:
+
+- **Caller context (host action required).** The query methods
+  (`entityController.lookup` / `lookupField` / `lookupCreated`), the
+  saved-view helpers, and the views export/import helpers now take a
+  `CallerContext` — `{ user, role, supervisor }` — passed by the
+  host MVC app from its own sign-in and claims. The library never
+  determines the caller. Hosts calling the lookup methods directly
+  must add the argument (the .NET mirror is the `CallerContext`
+  record in `Contract.cs`). See INTEGRATION.md §6d.
+- **Ownership default.** A non-supervisor caller's query results
+  now default to their own ownership — the records whose created-by
+  field names them. `createdBy` is declared in every demo table's
+  metadata (entity fields + every record form) and carried by the
+  mock data. The filter is configurable per entity in Settings →
+  Relationships & filters (`ownershipConfig` on the save-layout
+  payload) and removable per entity; supervisors are never
+  filtered, and records with no creator recorded stay visible.
+- **Relationship mappings & saved views are configuration data.**
+  `relationships` and `savedViews` join the save-layout payload
+  (both optional; absent = contract defaults / no views). Saved
+  views open as views from the Query window and can be promoted to
+  permanent panels. The three travel together as one JSON
+  export/import (Settings → Relationships & filters), between
+  environments and between users.
+- **Panels gain two optional fields:** `ownerScope` (the panel's
+  user dropdown: a supervisor scopes the panel to one user or all
+  users; it defaults to the signed-in user) and `gridEngine`
+  (`"list"` | `"kendo"`). A new panel type, `itinerary`, renders
+  time + text stops. Query specs gain optional `related` and
+  `savedView` provenance fields.
+- **Kendo is a host seam, not a dependency.** The library declares
+  no Kendo dependency: a host with Kendo installed and licensed
+  registers its grid via `registerGridRenderer("kendo", …)`;
+  panels set to Kendo without a registered renderer fall back to
+  the regular list. The package still declares **no runtime
+  dependencies** — the library stands alone, pluggable into any
+  MVC app through the contract.
+
+## 0.2.0 — corrected layout, SQL entities, shared Ask
+
+- **Additive contract changes only** — no removed actions, no renamed
+  fields; a 0.1.0 host upgrades by copying the new source over and
+  rebuilding:
+  - `LayoutMode` gains `"overlap"`. Panels already carried overlap
+    geometry (`posX`/`posY`/`winWidth`/`winHeight`/`z`); the Overlap
+    layout now renders it. Maximize is an overlay state and never
+    writes the saved geometry, so Restore returns a panel/window to
+    its exact previous overlap position and size.
+  - `SqlEntityConfig` gains optional `graph` — Graph mode's own
+    query (SQL + views). The generic table endpoint accepts
+    `purpose: "lookup" | "graph"` and `view`, returns
+    `views` / `activeView`, and `DashboardApi.queryEntityTable`
+    matches. Without a `graph` config, Graph uses the base query.
+  - The workspace-state window cap is 24 (was 6 — the old cap failed
+    saves with "the layout window must have at most six items").
+- **Behavior rules moved in-house**: how the dashboard itself
+  behaves (overlap cascade origin/step, restore semantics, close
+  cascading to linked panels) is the library's internal config,
+  `DASHBOARD_BEHAVIOR` in `src/mvc.ts` — not a Settings surface and
+  not part of the settings JSON. Hosts do not expose it.
+- **Ask**: the conversation and the activity feed are one shared
+  store across the Ask panel and the Data Tree dock prompt. A host
+  embedding the tree gets the dock prompt by passing `onAskSubmit`
+  to the tree; the activity feed is fed through `pushActivity`.
+
 ## 0.1.0 — first versioned source release
 
 - The full contract: MVC endpoint map (one controller per entity —

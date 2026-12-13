@@ -10,6 +10,9 @@ export type RecordKind = "master" | "linked" | "transaction" | "activity";
 /** Which API entity a panel is bound to; "none" = the panel's own content. */
 export type EntityKind = "none" | "master" | "linked" | "transactions" | "activity";
 
+/** How a panel presents its entity. See Panel.mode and PANEL_MODES. */
+export type PanelMode = "view" | "lookup" | "graph" | "search";
+
 export type PanelType =
   | "master"
   | "transactions"
@@ -23,7 +26,9 @@ export type PanelType =
   | "text"
   | "clock"
   | "list"
-  | "query";
+  | "query"
+  | "feed"
+  | "itinerary";
 
 /**
  * A query-result panel's declared spec: which declared table it queries
@@ -39,11 +44,34 @@ export interface QuerySpec {
   createdDaysAgo: number | null;
   view: "list" | "chart";
   group: string;
+  sqlView?: string;
+  /** Related entity kind pulled in through a relationship mapping
+   * ("" / absent = none) — set when a supervisor's saved view that
+   * uses a relationship is opened or promoted to a panel. */
+  related?: string;
+  /** The name of the saved view this panel was promoted from
+   * ("" / absent = not promoted). The view itself stays in the
+   * configuration data; the panel only remembers its name. */
+  savedView?: string;
 }
 
 export type Accent = "indigo" | "teal" | "amber" | "rose" | "slate";
 export type ColorScheme = Accent;
-export type LayoutMode = "docked" | "stacked" | "overlap";
+/**
+ * How the panels on the desktop (right of the docked Data Tree) are
+ * arranged. The Data Tree stays docked on the left in every mode —
+ * switching modes rearranges only the desktop.
+ * - "docked": a grid of panels.
+ * - "stacked": one full-width column of panels.
+ * - "desktop": the desktop view of the same panels (grid).
+ * - "overlap": panels and windows float as windows on the desktop at
+ *   their saved geometry (posX/posY/winWidth/winHeight/z on panels,
+ *   x/y/width/height/z on windows), beside the docked Data Tree.
+ *   Maximize is an overlay state that never writes the geometry, so
+ *   Restore returns a panel/window to its exact previous overlap
+ *   position and size (see DASHBOARD_BEHAVIOR in ./mvc).
+ */
+export type LayoutMode = "docked" | "stacked" | "desktop" | "overlap";
 export type Density = "comfortable" | "compact";
 
 /**
@@ -94,6 +122,122 @@ export interface Panel {
   entries: { time: string; text: string }[];
   /** Only for type "query": the declared query this result panel runs. */
   querySpec: QuerySpec | null;
+  /** Only for type "feed": the live-feed topic configured for the
+   * panel — the panel shows real items fetched from the web for
+   * this topic (cached per topic, with the fetch time shown). */
+  feedTopic: string;
+  /** Persisted panel-mode settings, restored on reload: the Search
+   * mode's field + text and the Graph mode's group-by field + style. */
+  lookupField: string;
+  lookupText: string;
+  graphField: string;
+  graphStyle: "pie" | "bars";
+  /** For a SQL-configured entity: the KEY of the config view the
+   * user picked for this panel. Only the key is stored — the SQL
+   * itself lives in the separate entity/SQL config, never in the
+   * dashboard settings. */
+  sqlView?: string;
+  /** How this panel's rows render when it shows a grid: "list" —
+   * the regular list built into the dashboard; "kendo" — the
+   * third-party Telerik Kendo grid, when the host has registered a
+   * Kendo renderer with the library (see registerGridRenderer in
+   * ./mvc). When Kendo is requested but not available, the panel
+   * falls back to the regular list and says so. */
+  gridEngine?: "list" | "kendo";
+  /** The supervisor's per-panel ownership scope, chosen from the
+   * panel's own dropdown: "" = the default for the caller (a
+   * supervisor sees all users' data; a non-supervisor sees their
+   * own), "all" = all users explicitly, or a username = show that
+   * user's ownership scope in this panel. Only a supervisor
+   * caller gets the dropdown; the stored value is inert for
+   * anyone else. */
+  ownerScope?: string;
+  /**
+   * The panel's mode — how an entity-bound panel presents its entity:
+   * "view" (the MVC view, loaded from the controller action),
+   * "lookup" (a Lookup over the entity's declared fields), or "graph"
+   * (grouped statistics over the entity's fields). Extensible: a new
+   * mode is a new union member plus a renderer. Persisted with the
+   * layout.
+   */
+  mode: PanelMode;
+  /**
+   * Overlap-desktop geometry for the panel itself (position, size,
+   * stacking order) — used when the layout mode is "desktop", where
+   * the dashboard's own panels float as windows on the desktop.
+   * Persisted with the layout like every other panel state, so it is
+   * restored exactly as left when the app is reopened. The defaults
+   * (24, 24, z 1) mean "not placed yet" — the UI cascades unplaced
+   * panels by index.
+   */
+  posX: number;
+  posY: number;
+  winWidth: number;
+  winHeight: number;
+  z: number;
+}
+
+/**
+ * The caller context: WHO is calling, passed INTO the library's
+ * methods — never determined by the library itself. The host MVC
+ * app supplies all three values from its own sign-in and claims:
+ * the logged-in user, their role, and the supervisor flag (the
+ * additional flag that, with the role, marks a supervisor caller).
+ * The query methods (Lookup and its variants, the table-row
+ * filters), the saved-view methods, and the export/import helpers
+ * all take a CallerContext, and the supervisor-gated behavior keys
+ * strictly off `caller.supervisor` as passed.
+ */
+export interface CallerContext {
+  /** The logged-in user, as the host supplies it. */
+  user: string;
+  /** The caller's role, as the host supplies it. */
+  role: string;
+  /** The supervisor flag, as the host supplies it. */
+  supervisor: boolean;
+}
+
+/** The per-entity filter configuration, as stored with the
+ * dashboard state: entity kind → the field its ownership
+ * (created-by) filter uses ("" = no filter for that entity).
+ * Managed in Settings → Relationships & filters; adjustable or
+ * removable per entity. */
+export type OwnershipConfig = Record<string, { field: string }>;
+
+/** A saved view: a named query stored in the configuration data —
+ * NOT a panel. A supervisor writes queries for the functions they
+ * need, pulling a related entity in through a relationship
+ * mapping where the query needs one, and saves them as views. A
+ * saved view opens as a view when needed; a supervisor may also
+ * promote it to a permanent panel (the panel carries the view's
+ * query spec plus this view's name). */
+export interface SavedView {
+  id: string;
+  name: string;
+  /** The username of the supervisor who saved the view —
+   * provenance that travels with exports/imports between users. */
+  owner: string;
+  entity: RecordKind;
+  /** Related entity kind pulled in through a relationship mapping ("" = none). */
+  related: string;
+  field: string;
+  text: string;
+  createdDaysAgo: number | null;
+  sqlView: string;
+}
+
+/** A relationship mapping as stored in the configuration data:
+ * how two entities join — the field on the TO entity that points
+ * back at the FROM entity. Managed in Settings → Relationships &
+ * filters; the contract's RELATIONSHIPS are the defaults a copy
+ * starts from. Supervisor queries and the metadata views are
+ * built from these mappings. */
+export interface RelationshipMapping {
+  id: string;
+  from: RecordKind;
+  to: RecordKind;
+  via: string;
+  description: string;
 }
 
 export interface LinkedRecord {
@@ -164,7 +308,7 @@ export interface DataTreeState {
  * the layout as a live component (never an iframe). */
 export interface WorkspaceScreen {
   key: string;
-  kind: "panel" | "record" | "query" | "tree" | "form";
+  kind: "panel" | "record" | "query" | "tree" | "form" | "settings";
   panelId?: string;
   recordKind?: RecordKind;
   recordId?: number;
@@ -187,9 +331,13 @@ export interface WorkspaceWindow {
   summary: boolean;
   screens: WorkspaceScreen[];
   activeKey: string;
+  /** Per-panel navigation history (the screens themselves): Back
+   * pops a closed view back open within the same panel — it never
+   * leaves the panel. */
+  history?: WorkspaceScreen[];
   arrangement: "tabbed" | "docked" | "stacked";
   zoom: number;
-  /** Overlap desktop geometry (layoutMode "overlap"): position, size, stacking order. */
+  /** Desktop geometry (layoutMode "desktop"): position and size saved with the layout. */
   x?: number;
   y?: number;
   width?: number;
@@ -240,6 +388,8 @@ export interface DashboardData {
   background: string;
   layoutMode: LayoutMode | string;
   entityClickTarget: EntityClickTarget | string;
+  /** Whether entity views open in panels; off = full-page, like a browser window, with the panel layout untouched in the background. */
+  openViewsInPanels: boolean;
   dataTreeOpen: boolean;
   dataTreeState: DataTreeState;
   /** Id of the maximized panel, "" when none. Persisted with the layout. */
@@ -251,6 +401,14 @@ export interface DashboardData {
   deploymentMode: string;
   loginUser: string;
   loginConfigured: boolean;
+  /** The query configuration data, stored with the dashboard
+   * state: the relationship mappings, the per-entity filter
+   * configuration, and the saved views. Optional in the type so a
+   * host that predates them still satisfies the contract; the
+   * helpers treat absent as the contract defaults / empty. */
+  relationships?: RelationshipMapping[];
+  ownershipConfig?: OwnershipConfig;
+  savedViews?: SavedView[];
 }
 
 /** Arguments accepted by the `saveLayout` controller action. Only the
@@ -265,10 +423,17 @@ export interface SaveLayoutArgs {
   background?: Background;
   layoutMode?: LayoutMode;
   entityClickTarget?: EntityClickTarget;
+  openViewsInPanels?: boolean;
   dataTreeOpen?: boolean;
   dataTreeState?: DataTreeState;
   maximizedPanelId?: string;
   workspaceState?: WorkspaceState;
   entityGroups?: EntityGroups;
   layoutFilter?: string;
+  /** The query configuration: relationship mappings, per-entity
+   * filter configuration, and saved views (Settings →
+   * Relationships & filters; the Query window's saved views). */
+  relationships?: RelationshipMapping[];
+  ownershipConfig?: OwnershipConfig;
+  savedViews?: SavedView[];
 }

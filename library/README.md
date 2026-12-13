@@ -40,8 +40,19 @@ into an MVC-based app hosted the standard Visual Studio way:
 | `INTEGRATION.md` | The full integration contract — read this (or hand it to ChatGPT or GitHub Copilot Luna) to integrate: contract, form metadata, layouts, groups & roles, the agentic interface and its guardrails, and the hosting rules, with an AI-agent notes section first |
 | `dotnet/` | The .NET side as C# source (`OjasKulkarni.Dashboard`: Contract.cs + AskBridge.cs + DashboardUi.cs — the one-call registration and version marker) — include the project in the host solution; it builds with the host app |
 | `sample-host/` | A sample host project showing the working plug-in: the standard VS Program.cs with just the two registration calls (`AddDashboardUi` / `MapDashboardUi`) added |
+| `src/ask.ts` | The Ask panel's command surface as pure functions: the spoken/typed command recognizers (field navigation, "add this text", set-field, walkthrough), the walkthrough step machine, required-field validation, and the declared voice surface (icon-only mic dictation + speaker toggle) |
+| `CHANGELOG.md` | What changed in each version |
 | `UPGRADING.md` | Upgrade notes per version — the library ships as source, so upgrades are copy-and-rebuild; the version marker (`DASHBOARD_UI_VERSION` / `DashboardUi.Version`) says what you have |
 | `tests/` | Automated tests covering the full feature set — the contract, controller dispatch (Create/Edit/Delete/Lookup, created-date Lookup), layout persistence, groups & roles, contract discovery, the plug-in shape, and helpers. Run: `bun test` (or `npm test`) |
+
+## Requirements
+
+- **React `^18.3.1 || ^19.0.0`** (and the same range for
+  `react-dom`) — the library's declared peer range; it is built and
+  tested against React 19 and stays compatible with 18.3.1+.
+- **recharts `^2.15.0 || ^3.0.0`** for the chart panels.
+- A .NET 8+ MVC host for the .NET side (the C# project targets
+  net8.0 and is consumable unchanged by a .NET 10 host).
 
 ## Quick start
 
@@ -73,6 +84,8 @@ through every step, including the exact `Program.cs` host shape.
 ## Versioning
 
 Pin an exact version in each consuming project. Current version:
-**0.1.0** — the generic template; expect later versions to become more
+**0.3.0** — the generic template; expect later versions to become more
 specific to the team's work (entity names, panels, and groups) without
-changing the controller contract.
+changing the controller contract. The integration contract — including
+the hookup steps written for GitHub Copilot Luna 6.0 — is
+INTEGRATION.md.
