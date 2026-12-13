@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
-import { AGENT_METHODS, appendPromptCandidate, applyQueryConditions, askQueryOnlyRefusal, ASK_CONFIRMATION, ASK_DICTATION, ASK_PROMPT_RULES, ASK_STANDARD_TASKS, ASK_WEB_SEARCH_OFFLINE, askTaskUnavailable, cascadeFloatingGroups, cascadeFloatingGroupsInArea, clampFloatingGeometry, clampFloatingGeometryToArea, correctedFloatingGeometry, desktopSpaceGeometry, DEFAULT_ASK_PROMPT_CONFIG, buildLayoutProfile, buildViewsExport, callerContextOf, canAuthorViews, DASHBOARD_BEHAVIOR, dashboardController, demoSupervisorToggleEnabled, dockPanelOrder, entityController, entityShowsInMasterView, escapeClosesPanel, fieldLabelFor, filterRowsByOwnership, dockedPanelPosition, findFieldChangeTarget, formOpenTargetFor, formUrlTemplateFor, gridEngineAvailable, isWalkthroughSave, isWalkthroughSkip, isWalkthroughStart, isWalkthroughStop, mergeViewsImport, maximizedFloatingGeometry, maximizedFloatingGeometryInArea, overlapPanelGeometry, ownershipFieldFor, PANEL_ENGINE, PANEL_MODES, matchAskOnlyQuery, parseAskConfirmationReply, parseAskUpdateIntent, parseDockviewLayout, parseFieldChange, parseFieldNavigation, parseSettingsFile, parseViewsExport, parseWebSearchRequest, pageSpaceGeometry, panelIdsForCloseAll, panelIdsForCloseOthers, parseDetailFieldValues, popPanelSnapshot, pushPanelSnapshot, relationshipsOf, resolveFieldChangeValue, resolveFormUrl, restoredFloatingGeometry, restoredFloatingGeometryInArea, savedViewFromQuery, scopedCaller, SCREEN_FORMS, serializeDockviewLayout, serializeSettingsFile, SERVICE_MODEL, setDemoSupervisorOverride, standardTaskEnabled, supervisorModeEnabled, dedupeFormPanels, formPanelAction, formPanelForForm, formPanelForRecord, formPanelForSettings, migrateWorkspaceToFormPanels, openFormEntriesFromFormPanels, type AskPromptCandidate, type AskPromptConfig, type CallerContext, type DashboardData, type DesktopArea, type EntityFormUrlConfig, type FormEntity, type FormPanelDescriptor, type LayoutProfile, type LookupHit, type OwnershipConfig, type PanelBackStacks, type QueryCondition, type RelationshipMapping, type SavedView, type ScreenForm, type ScreenFormField } from "./controller";
+import { AGENT_METHODS, appendPromptCandidate, applyQueryConditions, askQueryOnlyRefusal, ASK_CONFIRMATION, ASK_DICTATION, ASK_PROMPT_RULES, ASK_STANDARD_TASKS, ASK_WEB_SEARCH_OFFLINE, askTaskUnavailable, cascadeFloatingGroups, cascadeFloatingGroupsInArea, clampFloatingGeometry, clampFloatingGeometryToArea, desktopSpaceGeometry, DEFAULT_ASK_PROMPT_CONFIG, buildLayoutProfile, buildViewsExport, callerContextOf, canAuthorViews, DASHBOARD_BEHAVIOR, dashboardController, demoSupervisorToggleEnabled, effectiveOwnerScopeValue, dockPanelOrder, entityController, entityShowsInMasterView, escapeClosesPanel, fieldLabelFor, filterRowsByOwnership, dockedPanelPosition, findFieldChangeTarget, formOpenTargetFor, formUrlTemplateFor, gridEngineAvailable, isWalkthroughSave, isWalkthroughSkip, isWalkthroughStart, isWalkthroughStop, mergeViewsImport, maximizedFloatingGeometry, maximizedRequestGeometry, nextMaximizeCorrection, overlapPanelGeometry, ownerScopeLine, ownershipFieldFor, PANEL_ENGINE, PANEL_MODES, matchAskOnlyQuery, parseAskConfirmationReply, parseAskUpdateIntent, parseDockviewLayout, parseFieldChange, parseFieldNavigation, parseSettingsFile, parseViewsExport, parseWebSearchRequest, pageSpaceGeometry, panelIdsForCloseAll, panelIdsForCloseOthers, parseDetailFieldValues, popPanelSnapshot, pushPanelSnapshot, relationshipsOf, resolveFieldChangeValue, resolveFormUrl, restoredFloatingGeometry, restoredFloatingGeometryInArea, savedViewFromQuery, scopedCaller, SCREEN_FORMS, serializeDockviewLayout, serializeSettingsFile, SERVICE_MODEL, setDemoSupervisorOverride, standardTaskEnabled, supervisorModeEnabled, dedupeFormPanels, formPanelAction, formPanelForForm, formPanelForRecord, formPanelForSettings, migrateWorkspaceToFormPanels, openFormEntriesFromFormPanels, type AskPromptCandidate, type AskPromptConfig, type CallerContext, type DashboardData, type DesktopArea, type EntityFormUrlConfig, type FormEntity, type FormPanelDescriptor, type LayoutProfile, type LookupHit, type OwnershipConfig, type PanelBackStacks, type QueryCondition, type RelationshipMapping, type SavedView, type ScreenForm, type ScreenFormField } from "./controller";
 import {
 AppWindow,
 ArrowDown,
@@ -433,7 +433,7 @@ function xlsxBlob(rows: (string | number)[][], sheetName: string): Blob {
 // map and controller actions, the data contract, and the persistence
 // rules.
 const LIBRARY_NAME = "@ojaskulkarni/dashboard-ui";
-const LIBRARY_VERSION = "0.8.4";
+const LIBRARY_VERSION = "0.8.5";
 
 const CRC_TABLE = (() => {
   const t = new Int32Array(256);
@@ -1037,11 +1037,41 @@ function useSupervisorChangeTick() {
   }, []);
 }
 
+// Dashboard-data change signal (0.8.5): panel contents render
+// through the engine's portals and read their panel + data through
+// the bridge at render time — but a portal root does not re-render
+// just because the app did. When the dashboard data changes (a
+// save, a template load, a refresh), the app notifies here and
+// every portal content root re-renders, so a panel's body always
+// shows the current data: this is what makes a saved query's new
+// filtering appear in the panel in the same interaction, not
+// after a reload (the portal kept rendering the pre-save spec
+// even though the cache already held the new one).
+const panelContentListeners = new Set<() => void>();
+function notifyPanelContentChanged() {
+  panelContentListeners.forEach((l) => l());
+}
+function usePanelContentTick() {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const cb = () => setTick((t) => t + 1);
+    panelContentListeners.add(cb);
+    return () => {
+      panelContentListeners.delete(cb);
+    };
+  }, []);
+}
+
 function DockPanelContent(props: IDockviewPanelProps) {
   // Re-render on a supervisor-toggle flip (0.8.4): the panel's
   // scope line and provenance read the effective caller, which
   // the flip changes outside this component's props.
   useSupervisorChangeTick();
+  // Re-render when the dashboard data changes (0.8.5): the body
+  // reads its panel through the bridge, and the portal root does
+  // not re-render with the app — without this a saved query's
+  // panel kept its old result count until a reload.
+  usePanelContentTick();
   const bridge = dockBridge.current;
   const panel = bridge?.panelById(props.api.id);
   if (!bridge || !panel) {
@@ -1174,6 +1204,7 @@ function DockHeaderActions(props: IDockviewHeaderActionsProps) {
 // a nav row inside the content, exactly like a dashboard panel's.
 function DockFormPanelContent(props: IDockviewPanelProps) {
   useSupervisorChangeTick();
+  usePanelContentTick();
   const bridge = dockBridge.current;
   const fp = bridge?.formPanelById(props.api.id);
   if (!bridge || !fp) {
@@ -1382,6 +1413,15 @@ export function App() {
 
   const data = dash.data;
 
+  // Portal panel contents re-render on every dashboard-data
+  // change (0.8.5): they read through the bridge, which this
+  // render has just refreshed, so notifying after the render
+  // keeps every panel body on the current data — a saved query
+  // re-filters its panel in the same interaction.
+  useEffect(() => {
+    if (data) notifyPanelContentChanged();
+  }, [data]);
+
   // Coming back from a record page: bring the same record back into view.
   useEffect(() => {
     if (selected || !data?.lastOpenedKey) return;
@@ -1505,6 +1545,24 @@ export function App() {
     // rendered yet.
     const shell = el.querySelector(".dv-shell");
     const r = (shell ?? el).getBoundingClientRect();
+    if (!(r.width > 0) || !(r.height > 0)) return null;
+    return { left: r.left, top: r.top, width: r.width, height: r.height };
+  };
+  // The VISIBLE desktop area's own box (0.8.5): the desktop
+  // element itself, not the engine shell inside it. Maximize
+  // targets THIS box — on the hosted demo the shell's box
+  // extends 24px above the visible desktop area (its height
+  // 24px over, bottom flush), so a fill targeted at the shell
+  // left the maximized panel's top exactly 24px too high while
+  // the other three edges landed within 1px, and the 0.8.4
+  // correction — comparing the live overlay against the shell —
+  // saw an exact match and never moved the top. The engine area
+  // above stays the coordinate space requests are converted
+  // through; this box is what the rendered panel must fill.
+  const measureDesktopAreaBox = (): DesktopArea | null => {
+    const el = desktopAreaRef.current;
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
     if (!(r.width > 0) || !(r.height > 0)) return null;
     return { left: r.left, top: r.top, width: r.width, height: r.height };
   };
@@ -2572,12 +2630,15 @@ export function App() {
     const live = area ? liveFloatingGeometry(panelId) : null;
     const captured = live && area ? desktopSpaceGeometry(live, area) : (floatingGeometryOf(api, panelId) ?? fallbackFloatingGeometry(panelId));
     floatingMaxRef.current = { panelId, restore: captured, areaWidth: area?.width ?? api.width, areaHeight: area?.height ?? api.height };
-    // The fill is the measured desktop area's own box (0.8.3),
-    // converted into the engine's area-relative space: the panel
-    // starts at the area's top — below the app top bar — and ends
-    // exactly at the area's bottom. Unmeasured, the engine's
+    // The fill is the VISIBLE desktop area's own box (0.8.5),
+    // converted into the engine's coordinate space through the
+    // engine area's origin (maximizedRequestGeometry): the panel
+    // starts at the visible area's top — below the app top bar —
+    // and ends exactly at its bottom, even when the engine shell
+    // extends above the visible area. Unmeasured, the engine's
     // reported size is the fallback.
-    const full = area ? desktopSpaceGeometry(maximizedFloatingGeometryInArea(area), area) : maximizedFloatingGeometry({ width: api.width, height: api.height });
+    const targetArea = measureDesktopAreaBox() ?? area;
+    const full = area && targetArea ? maximizedRequestGeometry(targetArea, area) : maximizedFloatingGeometry({ width: api.width, height: api.height });
     try {
       api.addFloatingGroup(p.group, { x: full.x, y: full.y, width: full.width, height: full.height });
     } catch {
@@ -2585,36 +2646,43 @@ export function App() {
       return;
     }
     notifyFloatingMax();
-    // Self-correction (0.8.4): measure the LIVE overlay against
-    // the desktop area on the next frame and, if the rendered box
-    // is off the area box by more than a pixel on any edge, apply
-    // ONE corrected re-anchor (correctedFloatingGeometry) computed
-    // from that measurement. The first attempt is exact when the
-    // measured area is the engine's own space (the deltas are 0
-    // and nothing runs); on a host whose chrome shifts the
-    // rendered box off the measured area — the hosted demo's
-    // 0.8.3 failure — the correction closes the loop on the
-    // actual rendered result instead of trusting the conversion.
-    if (area) {
-      requestAnimationFrame(() => {
+    // Self-correction LOOP (0.8.5): measure the LIVE overlay
+    // against the VISIBLE desktop-area box on the next frame
+    // and, while any edge — the top included, checked exactly
+    // like the other three — is off by more than a pixel,
+    // re-anchor with the next corrected request
+    // (nextMaximizeCorrection, from the LAST request) and
+    // measure again, bounded at four steps. The 0.8.4 single
+    // correction compared against the engine shell's box, which
+    // on the hosted demo sits 24px above the visible area, so
+    // it saw an exact match and left the top edge 24px too high
+    // while the other edges landed flush; targeting the visible
+    // box and looping closes the top edge the same way as the
+    // rest, and a non-linear engine response (a clamp, a
+    // title-bar height, a bottom anchor) converges over the
+    // following steps instead of leaving its residual behind.
+    if (area && targetArea) {
+      let requested = full;
+      let steps = 0;
+      const step = () => {
         if (floatingMaxRef.current?.panelId !== panelId) return;
-        const areaNow = measureDesktopArea();
+        const targetNow = measureDesktopAreaBox();
         const live = liveFloatingGeometry(panelId);
         const pNow = dockApiRef.current?.getPanel(panelId);
-        if (!areaNow || !live || !pNow || pNow.api.location.type !== "floating") return;
-        const off =
-          Math.abs(live.x - areaNow.left) > 1 ||
-          Math.abs(live.y - areaNow.top) > 1 ||
-          Math.abs(live.width - areaNow.width) > 1 ||
-          Math.abs(live.height - areaNow.height) > 1;
-        if (!off) return;
-        const corrected = correctedFloatingGeometry(full, live, areaNow);
+        if (!targetNow || !live || !pNow || pNow.api.location.type !== "floating") return;
+        const next = nextMaximizeCorrection(requested, live, targetNow);
+        if (!next) return;
+        requested = next;
         try {
-          dockApiRef.current?.addFloatingGroup(pNow.group, { x: corrected.x, y: corrected.y, width: corrected.width, height: corrected.height });
+          dockApiRef.current?.addFloatingGroup(pNow.group, { x: next.x, y: next.y, width: next.width, height: next.height });
         } catch {
-          // best-effort: the first attempt's geometry stands
+          // best-effort: the current geometry stands
+          return;
         }
-      });
+        steps += 1;
+        if (steps < 4) requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
     }
   };
 
@@ -3434,18 +3502,25 @@ export function App() {
                 setQueryBuilderFull(false);
               }}
               onFullChange={setQueryBuilderFull}
-              onSaveView={(view) => {
-                // The saved view lives in the configuration data
-                // (Settings' saved views) — replacing any view of
-                // the same name this panel was re-saving.
-                saveSavedViewsList([...data.savedViews.filter((v) => v.name !== view.name), view]);
-                pushActivity(`Saved the query as the view “${view.name}”`);
-              }}
-              onSave={(spec) => {
+              onSave={(spec, view) => {
                 pushPanelHistory(qp);
                 const prevSpec = qp.querySpec;
                 const prevEntity = qp.entity;
-                replacePanel(qp.id, (pn) => ({ ...pn, querySpec: spec, entity: spec.entity === "transaction" ? "transactions" : spec.entity }));
+                // ONE save carries the panel's new spec AND the
+                // named view (0.8.5) — replacing any view of the
+                // same name this panel was re-saving — and the
+                // dashboard cache updates optimistically in the
+                // same interaction, so the panel's filtering and
+                // count change immediately, not after a refresh.
+                // (Two back-to-back saves raced in 0.8.4: the
+                // saved-views save carried the old panel list.)
+                const nextPanels = panels.map((pn) =>
+                  pn.id === qp.id ? { ...pn, querySpec: spec, entity: spec.entity === "transaction" ? ("transactions" as const) : spec.entity } : pn,
+                );
+                const nextViews = [...data.savedViews.filter((v) => v.name !== view.name), view].map((v) => ({ ...v, conditions: v.conditions ?? [] }));
+                queryClient.setQueryData<Data>(["dashboard"], (old) => (old ? { ...old, panels: nextPanels, savedViews: nextViews } : old));
+                saveLayout.mutate({ panels: nextPanels, density: data.density, panelCount: data.panelCount, markCustomized: true, savedViews: nextViews });
+                pushActivity(`Saved the query as the view “${view.name}”`);
                 pushActivity(`Panel “${qp.title}” query updated from its query builder`, {
                   label: `the query update for panel “${qp.title}”`,
                   run: () => replacePanel(qp.id, (pn) => ({ ...pn, querySpec: prevSpec, entity: prevEntity })),
@@ -3486,7 +3561,7 @@ export function App() {
           type="button"
           aria-label="Open Ask panel"
           onClick={() => setAskOpen(true)}
-          className="fixed right-4 bottom-safe-offset-4 z-[90] ui-btn-primary gap-2 rounded-full shadow-lg"
+          className="fixed right-4 bottom-safe-offset-4 z-[600] ui-btn-primary gap-2 rounded-full shadow-lg"
         >
           <MessageCircle size={17} aria-hidden /> Ask
         </button>
@@ -4360,9 +4435,15 @@ function OwnerScopeSelect({
   data: Data;
   onPanelChange?: (panel: Panel) => void;
 }) {
+  // The Scope line derives from the SAME effective caller the
+  // panel header, tree note, and result counts read (0.8.5),
+  // and this component subscribes to the supervisor-toggle
+  // signal itself — not only through the Dockview portal root —
+  // so the line flips live wherever the panel is hosted.
+  useSupervisorChangeTick();
   const caller = callerContextOf(data);
   const users = [...new Set([caller.user, ...data.entityGroups.users.map((u) => u.username)])];
-  const value = panel.ownerScope ? panel.ownerScope : caller.supervisor ? "all" : caller.user;
+  const value = effectiveOwnerScopeValue(caller, panel.ownerScope ?? "");
   return (
     <div className="mb-2 flex flex-wrap items-center gap-2">
       <label htmlFor={`owner-scope-${panel.id}`} className="ui-label">
@@ -4385,15 +4466,7 @@ function OwnerScopeSelect({
         ))}
         {panel.ownerScope && panel.ownerScope !== "all" && !users.includes(panel.ownerScope) && <option value={panel.ownerScope}>{panel.ownerScope}</option>}
       </select>
-      <span className="text-xs text-[var(--dim)]">
-        {value === "all"
-          ? caller.supervisor
-            ? "Scope: every user's records — supervisor, so no ownership filter applies to you (the same effective scope the query editor's filter line shows)."
-            : "Scope: every user's records."
-          : value === caller.user
-            ? `Scope: your own records (signed in as ${caller.user}) — toggle to another user or All users to see theirs.`
-            : `Scope: only ${value}'s records — the ownership view that user gets.`}
-      </span>
+      <span className="text-xs text-[var(--dim)]">{ownerScopeLine(caller, panel.ownerScope ?? "")}</span>
     </div>
   );
 }
@@ -5904,7 +5977,7 @@ function Sheet({
   const [collapsed, setCollapsed] = useState(false);
   const [full, setFull] = useState(false);
   return (
-    <div className={`window-backdrop fixed inset-0 z-50 flex items-end justify-center sm:items-center ${full ? "sm:p-0" : "sm:p-4"}`} role="dialog" aria-modal="true" aria-label={title}>
+    <div className={`window-backdrop fixed inset-0 z-[1500] flex items-end justify-center sm:items-center ${full ? "sm:p-0" : "sm:p-4"}`} role="dialog" aria-modal="true" aria-label={title}>
       <div className={`window-panel flex w-full flex-col overflow-hidden rounded-b-none sm:rounded-b-[0.875rem] ${full ? "h-full max-h-none max-w-none sm:rounded-none" : `max-h-[92dvh] ${wide ? "max-w-2xl" : "max-w-lg"}`}`}>
         <div className="window-titlebar ui-titlebar">
           <WindowDots title={title} onClose={onClose} collapsed={collapsed} onToggleCollapse={() => setCollapsed((v) => !v)} full={full} onToggleFull={() => setFull((v) => !v)} />
@@ -8029,7 +8102,7 @@ function DashboardTree({
         )}
       </div>
       {maximized && (
-        <div className="fixed inset-0 z-50 bg-[var(--bg)]" role="dialog" aria-modal="true" aria-label="Data Tree maximized">
+        <div className="fixed inset-0 z-[1500] bg-[var(--bg)]" role="dialog" aria-modal="true" aria-label="Data Tree maximized">
           {/* Floating title + controls over the scrolling tree. */}
           <div className="pointer-events-none absolute inset-x-0 top-0 z-20 pt-safe">
             <div className="mx-auto flex w-full max-w-7xl items-start gap-2 px-4 py-3 sm:px-6">
@@ -8982,6 +9055,9 @@ function QueryBuilderFields({
   onCreatedDaysChange: (days: string) => void;
   idPrefix: string;
 }) {
+  // The Filter line reads the effective caller (0.8.5): flip
+  // the supervisor toggle and it updates with the Scope line.
+  useSupervisorChangeTick();
   const model = SERVICE_MODEL.find((m) => m.kind === entity);
   const fields = model?.fields ?? [];
   const rels = relationshipsOf(data).filter((r) => r.from === entity || r.to === entity);
@@ -9128,19 +9204,22 @@ function PanelQueryDialog({
   data,
   onClose,
   onSave,
-  onSaveView,
   onFullChange,
 }: {
   panel: Panel;
   data: Data;
   onClose: () => void;
-  onSave: (spec: QuerySpec) => void;
-  /** Persist a named saved view built from the builder's query
-   * (0.8.4): "Save query" asks for a name and stores the query as
-   * a named view in the configuration data — it appears in
+  /** Save the query AND its named view in ONE save (0.8.5):
+   * "Save query" asks for a name and stores the query as a
+   * named view in the configuration data — it appears in
    * Settings' saved views, and this panel's spec records the
-   * view's name as its provenance. */
-  onSaveView?: (view: SavedView) => void;
+   * view's name as its provenance. The view travels with the
+   * spec in a single callback so the caller persists panels +
+   * saved views in one mutation: the 0.8.4 pair of back-to-back
+   * saves (saved views carrying the OLD panel list, then the
+   * panel save) raced, and the panel kept showing the old
+   * count until a refresh. */
+  onSave: (spec: QuerySpec, view: SavedView) => void;
   /** Reports the builder's maximized state: while maximized, the
    * caller hides every other panel (the solo rule). */
   onFullChange?: (full: boolean) => void;
@@ -9182,7 +9261,13 @@ function PanelQueryDialog({
   }, [full, onFullChange]);
   useEffect(() => () => onFullChange?.(false), [onFullChange]);
   return (
-    <div className={`window-backdrop fixed inset-0 z-50 flex items-end justify-center sm:items-center ${full ? "sm:p-0" : "sm:p-4"}`} role="dialog" aria-modal="true" aria-label={`Query builder for panel ${panel.title}`}>
+    // Layered ABOVE the floating-panel layer (0.8.5): floating
+    // overlays sit at z 400 + 2 per panel, so a z-50 dialog
+    // rendered BEHIND them on the demo — its value field covered
+    // until panels were moved or closed. Modal dialogs/sheets
+    // sit at 1500 (Ask at 600), below the app menus (header
+    // 2000 / menu backdrop 1990) and the tab context menu.
+    <div className={`window-backdrop fixed inset-0 z-[1500] flex items-end justify-center sm:items-center ${full ? "sm:p-0" : "sm:p-4"}`} role="dialog" aria-modal="true" aria-label={`Query builder for panel ${panel.title}`}>
       <div className={`window-panel flex w-full flex-col overflow-hidden rounded-b-none sm:rounded-b-[0.875rem] ${full ? "h-full max-h-none max-w-none sm:rounded-none" : "h-[92dvh] max-w-6xl"}`}>
         <div className="window-titlebar ui-titlebar">
           <WindowDots title={`Query builder — ${panel.title}`} onClose={onClose} collapsed={collapsed} onToggleCollapse={() => setCollapsed((v) => !v)} full={full} onToggleFull={() => setFull((v) => !v)} />
@@ -9286,8 +9371,7 @@ function PanelQueryDialog({
                         setSaveNote("Give the query a name first — it is saved as a named view, and that name is how you open it again.");
                         return;
                       }
-                      onSaveView?.(view);
-                      onSave({ ...draft, savedView: view.name });
+                      onSave({ ...draft, savedView: view.name }, view);
                     }}
                     className="ui-btn-primary"
                   >
@@ -9395,6 +9479,10 @@ function QueryWindow({
       : `All ${ENTITY_LABEL[initialEntity ?? "master"].toLowerCase()}`,
   );
 
+  // The ownership status line below reads the effective caller
+  // (0.8.5) and follows the supervisor toggle live, like the
+  // panel Scope line.
+  useSupervisorChangeTick();
   // The caller context the host passes (logged-in user, role, and
   // the supervisor flag): query results for a non-supervisor caller
   // already come back ownership-filtered from the Lookup methods;
@@ -9503,7 +9591,7 @@ function QueryWindow({
 
   return (
     <div
-      className={embedded ? "flex h-full min-h-0 w-full flex-col" : `window-backdrop fixed inset-0 z-50 flex items-end justify-center sm:items-center ${qwFull ? "sm:p-0" : "sm:p-4"}`}
+      className={embedded ? "flex h-full min-h-0 w-full flex-col" : `window-backdrop fixed inset-0 z-[1500] flex items-end justify-center sm:items-center ${qwFull ? "sm:p-0" : "sm:p-4"}`}
       role="dialog"
       aria-modal={embedded ? undefined : true}
       aria-label="Query window"
@@ -11901,7 +11989,7 @@ function AskPanel(props: AskPanelProps) {
       ref={panelRef}
       role="dialog"
       aria-label="Ask panel"
-      className="window-panel fixed z-[90] flex flex-col overflow-hidden"
+      className="window-panel fixed z-[600] flex flex-col overflow-hidden"
       style={style}
     >
       <div

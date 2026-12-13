@@ -750,6 +750,56 @@ export function correctedFloatingGeometry<T extends FloatingGeometry>(requested:
   };
 }
 
+/** The maximize REQUEST for a target desktop-area box, in the
+ * engine's own coordinates (0.8.5): the target is the VISIBLE
+ * desktop area (the element the user sees as the desktop), while
+ * the engine positions overlays against its own shell — and on a
+ * hosted copy the shell's box can extend ABOVE the visible area
+ * (the live demo measured the maximized panel's left / right /
+ * bottom within 1px of the desktop area but its top exactly 24px
+ * above it, height 24px over: the fill had targeted the shell
+ * box, so the correction compared the live overlay against the
+ * shell, saw an exact match, and never moved the top edge). The
+ * request is therefore the target box converted through the
+ * ENGINE area's origin — when the two boxes coincide this is the
+ * plain {0, 0, width, height} fill; when the shell sits above
+ * the visible area the request starts that far DOWN inside the
+ * shell, so the rendered top lands on the visible area's top.
+ * Pure. */
+export function maximizedRequestGeometry(targetArea: DesktopArea, engineArea: DesktopArea): FloatingGeometry {
+  return desktopSpaceGeometry(maximizedFloatingGeometryInArea(targetArea), engineArea);
+}
+
+/** Whether a measured overlay box already IS the target area box,
+ * every edge within `tolerancePx` (0.8.5) — the maximize
+ * correction loop's stop condition. The TOP edge is checked
+ * exactly like the other three: a panel 24px too high with the
+ * other edges flush does NOT match. Pure. */
+export function floatingGeometryMatchesArea(measuredOverlay: FloatingGeometry, area: DesktopArea, tolerancePx = 1): boolean {
+  return (
+    Math.abs(measuredOverlay.x - area.left) <= tolerancePx &&
+    Math.abs(measuredOverlay.y - area.top) <= tolerancePx &&
+    Math.abs(measuredOverlay.width - area.width) <= tolerancePx &&
+    Math.abs(measuredOverlay.height - area.height) <= tolerancePx
+  );
+}
+
+/** One step of the maximize correction LOOP (0.8.5): null when
+ * the live overlay already matches the target area box (stop —
+ * nothing moves), otherwise the next request, corrected from the
+ * LAST request by the measured error on every edge, top
+ * included. The caller re-anchors, re-measures on the next
+ * frame, and steps again (bounded): a constant mapping error
+ * converges in one step, and a non-linear one (an engine clamp,
+ * a title-bar height added to the overlay, a bottom anchor)
+ * converges over the following steps instead of leaving the
+ * residual on whichever edge the single 0.8.4 correction could
+ * not move. Pure. */
+export function nextMaximizeCorrection<T extends FloatingGeometry>(requested: T, measuredOverlay: FloatingGeometry, targetArea: DesktopArea, tolerancePx = 1): T | null {
+  if (floatingGeometryMatchesArea(measuredOverlay, targetArea, tolerancePx)) return null;
+  return correctedFloatingGeometry(requested, measuredOverlay, targetArea);
+}
+
 // --------------------------------------------- close all / close others
 // The target sets for the bulk closes (0.8.2), as pure functions
 // over the open panel ids, in open order. Every entry point — the

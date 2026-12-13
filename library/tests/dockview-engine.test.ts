@@ -26,10 +26,13 @@ import {
   desktopSpaceGeometry,
   escapeClosesPanel,
   frontPanelId,
+  floatingGeometryMatchesArea,
   formHierarchy,
   hierarchyTitle,
   maximizedFloatingGeometry,
   maximizedFloatingGeometryInArea,
+  maximizedRequestGeometry,
+  nextMaximizeCorrection,
   pageSpaceGeometry,
   panelIdsForCloseAll,
   panelIdsForCloseOthers,
@@ -1252,5 +1255,133 @@ describe("tab context menu layer + menu scrolling (0.8.4) — demo wiring pins",
     // menu's lower items are reachable by wheel at any viewport.
     expect(app).toContain("max-h-[min(75dvh,36rem)]");
     expect(app).toContain("overflow-y-auto overscroll-contain");
+  });
+});
+
+// ------------------------------------------------------------ 0.8.5
+// The patch round from the live demo e2e retest (0.8.4 on
+// demo.ojas.here, viewport 1289x850): maximize top edge 24px too
+// high, Query View Scope line frozen, query-builder dialog behind
+// floating panels, Save query panel refresh lag.
+
+describe("maximize top edge (0.8.5) — overlay origin above the desktop area", () => {
+  // The demo's exact measurements: desktop area L345 R1232 T78
+  // B796; maximized floating panel L346 R1231 T54 B795 — left /
+  // right / bottom within 1px, top exactly 24px above the area,
+  // height 24px over. The harness models why: the engine shell
+  // (the element overlays are positioned against) extends 24px
+  // ABOVE the visible desktop area, bottom flush. The 0.8.4
+  // fill targeted the shell box and its correction compared the
+  // live overlay against the shell — an exact match — so the
+  // top edge never moved.
+  const area = { left: 345, top: 78, width: 887, height: 718 };
+  const shell = { left: 345, top: 54, width: 887, height: 742 };
+  const render = (g: { x: number; y: number; width: number; height: number }) => ({
+    x: shell.left + g.x,
+    y: shell.top + g.y,
+    width: g.width,
+    height: g.height,
+  });
+
+  test("reproduces the -24px top error: targeting the shell box fills the shell, not the desktop area", () => {
+    const attempt = desktopSpaceGeometry(maximizedFloatingGeometryInArea(shell), shell);
+    const rendered = render(attempt);
+    // The live symptom, exactly: top 24px above the area top,
+    // bottom flush, height 24px over.
+    expect(rendered.y).toBe(area.top - 24);
+    expect(rendered.y + rendered.height).toBe(area.top + area.height);
+    expect(rendered.height).toBe(area.height + 24);
+    // And the 0.8.4 correction against the SHELL saw an exact
+    // match — identity, top never corrected.
+    expect(correctedFloatingGeometry(attempt, rendered, shell)).toEqual(attempt);
+    // Against the visible area it does NOT match: the top edge
+    // is checked exactly like the other three.
+    expect(floatingGeometryMatchesArea(rendered, area)).toBe(false);
+  });
+
+  test("the fix targets the visible area box: the maximized top lands exactly on the area top", () => {
+    const request = maximizedRequestGeometry(area, shell);
+    // The request starts 24px DOWN inside the shell — the
+    // asymmetry the old fill missed, applied to the top edge
+    // the same way as the other three.
+    expect(request).toEqual({ x: 0, y: 24, width: area.width, height: area.height });
+    const rendered = render(request);
+    expect(rendered).toEqual({ x: area.left, y: area.top, width: area.width, height: area.height });
+    expect(rendered.y).toBe(area.top);
+    expect(floatingGeometryMatchesArea(rendered, area)).toBe(true);
+    // Already exact: the correction loop stops, nothing moves.
+    expect(nextMaximizeCorrection(request, rendered, area)).toBeNull();
+  });
+
+  test("when shell and visible area coincide, the request is the plain fill", () => {
+    expect(maximizedRequestGeometry(area, area)).toEqual({ x: 0, y: 0, width: area.width, height: area.height });
+  });
+
+  test("the correction loop converges when the engine grows the overlay by its title bar, bottom-pinned", () => {
+    // A non-linear mapping: rendered height = requested + 24
+    // (title bar), bottom pinned to the requested bottom — one
+    // correction cannot land every edge; the loop must.
+    const renderGrown = (g: { x: number; y: number; width: number; height: number }) => ({
+      x: shell.left + g.x,
+      y: shell.top + g.y + g.height - (g.height + 24),
+      width: g.width,
+      height: g.height + 24,
+    });
+    let requested = maximizedRequestGeometry(area, shell);
+    let rendered = renderGrown(requested);
+    expect(rendered.y).toBe(area.top - 24);
+    for (let step = 0; step < 4; step++) {
+      const next = nextMaximizeCorrection(requested, rendered, area);
+      if (!next) break;
+      requested = next;
+      rendered = renderGrown(requested);
+    }
+    expect(rendered.y).toBe(area.top);
+    expect(rendered.height).toBe(area.height);
+    expect(floatingGeometryMatchesArea(rendered, area)).toBe(true);
+    expect(nextMaximizeCorrection(requested, rendered, area)).toBeNull();
+  });
+});
+
+describe("dialog layer + save-query wiring (0.8.5) — demo wiring pins", () => {
+  test("the query-builder dialog and sibling dialogs/sheets layer above the floating panels", () => {
+    const app = readFileSync(new URL("../../client/src/App.tsx", import.meta.url), "utf8");
+    // Floating overlays sit at z 400 + 2 per panel; modal
+    // dialogs/sheets at 1500, Ask at 600 — no modal surface
+    // left at z-50 behind the panels (the demo defect: the
+    // query builder's value field covered by floating panels).
+    expect(app).toContain('aria-label={`Query builder for panel ${panel.title}`}');
+    expect(app).not.toContain("fixed inset-0 z-50");
+    expect(app.match(/fixed inset-0 z-\[1500\]/g)?.length).toBe(4);
+    expect(app).not.toContain("z-[90]");
+    expect(app.match(/z-\[600\]/g)?.length).toBe(2);
+    // Below the app menus (header 2000 / backdrop 1990), like
+    // the tab context menu's layer.
+    const css = readFileSync(new URL("../../client/src/theme.css", import.meta.url), "utf8");
+    expect(css).toContain("modal dialogs and sheets");
+    expect(css).toContain("--dv-overlay-z-index: 400;");
+  });
+
+  test("Save query persists panels + saved view in ONE save and updates the panel immediately", () => {
+    const app = readFileSync(new URL("../../client/src/App.tsx", import.meta.url), "utf8");
+    // The builder hands spec + named view to ONE callback…
+    expect(app).toContain("onSave({ ...draft, savedView: view.name }, view);");
+    expect(app).not.toContain("onSaveView");
+    // …the caller writes both in a single mutation (the 0.8.4
+    // pair of back-to-back saves raced and the panel showed the
+    // old count until refresh)…
+    expect(app).toContain("saveLayout.mutate({ panels: nextPanels, density: data.density, panelCount: data.panelCount, markCustomized: true, savedViews: nextViews });");
+    // …and the dashboard cache updates optimistically in the
+    // same interaction, so filtering/count change at once.
+    expect(app).toContain('queryClient.setQueryData<Data>(["dashboard"]');
+    // …and the engine-hosted panel contents re-render on the
+    // data change: portal bodies read through the bridge and do
+    // not re-render with the app (the probe showed the old count
+    // surviving even with the cache updated), so the app fires
+    // a panel-content signal on every data change and both
+    // content roots subscribe.
+    expect(app).toContain("notifyPanelContentChanged()");
+    expect(app).toContain("}, [data]);");
+    expect(app.split("usePanelContentTick();").length - 1).toBe(2);
   });
 });

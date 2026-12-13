@@ -639,6 +639,39 @@ users never see it, and changing it is a library code change. Keep
 it that way when integrating — do not grow Settings toggles for
 behavior rules.
 
+### Default startup layout (0.8.5)
+
+A fresh dashboard — one with **no saved layout state yet** —
+opens with the library's default startup layout, declared in
+`DASHBOARD_BEHAVIOR.startup` (`src/mvc.ts`): layout mode
+`"docked"` and four chart panels (Master records, Transactions,
+Linked records, Activity — a chart panel each, all visible at
+once). This is integrator configuration in the same internal
+config as the other behavior rules — not a Settings surface and
+not part of the settings JSON.
+
+To configure it, edit `startup` (or pass your own `StartupConfig`
+to the resolvers):
+
+- `layoutMode` / `panels` — the base default.
+- `byRole` — per-role overrides keyed by role name; either field
+  may be omitted and the base supplies it. Resolution
+  (`defaultStartupFor(caller, config?)`) uses the `CallerContext`
+  the host passes (§6d — the same role mechanism as the
+  supervisor flag): an exact role match (case-insensitive) wins;
+  a supervisor caller with no role match uses the `"supervisor"`
+  entry when declared; any other role — including one the config
+  does not know — falls back to the base default.
+
+Apply it exactly once, when the dashboard state is first
+created: `resolveStartupLayout(savedLayout, caller, config?)`
+returns a non-null saved layout untouched — **a saved layout
+always wins**, and once the user changes anything, the saved
+state governs like every other layout rule. Only a null saved
+layout receives the resolved default, which the host then
+persists as the initial layout (mapping each panel spec to a
+full panel through its usual panel factory).
+
 ## 5b. The Settings surface: everyday settings vs. Advanced & configuration (0.6.0)
 
 The Settings sheet is deliberately two-tiered, so an end user is

@@ -16,7 +16,7 @@
 // against it unchanged. See INTEGRATION.md for the full contract,
 // including the dashboard-level actions (getDashboard, saveLayout, …).
 
-import type { CallerContext, DashboardData, OwnershipConfig, Panel, RecordKind, RelationshipMapping, SavedView } from "./types";
+import type { Accent, CallerContext, DashboardData, LayoutMode, OwnershipConfig, Panel, RecordKind, RelationshipMapping, SavedView } from "./types";
 import { mergeAskPromptConfig, type AskPromptConfig } from "./ask";
 
 export interface DeclaredField {
@@ -851,6 +851,49 @@ export const DASHBOARD_BEHAVIOR = {
      */
     roles: ["Admin"],
   },
+  startup: {
+    /**
+     * The DEFAULT STARTUP layout (0.8.5): what a FRESH dashboard —
+     * one with no saved layout state yet — opens with when the
+     * library is integrated: Docked mode with four chart panels,
+     * all visible at once. This is integrator configuration, not
+     * a user setting: a host changes the base default and/or
+     * adds per-role overrides here (or passes its own config to
+     * `defaultStartupFor` / `resolveStartupLayout`), and the
+     * caller's role — from the CallerContext the host passes,
+     * the same mechanism as the supervisor flag — picks the
+     * override: an exact role match wins; a supervisor caller
+     * with no role match uses the "supervisor" entry; any other
+     * role (including an unknown one) falls back to the base
+     * default. The default applies ONLY when there is no saved
+     * layout: a saved layout always wins, and once the user
+     * changes anything the saved state governs, exactly like
+     * every other layout persistence rule.
+     */
+    layoutMode: "docked",
+    panels: [
+      { type: "chart", entity: "master", title: "Master records — trend", accent: "teal" },
+      { type: "chart", entity: "transaction", title: "Transactions — trend", accent: "indigo" },
+      { type: "chart", entity: "linked", title: "Linked records — trend", accent: "amber" },
+      { type: "chart", entity: "activity", title: "Activity — trend", accent: "rose" },
+    ],
+    byRole: {
+      supervisor: {
+        panels: [
+          { type: "chart", entity: "master", title: "Master records — trend", accent: "teal" },
+          { type: "chart", entity: "transaction", title: "Transactions — trend", accent: "indigo" },
+          { type: "chart", entity: "linked", title: "Linked records — trend", accent: "amber" },
+          { type: "chart", entity: "activity", title: "Activity — trend", accent: "rose" },
+        ],
+      },
+      Viewer: {
+        panels: [
+          { type: "chart", entity: "master", title: "Master records — trend", accent: "teal" },
+          { type: "chart", entity: "activity", title: "Activity — trend", accent: "rose" },
+        ],
+      },
+    },
+  },
   ownership: {
     /**
      * The ownership default for query results: a non-supervisor
@@ -1238,6 +1281,120 @@ export function scopedCaller(caller: CallerContext, scope: string): CallerContex
     return caller.supervisor ? caller : { user: caller.user, role: caller.role, supervisor: true };
   }
   return { user: s, role: caller.role, supervisor: false };
+}
+
+/** The user-scope dropdown's effective value for a panel
+ * (0.8.5): the panel's explicit selection when it has one,
+ * otherwise the caller's default — "all" for a supervisor, the
+ * caller's own username for anyone else. Derived from the SAME
+ * effective caller the panel header / tree note / result counts
+ * read (the host's caller context, demo supervisor override
+ * included), never from a stored copy. Pure. */
+export function effectiveOwnerScopeValue(caller: CallerContext, scope: string): string {
+  const s = (scope ?? "").trim();
+  if (s) return s;
+  return caller.supervisor ? "all" : caller.user;
+}
+
+/** The panel's Scope line (0.8.5): what the user-scope dropdown
+ * means, derived from the effective caller + the panel's
+ * selection at render time. The line follows the supervisor
+ * state live: with no explicit selection it flips between the
+ * own-records and every-user's-records wording as the effective
+ * supervisor flag flips; with an explicit selection the
+ * filtering it names stays the selection's (the line never
+ * claims a wider scope than the panel runs), and the wording
+ * still names the supervisor state, so flipping the demo
+ * TESTING toggle visibly changes the line either way — the
+ * 0.8.4 demo defect was a line frozen on "your own records
+ * (signed in as owner)" with the toggle both On and Off while
+ * the header, tree note, and counts followed it. Pure. */
+export function ownerScopeLine(caller: CallerContext, scope: string): string {
+  const explicit = (scope ?? "").trim();
+  const value = effectiveOwnerScopeValue(caller, scope);
+  if (value.toLowerCase() === "all") {
+    return caller.supervisor
+      ? "Scope: every user's records — supervisor, so no ownership filter applies to you (the same effective scope the query editor's filter line shows)."
+      : "Scope: every user's records.";
+  }
+  if (value === caller.user) {
+    return caller.supervisor && explicit
+      ? `Scope: your own records (signed in as ${caller.user}) — supervisor mode is on, but this panel's user scope is set to your own records; toggle to All users to see everyone's.`
+      : `Scope: your own records (signed in as ${caller.user}) — toggle to another user or All users to see theirs.`;
+  }
+  return caller.supervisor
+    ? `Scope: only ${value}'s records — the ownership view that user gets (supervisor mode is on; toggle to All users for every record).`
+    : `Scope: only ${value}'s records — the ownership view that user gets.`;
+}
+
+// ------------------------------------------- default startup layout
+// The default startup layout (0.8.5): see
+// DASHBOARD_BEHAVIOR.startup. An integrator configures the base
+// default and per-role overrides in that config (or passes its
+// own config object to these functions); the host resolves it
+// ONCE, when a dashboard has no saved layout yet, from the
+// caller context it passes — the caller's role, the same
+// mechanism as the supervisor flag.
+
+/** One panel of a startup layout: a chart panel from the
+ * template's panel set, bound to an entity. */
+export interface StartupPanelSpec {
+  type: "chart";
+  entity: RecordKind;
+  title: string;
+  accent: Accent;
+}
+
+/** A per-role startup override: either field may be omitted —
+ * the base default supplies it. */
+export interface StartupRoleOverride {
+  layoutMode?: LayoutMode;
+  panels?: readonly StartupPanelSpec[];
+}
+
+/** The startup configuration shape (DASHBOARD_BEHAVIOR.startup
+ * is the shipped default). */
+export interface StartupConfig {
+  layoutMode: LayoutMode;
+  panels: readonly StartupPanelSpec[];
+  byRole?: Readonly<Record<string, StartupRoleOverride>>;
+}
+
+/** A resolved startup layout: the mode plus the panel specs,
+ * every panel visible (docked and simultaneously visible). */
+export interface DefaultStartup {
+  layoutMode: LayoutMode;
+  panels: (StartupPanelSpec & { visible: true })[];
+}
+
+/** Resolve the default startup layout for a caller (0.8.5):
+ * an exact role match in `byRole` (case-insensitive) wins; a
+ * supervisor caller with no role match uses the "supervisor"
+ * entry when declared; every other caller — including a role
+ * the config does not know — falls back to the base default.
+ * Fresh objects are returned on every call; the config is
+ * never mutated. Pure. */
+export function defaultStartupFor(caller: CallerContext, config: StartupConfig = DASHBOARD_BEHAVIOR.startup): DefaultStartup {
+  const byRole = config.byRole ?? {};
+  const roleKey = Object.keys(byRole).find((k) => k.toLowerCase() === (caller.role ?? "").trim().toLowerCase());
+  const supKey = caller.supervisor ? Object.keys(byRole).find((k) => k.toLowerCase() === "supervisor") : undefined;
+  const override = (roleKey ? byRole[roleKey] : undefined) ?? (supKey ? byRole[supKey] : undefined);
+  const panels = override?.panels ?? config.panels;
+  return {
+    layoutMode: override?.layoutMode ?? config.layoutMode,
+    panels: panels.map((pn) => ({ ...pn, visible: true as const })),
+  };
+}
+
+/** Apply the startup rule to a dashboard's layout state
+ * (0.8.5): a SAVED layout (non-null) is returned untouched —
+ * the saved state always wins, and once the user changes
+ * anything the saved state governs. Only a fresh dashboard
+ * (null saved layout) gets the caller's resolved default.
+ * Pure. */
+export function resolveStartupLayout<T>(savedLayout: T | null, caller: CallerContext, config: StartupConfig = DASHBOARD_BEHAVIOR.startup): T | DefaultStartup {
+  if (savedLayout != null) return savedLayout;
+  return defaultStartupFor(caller, config);
 }
 
 // ------------------------------------------- views export / import (JSON)

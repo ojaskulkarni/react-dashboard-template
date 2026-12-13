@@ -15,7 +15,7 @@ namespace OjasKulkarni.Dashboard;
 /// </summary>
 public static class DashboardUi
 {
-    public const string Version = "0.8.4";
+    public const string Version = "0.8.5";
 
     /// <summary>The route the host's contract is discovered at.</summary>
     public const string ContractRoute = "/api/dashboard/contract";

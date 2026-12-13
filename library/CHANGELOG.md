@@ -1,5 +1,94 @@
 # Changelog — @ojaskulkarni/dashboard-ui
 
+## 0.8.5 — 2026-12-13
+
+Patch release from the live demo e2e retest (0.8.4 on
+demo.ojas.here, viewport 1289x850). Settings persistence,
+close-all, sub-view restore, Esc-in-field, menu scroll,
+panel-to-front, docked four-panel behavior, query
+displayed-value matching, and Save query naming/persistence
+were verified working and are unchanged. Four defects fixed,
+plus one type alignment.
+
+- **Maximize top edge**: the maximized floating panel's left /
+  right / bottom landed within 1px of the desktop area, but
+  its top sat exactly 24px above the area top (height 24px
+  over, bottom flush). The fill targeted the engine shell's
+  box — which extends 24px above the visible desktop area on
+  the demo — and the 0.8.4 correction compared the live
+  overlay against that same shell box, saw an exact match, and
+  never moved the top. Maximize now targets the VISIBLE
+  desktop-area box: the request is that box converted through
+  the engine area's origin (`maximizedRequestGeometry`, so it
+  starts 24px down inside the shell), and the self-correction
+  is a bounded LOOP (`nextMaximizeCorrection` /
+  `floatingGeometryMatchesArea`) that re-measures and
+  re-anchors until every edge — top included, checked exactly
+  like the other three — is within a pixel. Restore still
+  returns the exact pre-maximize geometry. Tests reproduce the
+  −24px top error against a harness whose overlay origin sits
+  above the desktop area (the demo's exact measurements), then
+  assert the fix lands exactly on the area top, and that the
+  loop converges under a title-bar-height growth mapping.
+- **Query View Scope line follows the supervisor override**:
+  the line read "your own records (signed in as owner)" with
+  the View → TESTING supervisor toggle both On and Off, even
+  after reload, while the panel header, tree note, and result
+  counts followed it. The line now derives from the same
+  effective caller those surfaces read, via the pure rules
+  `effectiveOwnerScopeValue` / `ownerScopeLine`, and the scope
+  component (plus the query builder's Filter line and the
+  Query window's status line) subscribes to the
+  supervisor-toggle signal itself, so it flips live wherever
+  the panel is hosted. With an explicit panel scope the line
+  keeps naming that scope's filtering and also names the
+  supervisor state, so the text changes with the toggle
+  either way. Tests flip the override and assert the scope
+  text changes in both directions.
+- **Query-builder dialog above floating panels**: the dialog
+  (z-50) rendered BEHIND floating panels (z 400 + 2 per
+  panel), its value field covered until panels were moved or
+  closed. Modal dialogs/sheets — query builder, Query window,
+  Settings sheets, maximized Data Tree — now sit at z 1500,
+  Ask panel/launcher at 600, below the app menus (backdrop
+  1990, open-menu header 2000) and consistent with the tab
+  context menu's layer. A layering pin test covers it.
+- **Save query updates the panel immediately**: saving fired
+  two back-to-back layout saves (saved views carrying the old
+  panel list, then the panel save) that raced, so the panel
+  kept showing the old count until a refresh. The builder now
+  hands spec + named view to one callback; the caller persists
+  panels + saved views in ONE mutation and updates the
+  dashboard cache optimistically in the same interaction, so
+  the panel's filtering and count change at once. Engine-hosted
+  panel contents also re-render whenever the dashboard data
+  changes (a panel-content change signal the app fires on every
+  data change): portal bodies read through a bridge and do not
+  re-render with the app, which alone would have kept the old
+  count on screen even with the cache already updated.
+- **Default startup layout (new, integrator-configured)**: a
+  fresh dashboard (no saved layout yet) opens in Docked mode
+  with four chart panels loaded — declared in the new
+  `DASHBOARD_BEHAVIOR.startup` config with per-role overrides
+  (`byRole`: exact role match, then the `"supervisor"` entry
+  for supervisor callers, then the base default; unknown roles
+  fall back to the base), resolved from the host's caller
+  context by the new `defaultStartupFor` /
+  `resolveStartupLayout` rules. It applies only when there is
+  no saved layout — a saved layout always wins. Tests cover
+  the base default, a role override, saved-layout precedence,
+  and the unknown-role fallback.
+- **Type alignment**: `QuerySpec.conditions` is now required
+  in the library types, matching the space's panel spec —
+  every construction site sets it, so porting the app code no
+  longer needs the `conditions: draft.conditions ?? []`
+  deviation. Runtime behavior unchanged.
+
+Note: the earlier "Category contains Food returns 0" finding
+was a misdiagnosis — the records' Category field is empty and
+"Food & Beverage" is the Meta field; Meta contains "Food"
+matches correctly. No change there.
+
 ## 0.8.4 — 2026-12-13
 
 Patch release from the detailed live e2e on the hosted demo

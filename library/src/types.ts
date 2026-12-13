@@ -55,8 +55,11 @@ export interface QuerySpec {
   savedView?: string;
   /** Query-builder conditions (declared field / comparison / value)
    * built in the per-panel query builder; every condition must
-   * match (AND semantics). Absent/empty = no conditions. */
-  conditions?: Array<{
+   * match (AND semantics). Empty = no conditions. Required
+   * (0.8.5, aligned with the space's panel spec — every
+   * construction site sets it, so app code needs no
+   * `conditions ?? []` deviation when porting). */
+  conditions: Array<{
     field: string;
     op: "contains" | "equals" | "starts" | "notcontains" | "empty" | "notempty";
     value: string;

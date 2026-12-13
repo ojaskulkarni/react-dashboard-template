@@ -14,6 +14,56 @@ The two markers always match. Check this file for the notes on your
 version jump before rebuilding; contract changes are called out
 explicitly, and anything not mentioned here is additive or internal.
 
+## 0.8.5 — Maximize top edge, scope line, dialog layer, save-query refresh
+
+The library ships as source, as before; copy the new source over
+the old and rebuild. What changes for a host:
+
+- **Maximize targets the visible desktop area, correction
+  loops**: measure BOTH boxes — the engine shell (the
+  coordinate space requests convert through, as in 0.8.4) and
+  the visible desktop element (the box the maximized panel
+  must fill). Build the request with
+  `maximizedRequestGeometry(visibleArea, engineArea)` and run
+  the correction as a bounded loop: measure the live overlay,
+  step with `nextMaximizeCorrection(requested, live,
+  visibleArea)` (null = every edge within a pixel, stop),
+  re-anchor, re-measure next frame, at most four steps. A host
+  that targeted the shell box alone keeps the demo's defect:
+  top edge exactly one title-bar height too high.
+- **Scope line from the effective caller**: render the panel
+  Scope line with `ownerScopeLine(caller, panel.ownerScope)`
+  and the dropdown value with
+  `effectiveOwnerScopeValue(caller, panel.ownerScope)`, where
+  `caller` is the same effective caller context the header /
+  counts read (demo override included). Subscribe the scope
+  component itself to your supervisor-toggle signal so it
+  flips live in every hosting (portal, workspace, stacked).
+- **Dialog layering**: floating panels sit at z 400 + 2 per
+  panel. Put modal dialogs/sheets above that layer (the demo
+  wiring uses 1500; Ask 600), below the app menus (backdrop
+  1990, open-menu header 2000). A z-50 dialog renders behind
+  floating panels.
+- **Save query in one save**: the builder's save callback now
+  carries spec + named view together; persist the panel list
+  and the saved-views list in ONE layout mutation and update
+  the client cache optimistically, so the panel re-filters in
+  the same interaction. Two back-to-back saves race.
+- **Default startup layout (new)**: `DASHBOARD_BEHAVIOR.startup`
+  declares what a fresh dashboard (no saved layout) opens with —
+  Docked mode, four chart panels — with per-role overrides in
+  `byRole`, resolved from the host's `CallerContext` by the new
+  `defaultStartupFor` / `resolveStartupLayout` rules (exact role
+  match → `"supervisor"` entry for supervisor callers → base
+  default; unknown roles fall back to the base). Apply it only
+  when creating state: a saved layout is returned untouched and
+  always wins. See INTEGRATION.md §5a, "Default startup layout".
+- **`QuerySpec.conditions` is required** (was optional): every
+  construction site already sets it; a host object literal
+  omitting it now fails typecheck — add `conditions: []`.
+  Runtime behavior is unchanged; the `conditions ?? []` port
+  deviation is no longer needed.
+
 ## 0.8.4 — Maximize self-correction, sub-view persistence, Esc, context-menu layer, query builder, front rule
 
 The library ships as source, as before; copy the new source over

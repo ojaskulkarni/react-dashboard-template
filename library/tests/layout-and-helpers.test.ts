@@ -4,7 +4,8 @@
 
 import { describe, expect, test } from "bun:test";
 import { apiPieSegments, applyQueryConditions, backInPanel, dockPanelOrder, entityBarValues, entityCount, groupedCounts, groupsVisibleForRole, isCreatedDaysAgo, navigateView, parseDetailFieldValues, roleForUser, savedViewFromQuery } from "../src/helpers";
-import { buildViewsExport, parseViewsExport } from "../src/mvc";
+import { buildViewsExport, DASHBOARD_BEHAVIOR, defaultStartupFor, effectiveOwnerScopeValue, ownerScopeLine, parseViewsExport, resolveStartupLayout, setDemoSupervisorOverride, supervisorModeEnabled, type StartupConfig } from "../src/mvc";
+import type { CallerContext } from "../src/types";
 import { fixture } from "./fixture";
 
 describe("layout persistence shape", () => {
@@ -289,5 +290,116 @@ describe("save query persists a named saved view (0.8.4)", () => {
       expect(parsed.value.savedViews).toEqual([view]);
       expect(applyQueryConditions(rows, parsed.value.savedViews[0]!.conditions ?? []).map((r) => r.id)).toEqual([1]);
     }
+  });
+});
+
+describe("Query View Scope line follows the supervisor override (0.8.5)", () => {
+  // The demo defect: the Scope line read "your own records
+  // (signed in as owner)" with the View -> TESTING supervisor
+  // toggle both On and Off, including after reload, while the
+  // panel header, tree note, and result counts followed it.
+  // The line now derives from the same effective caller those
+  // surfaces read; flipping the override flips the text.
+  const caller = (): CallerContext => ({ user: "owner", role: "Admin", supervisor: supervisorModeEnabled() });
+
+  test("flipping the override flips the scope text live, both ways", () => {
+    try {
+      setDemoSupervisorOverride(false);
+      expect(effectiveOwnerScopeValue(caller(), "")).toBe("owner");
+      expect(ownerScopeLine(caller(), "")).toContain("your own records (signed in as owner)");
+      setDemoSupervisorOverride(true);
+      expect(effectiveOwnerScopeValue(caller(), "")).toBe("all");
+      expect(ownerScopeLine(caller(), "")).toContain("every user's records — supervisor");
+      setDemoSupervisorOverride(false);
+      expect(ownerScopeLine(caller(), "")).toContain("your own records (signed in as owner)");
+    } finally {
+      setDemoSupervisorOverride(null);
+    }
+  });
+
+  test("an explicit panel scope keeps its filtering and still names the supervisor state", () => {
+    try {
+      setDemoSupervisorOverride(false);
+      const off = ownerScopeLine(caller(), "owner");
+      expect(off).toContain("your own records (signed in as owner)");
+      expect(off).not.toContain("supervisor mode is on");
+      setDemoSupervisorOverride(true);
+      const on = ownerScopeLine(caller(), "owner");
+      // The panel still runs its explicit own-records scope —
+      // the line never claims a wider scope than it runs — and
+      // the text visibly changes with the toggle.
+      expect(on).toContain("your own records (signed in as owner)");
+      expect(on).toContain("supervisor mode is on");
+      expect(on).not.toBe(off);
+      expect(effectiveOwnerScopeValue(caller(), "owner")).toBe("owner");
+      expect(ownerScopeLine(caller(), "clerk")).toContain("only clerk's records");
+      expect(ownerScopeLine(caller(), "clerk")).toContain("supervisor mode is on");
+      expect(ownerScopeLine(caller(), "all")).toContain("every user's records — supervisor");
+    } finally {
+      setDemoSupervisorOverride(null);
+    }
+  });
+});
+
+describe("default startup layout (0.8.5) — docked, four chart panels, role-configurable", () => {
+  const admin: CallerContext = { user: "owner", role: "Admin", supervisor: true };
+  const clerk: CallerContext = { user: "clerk", role: "Clerk", supervisor: false };
+
+  test("fresh state applies the base default: docked, four chart panels, all visible", () => {
+    const startup = resolveStartupLayout(null, clerk);
+    expect(startup).not.toBeNull();
+    const layout = startup as ReturnType<typeof defaultStartupFor>;
+    expect(layout.layoutMode).toBe("docked");
+    expect(DASHBOARD_BEHAVIOR.startup.layoutMode).toBe("docked");
+    expect(layout.panels).toHaveLength(4);
+    expect(layout.panels.every((pn) => pn.type === "chart")).toBe(true);
+    expect(layout.panels.every((pn) => pn.visible === true)).toBe(true);
+    expect(layout.panels.map((pn) => pn.entity)).toEqual(["master", "transaction", "linked", "activity"]);
+    // Fresh copies on every call — the config is never mutated
+    // or shared.
+    expect(defaultStartupFor(clerk).panels).not.toBe(layout.panels);
+    expect(defaultStartupFor(clerk)).toEqual(layout);
+  });
+
+  test("a role override changes the applied default; a supervisor caller uses the supervisor entry", () => {
+    // Viewer is declared in the shipped config with two panels.
+    const viewer = defaultStartupFor({ user: "v", role: "Viewer", supervisor: false });
+    expect(viewer.panels).toHaveLength(2);
+    expect(viewer.layoutMode).toBe("docked");
+    // An integrator's own config: Admin gets a different set
+    // and count than the base default.
+    const custom: StartupConfig = {
+      layoutMode: "docked",
+      panels: [{ type: "chart", entity: "master", title: "Base chart", accent: "teal" }],
+      byRole: {
+        Admin: {
+          panels: [
+            { type: "chart", entity: "master", title: "Admin 1", accent: "teal" },
+            { type: "chart", entity: "transaction", title: "Admin 2", accent: "indigo" },
+            { type: "chart", entity: "linked", title: "Admin 3", accent: "amber" },
+          ],
+        },
+        supervisor: { panels: [{ type: "chart", entity: "activity", title: "Supervisor chart", accent: "rose" }] },
+      },
+    };
+    expect(defaultStartupFor(admin, custom).panels.map((pn) => pn.title)).toEqual(["Admin 1", "Admin 2", "Admin 3"]);
+    // Role match is case-insensitive, like roleTemplateFor.
+    expect(defaultStartupFor({ ...admin, role: "admin" }, custom).panels).toHaveLength(3);
+    // A supervisor whose role has no entry uses "supervisor".
+    expect(defaultStartupFor({ user: "s", role: "Manager", supervisor: true }, custom).panels.map((pn) => pn.title)).toEqual(["Supervisor chart"]);
+    expect(defaultStartupFor(clerk, custom).panels.map((pn) => pn.title)).toEqual(["Base chart"]);
+  });
+
+  test("an existing saved layout is not overridden — the saved state wins, returned untouched", () => {
+    const saved = { layoutMode: "overlap" as const, panels: [{ type: "notes" as const, title: "Mine" }] };
+    expect(resolveStartupLayout(saved, admin)).toBe(saved);
+    expect(resolveStartupLayout(saved, clerk)).toBe(saved);
+  });
+
+  test("an unknown role falls back to the base default", () => {
+    const unknown = defaultStartupFor({ user: "x", role: "Wizard", supervisor: false });
+    expect(unknown).toEqual(defaultStartupFor(clerk));
+    expect(unknown.panels).toHaveLength(4);
+    expect(resolveStartupLayout(null, { user: "x", role: "Wizard", supervisor: false })).toEqual(unknown);
   });
 });
