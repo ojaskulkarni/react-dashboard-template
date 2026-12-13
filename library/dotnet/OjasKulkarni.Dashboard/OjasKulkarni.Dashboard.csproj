@@ -17,7 +17,7 @@
     <TargetFramework>net8.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>0.8.2</Version>
+    <Version>0.8.3</Version>
     <Authors>Ojas Kulkarni</Authors>
     <Description>Dashboard library source for MVC hosts: entity/dashboard controller contract, declared form metadata, and the Ask-panel (agentic interface) bridge. Included in the host project and builds with it. Pair with the @ojaskulkarni/dashboard-ui JS package.</Description>
   </PropertyGroup>

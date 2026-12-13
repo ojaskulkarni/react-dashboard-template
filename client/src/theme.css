@@ -427,6 +427,26 @@
    dashboard in both palettes. The active panel's tab carries the
    accent — the visible highlight the active-panel event drives.
    --------------------------------------------------------------- */
+/* The floating-panel layer (0.8.3): the engine gives each
+   floating overlay z-index calc(var(--dv-overlay-z-index) + 2·i),
+   and its theme declares the variable as 999 on the shell
+   element (.dv-shell) — that layer floats above everything in
+   the app, including the menu bar's dropdowns, so menu items
+   under a panel could not be clicked. The dashboard pins the
+   layer's base to 400, and an open menu's header rises to z-600
+   (above the panel layer); sheets / Ask keep their existing
+   places below it. The override MUST target the shell element
+   itself, with higher specificity than the theme's own
+   single-class rule: custom properties inherit from the NEAREST
+   declaring ancestor, and the shell — which carries the theme's
+   999 — is the overlays' nearest declaring ancestor (the overlay
+   host hangs off the shell, a sibling of the themed gridview
+   element), so declaring the variable on the theme class or on
+   the desktop wrapper has no effect on the overlays at all. */
+.dockview-desktop .dv-shell {
+  --dv-overlay-z-index: 400;
+}
+
 .dockview-theme-dashboard {
   --dv-group-view-background-color: var(--surface);
   --dv-tabs-and-actions-container-background-color: var(--surface-alt);

@@ -14,6 +14,49 @@ The two markers always match. Check this file for the notes on your
 version jump before rebuilding; contract changes are called out
 explicitly, and anything not mentioned here is additive or internal.
 
+## 0.8.3 — Desktop-area geometry, exact restore, menus above panels
+
+The library ships as source, as before; copy the new source over
+the old and rebuild. What changes for a host:
+
+- **Measure the desktop area; never assume its origin**: the
+  engine module's new desktop-area rules (`DesktopArea` and the
+  `…InArea` geometry functions in the engine module) take the
+  desktop element's measured bounding box — position AND size, in
+  page coordinates — and compute cascade slots, clamping,
+  maximize fill, and restore against that box. A host whose
+  chrome offsets the desktop from the page origin (a top bar, a
+  sidebar) MUST route floating geometry through these rules (or
+  convert with `desktopSpaceGeometry` / `pageSpaceGeometry` at
+  the boundary): the 0.8.2 width/height-only rules silently
+  assume the area starts at the page's 0,0, which placed panels
+  under the top bar and ended maximized panels short of the
+  desktop's bottom on the hosted demo. The 0.8.2 functions are
+  unchanged for area-relative callers.
+- **Capture restore geometry from the live element**: a floating
+  panel's pre-maximize geometry should be read from its rendered
+  overlay element measured against the desktop area at the
+  moment of maximizing, and handed back unchanged on restore —
+  not reconstructed from the engine's serialized arrangement.
+- **Panel layer vs menus**: the dashboard bounds the
+  floating-panel layer by overriding `--dv-overlay-z-index` to
+  400 on the engine's SHELL element (`.dv-shell`, with higher
+  specificity than the theme's own rule): the engine's theme
+  declares the variable as 999 on the shell, the overlay host
+  hangs off the shell, and custom properties inherit from the
+  nearest declaring ancestor — so declaring the variable on the
+  theme class or a wrapper further up has no effect on the
+  overlays. The host's open menus must then render above that
+  layer — noting that a menu's own z-index is capped by any
+  ancestor stacking context (the demo's sticky header), so the
+  demo lifts the HEADER to z-2000 while a menu is open (above
+  the engine layer even at its unpinned 999 base). A host
+  with its own chrome should do the same, or its dropdown items
+  under a floating panel will not be clickable.
+- **"Cascade panels"** also appears in the View menu (it remains
+  in Settings). Close-all / close-others behavior is unchanged
+  from 0.8.2.
+
 ## 0.8.2 — Overlap fullscreen fix + close-all panels
 
 The library ships as source, as before; copy the new source over

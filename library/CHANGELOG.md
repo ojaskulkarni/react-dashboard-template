@@ -1,5 +1,62 @@
 # Changelog — @ojaskulkarni/dashboard-ui
 
+## 0.8.3 — 2026-12-13
+
+Patch release from live verification of 0.8.2 on the hosted demo:
+the close-all half passed completely (unchanged here); the
+cascade / fullscreen half failed on geometry origin. Four fixes,
+no other behavior changes.
+
+- **Floating geometry is computed against the measured desktop
+  area**: 0.8.2's cascade / clamp / maximize rules took a bare
+  width / height and treated the origin as the page's 0,0. On the
+  hosted demo — whose chrome offsets the desktop area from the
+  page origin, unlike the space preview — Cascade placed the
+  first floating panel above the desktop area, overlapping the
+  app top bar with its controls obscured, and a maximized panel
+  started at the page top and ended well short of the desktop
+  bottom. The engine module gains desktop-area rules
+  (`DesktopArea`, `cascadeFloatingGroupsInArea`,
+  `clampFloatingGeometryToArea`, `maximizedFloatingGeometryInArea`,
+  `restoredFloatingGeometryInArea`, plus the
+  `desktopSpaceGeometry` / `pageSpaceGeometry` conversions): the
+  area is a MEASURED bounding box (the desktop element's
+  `getBoundingClientRect`, taken at the moment of the operation),
+  cascade slots start at the area's own top-left corner and clamp
+  inside its box, and maximize fill IS the area box — top edge at
+  the area's top, bottom edge exactly at the area's bottom. The
+  demo wiring measures the desktop element for placement,
+  cascade, maximize, and restore alike; the engine's reported
+  size survives only as an unmeasured fallback.
+- **Restore is exact**: the pre-maximize geometry is now captured
+  from the panel's LIVE overlay element measured against the
+  desktop area (the serialized arrangement's anchor semantics
+  restored to a position ~185px below the cascade slot), held in
+  desktop-area space with the area's size at capture. Restore
+  hands it back unchanged; only an area that changed size while
+  maximized re-clamps it.
+- **Menus render above floating panels**: the engine assigns
+  floating overlays z-indexes from `--dv-overlay-z-index`
+  (default 999), which painted them over the app's dropdown
+  menus — and the menu's own z-index could not fix it, because
+  the sticky header's stacking context (z-30) caps everything
+  inside it. The dashboard pins the panel layer's base to 400
+  (`--dv-overlay-z-index` overridden on the engine's shell
+  element, whose theme declaration of 999 is the overlays'
+  nearest declaring ancestor), and while a menu is open the
+  header itself rises to z-2000 — above the engine layer even
+  at its unpinned 999 base — carrying the menu with it —
+  View and Settings menu items under a floating panel are
+  clickable again. With no menu open the header keeps its usual
+  layer, so sheets and dialogs cover it exactly as before.
+- **"Cascade panels" is in the View menu**, with the other layout
+  commands (it also remains in the Settings menu, where it was
+  the only place it lived).
+- Tests: the full library suite passes (224 tests), with new
+  coverage in `tests/dockview-engine.test.ts` modeling a desktop
+  area offset from the page origin (non-zero top/left) for
+  cascade clamping, maximize fill, and restore-exactness.
+
 ## 0.8.2 — 2026-12-13
 
 Patch release from hands-on testing of the live demo ("full screen

@@ -3263,6 +3263,110 @@ export function restoredFloatingGeometry<T extends FloatingGeometry>(saved: T, v
   return clampFloatingGeometry(saved, viewport);
 }
 
+// ------------------------------------------- desktop-area geometry
+// The desktop area (0.8.3): the element the panels live in — the
+// area below the app's top bar — MEASURED at runtime (its bounding
+// box, e.g. from getBoundingClientRect), never assumed. The rules
+// above take a bare width / height and treat the origin as 0,0;
+// that is only correct when the desktop area starts at the page
+// origin, which a hosted app's chrome (a top bar, a sidebar) makes
+// false — geometry computed against the page then places the first
+// cascaded panel under the top bar, and a "full" panel starts at
+// the page top and ends short of the desktop's bottom by however
+// much chrome surrounds it. These rules take the measured area
+// itself and work in the SAME (page) coordinate space the box was
+// measured in:
+//
+//   - cascade slots start at the area's own top-left corner plus
+//     the origin offset, and clamp fully inside the area box;
+//   - maximize fill IS the area box — its top edge is the area's
+//     top (below the top bar, header and close control reachable)
+//     and its bottom edge is the area's bottom, exactly;
+//   - restore returns the exact geometry captured at maximize
+//     time, clamped only if the area has since shrunk or moved.
+//
+// A caller whose engine speaks in area-relative coordinates (the
+// engine's floating positions are relative to the desktop element)
+// converts at the boundary with desktopSpaceGeometry /
+// pageSpaceGeometry, measuring the area fresh at each conversion
+// so a moved or scrolled area never skews the round trip.
+
+/** The desktop area's measured bounding box, in page coordinates:
+ * the position of the area's top-left corner plus its size. */
+export interface DesktopArea {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/** Clamp a page-space floating geometry so the whole group lies
+ * inside the desktop area box: the position moves the minimum
+ * amount needed — a group above the area (under the app top bar)
+ * is pulled DOWN to the area's top; a group hanging off the right
+ * / bottom edge is pulled back to the area's edge. Sizes are NEVER
+ * changed — a group wider or taller than the area keeps its size
+ * and pins to the area's corner on that axis. A non-positive area
+ * dimension leaves that axis untouched. Pure. */
+export function clampFloatingGeometryToArea<T extends FloatingGeometry>(geometry: T, area: DesktopArea): T {
+  const clampAxis = (pos: number, size: number, start: number, span: number): number => {
+    if (!(span > 0)) return pos;
+    return Math.min(Math.max(start, pos), Math.max(start, start + span - size));
+  };
+  return {
+    ...geometry,
+    x: clampAxis(geometry.x, geometry.width, area.left, area.width),
+    y: clampAxis(geometry.y, geometry.height, area.top, area.height),
+  };
+}
+
+/** Cascade the floating groups within a measured desktop area:
+ * positions stagger from the AREA's top-left corner (plus the
+ * origin offset) by the step, wrapping as cascadeFloatingGroups
+ * does, and every position is clamped so the whole group lies
+ * inside the area box — the first panel lands at the top of the
+ * desktop area, never above it under the app chrome. Groups and
+ * the result are in page coordinates; sizes are never changed.
+ * Pure. */
+export function cascadeFloatingGroupsInArea<T extends FloatingGroupGeometry>(groups: readonly T[], area: DesktopArea, options: CascadeOptions = CASCADE_DEFAULTS): T[] {
+  return groups.map((g, i) => {
+    const slot = i % Math.max(1, options.wrapAfter);
+    const placed = { ...g, x: area.left + options.originPx + slot * options.stepPx, y: area.top + options.originPx + slot * options.stepPx };
+    return clampFloatingGeometryToArea(placed, area);
+  });
+}
+
+/** The geometry of a maximized floating group against a measured
+ * desktop area: the area box itself — the group starts exactly at
+ * the area's top-left (below the app top bar, so its header and
+ * close control are reachable) and ends exactly at the area's
+ * bottom-right, however the surrounding chrome offsets it. */
+export function maximizedFloatingGeometryInArea(area: DesktopArea): FloatingGeometry {
+  return { x: area.left, y: area.top, width: Math.max(0, area.width), height: Math.max(0, area.height) };
+}
+
+/** The geometry Restore returns a floating group to, against a
+ * measured desktop area: the exact position and size captured at
+ * the moment of maximizing, clamped into the area only if the
+ * area has shrunk or moved since (a no-op clamp when the area is
+ * unchanged, so restore is exact). Pure. */
+export function restoredFloatingGeometryInArea<T extends FloatingGeometry>(saved: T, area: DesktopArea): T {
+  return clampFloatingGeometryToArea(saved, area);
+}
+
+/** Convert a page-space geometry into desktop-area space (the
+ * coordinate space an engine's floating positions use: origin at
+ * the area's top-left corner). Size is unchanged. Pure. */
+export function desktopSpaceGeometry<T extends FloatingGeometry>(geometry: T, area: DesktopArea): T {
+  return { ...geometry, x: geometry.x - area.left, y: geometry.y - area.top };
+}
+
+/** Convert a desktop-area-space geometry into page space (the
+ * space a measured bounding box uses). Size is unchanged. Pure. */
+export function pageSpaceGeometry<T extends FloatingGeometry>(geometry: T, area: DesktopArea): T {
+  return { ...geometry, x: geometry.x + area.left, y: geometry.y + area.top };
+}
+
 // --------------------------------------------- close all / close others
 // The target sets for the bulk closes (0.8.2), as pure functions
 // over the open panel ids, in open order. Every entry point — the

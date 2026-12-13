@@ -18,11 +18,16 @@ import {
   LAYOUT_PAYLOAD_VERSION,
   PANEL_ENGINE,
   cascadeFloatingGroups,
+  cascadeFloatingGroupsInArea,
   clampFloatingGeometry,
+  clampFloatingGeometryToArea,
+  desktopSpaceGeometry,
   escapeClosesPanel,
   formHierarchy,
   hierarchyTitle,
   maximizedFloatingGeometry,
+  maximizedFloatingGeometryInArea,
+  pageSpaceGeometry,
   panelIdsForCloseAll,
   panelIdsForCloseOthers,
   parseDockviewLayout,
@@ -30,6 +35,7 @@ import {
   recordPanelAction,
   recordPanelId,
   restoredFloatingGeometry,
+  restoredFloatingGeometryInArea,
   dedupeFormPanels,
   formPanelAction,
   formPanelForForm,
@@ -280,6 +286,125 @@ describe("floating maximize / restore geometry (0.8.2)", () => {
     const full = maximizedFloatingGeometry(viewport);
     expect(full.width).toBeGreaterThan(slot.width);
     expect(restoredFloatingGeometry(slot, viewport)).toEqual(slot);
+  });
+});
+
+describe("desktop-area geometry (0.8.3) — the area is measured, offset from the page origin", () => {
+  // A desktop area that does NOT start at the page origin: an app
+  // top bar above it (top: 96) and a sidebar / page margin beside
+  // it (left: 120) — the hosted demo's shape, which the space
+  // preview's chrome does not share. Every rule below works in
+  // page coordinates against THIS box.
+  const area = { left: 120, top: 96, width: 1000, height: 700 };
+
+  test("cascade slots start at the AREA's corner, not the page's — the first panel never lands under the top bar", () => {
+    const groups = [
+      { id: "a", x: 0, y: 0, width: 560, height: 360 },
+      { id: "b", x: 0, y: 0, width: 480, height: 300 },
+      { id: "c", x: 0, y: 0, width: 640, height: 420 },
+    ];
+    const out = cascadeFloatingGroupsInArea(groups, area);
+    // Slot 0 is the area's top-left plus the origin offset — page
+    // y = 96 + 24 = 120, NOT 24 (the 0.8.2 bug: the first panel's
+    // header sat at about page y=0–22, under the app top bar).
+    expect([out[0]!.x, out[0]!.y]).toEqual([area.left + CASCADE_DEFAULTS.originPx, area.top + CASCADE_DEFAULTS.originPx]);
+    expect([out[1]!.x, out[1]!.y]).toEqual([area.left + CASCADE_DEFAULTS.originPx + CASCADE_DEFAULTS.stepPx, area.top + CASCADE_DEFAULTS.originPx + CASCADE_DEFAULTS.stepPx]);
+    // Every group lies fully inside the area box.
+    for (const g of out) {
+      expect(g.x).toBeGreaterThanOrEqual(area.left);
+      expect(g.y).toBeGreaterThanOrEqual(area.top);
+      expect(g.x + g.width).toBeLessThanOrEqual(area.left + area.width);
+      expect(g.y + g.height).toBeLessThanOrEqual(area.top + area.height);
+    }
+    // Sizes are never changed by cascading.
+    expect(out.map((g) => [g.width, g.height])).toEqual(groups.map((g) => [g.width, g.height]));
+  });
+
+  test("cascade clamps a slot that would cross the area's right / bottom edge back to the edge", () => {
+    const groups = Array.from({ length: 6 }, (_, i) => ({ id: `g${i}`, x: 0, y: 0, width: 900, height: 620 }));
+    const out = cascadeFloatingGroupsInArea(groups, area);
+    // Slot 5 would sit at (120+24+5·36, 96+24+5·36) = (324, 300)
+    // and end at (1224, 920) — past the area's right (1120) and
+    // bottom (796). It is pulled back to the last fully-inside
+    // position, still measured from the area's corner.
+    expect([out[5]!.x, out[5]!.y]).toEqual([area.left + area.width - 900, area.top + area.height - 620]);
+    expect([out[5]!.width, out[5]!.height]).toEqual([900, 620]);
+  });
+
+  test("clamp pulls a group that sits above / left of the area (under the chrome) INTO the area", () => {
+    // The demo symptom as page geometry: a panel at the page's own
+    // top-left, overlapping the top bar.
+    expect(clampFloatingGeometryToArea({ x: 0, y: 0, width: 560, height: 360 }, area)).toEqual({
+      x: area.left,
+      y: area.top,
+      width: 560,
+      height: 360,
+    });
+    // Off the area's right / bottom edge.
+    expect(clampFloatingGeometryToArea({ x: 900, y: 700, width: 560, height: 360 }, area)).toEqual({
+      x: area.left + area.width - 560,
+      y: area.top + area.height - 360,
+      width: 560,
+      height: 360,
+    });
+    // Already fully inside the area: untouched.
+    const inside = { x: 300, y: 200, width: 560, height: 360 };
+    expect(clampFloatingGeometryToArea(inside, area)).toEqual(inside);
+    // Wider than the area: pins to the area's corner on that axis.
+    expect(clampFloatingGeometryToArea({ x: 400, y: 200, width: 1400, height: 360 }, area)).toEqual({
+      x: area.left,
+      y: 200,
+      width: 1400,
+      height: 360,
+    });
+  });
+
+  test("maximize fill IS the measured area box — starts below the top bar, ends exactly at the area's bottom", () => {
+    const full = maximizedFloatingGeometryInArea(area);
+    expect(full).toEqual({ x: area.left, y: area.top, width: area.width, height: area.height });
+    // No shortfall at the bottom and no overlap at the top,
+    // however the chrome offsets the area.
+    expect(full.y).toBe(area.top);
+    expect(full.y + full.height).toBe(area.top + area.height);
+    expect(full.x + full.width).toBe(area.left + area.width);
+    // In the engine's area-relative space the fill is the whole
+    // area at its own origin.
+    expect(desktopSpaceGeometry(full, area)).toEqual({ x: 0, y: 0, width: area.width, height: area.height });
+  });
+
+  test("restore returns the EXACT geometry captured at maximize time (cascade slot, offset area)", () => {
+    const [slot] = cascadeFloatingGroupsInArea([{ id: "p", x: 0, y: 0, width: 560, height: 360 }], area);
+    const before = slot!;
+    // The pre-maximize geometry is the cascade slot in page
+    // coordinates: (144, 120) — the top of the desktop area.
+    expect([before.x, before.y]).toEqual([area.left + CASCADE_DEFAULTS.originPx, area.top + CASCADE_DEFAULTS.originPx]);
+    const back = restoredFloatingGeometryInArea(before, area);
+    expect(back).toEqual(before);
+    expect(back).not.toBe(before);
+    // The maximize → restore round trip is the identity, in page
+    // space and in the engine's area-relative space alike (the
+    // 0.8.2 failure restored to a y ~185px below the slot).
+    const roundTrip = desktopSpaceGeometry(restoredFloatingGeometryInArea(pageSpaceGeometry(desktopSpaceGeometry(before, area), area), area), area);
+    expect(roundTrip).toEqual(desktopSpaceGeometry(before, area));
+  });
+
+  test("restore clamps into the area only when the area shrank or moved while maximized — size still exact", () => {
+    const before = { id: "p", x: 900, y: 600, width: 560, height: 360 };
+    const shrunk = { left: 120, top: 96, width: 800, height: 550 };
+    expect(restoredFloatingGeometryInArea(before, shrunk)).toEqual({
+      id: "p",
+      x: shrunk.left + shrunk.width - 560,
+      y: shrunk.top + shrunk.height - 360,
+      width: 560,
+      height: 360,
+    });
+  });
+
+  test("page ↔ desktop space conversion is a round trip, and the maximized fill converts to the area's own origin", () => {
+    const g = { x: 200, y: 150, width: 560, height: 360 };
+    expect(pageSpaceGeometry(desktopSpaceGeometry(g, area), area)).toEqual(g);
+    expect(desktopSpaceGeometry(pageSpaceGeometry(g, area), area)).toEqual(g);
+    expect(desktopSpaceGeometry({ x: area.left, y: area.top, width: 10, height: 10 }, area)).toEqual({ x: 0, y: 0, width: 10, height: 10 });
   });
 });
 
