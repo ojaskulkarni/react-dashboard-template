@@ -33,6 +33,19 @@
   --on-accent: #ffffff;
   --radius: 14px;
   --grid-line: rgba(20, 24, 33, 0.055);
+  /* Window-panel scheme: Settings, sheets, the Query window, and the MDI
+     workspace windows are real windows floating above the dashboard —
+     never the page showing through. The panel body is a solid elevated
+     surface (a step brighter than the page), its title bar is a tinted
+     strip in the active scheme's accent, its border is stronger than a
+     card's, and the backdrop behind it dims and blurs the dashboard so
+     the two never read as one overlapping layer. The accent follows the
+     dashboard's chosen color scheme (set inline on the app root). */
+  --window-bg: #ffffff;
+  --window-header-bg: color-mix(in srgb, var(--accent) 10%, #ffffff);
+  --window-border: #c9cdd8;
+  --window-shadow: 0 24px 64px rgba(16, 19, 30, 0.3), 0 4px 18px rgba(16, 19, 30, 0.14);
+  --backdrop: rgba(13, 16, 26, 0.56);
   --space-surface: var(--surface);
   --space-surface-alt: var(--surface-alt);
   --space-muted: var(--dim);
@@ -51,7 +64,54 @@
     --accent: #8b8bf0;
     --on-accent: #14142e;
     --grid-line: rgba(238, 240, 245, 0.05);
+    --window-bg: #202634;
+    --window-header-bg: color-mix(in srgb, var(--accent) 16%, #202634);
+    --window-border: #454e66;
+    --window-shadow: 0 24px 64px rgba(0, 0, 0, 0.62), 0 4px 18px rgba(0, 0, 0, 0.4);
+    --backdrop: rgba(4, 6, 12, 0.66);
   }
+}
+
+/* Background choice (Settings → Background), independent of the accent
+   color scheme. The app root carries data-background: "light" or "dark"
+   force the full palette — page background, panel surfaces, window-panel
+   backgrounds, form fields, text — regardless of the device setting, so
+   the background visibly switches the moment the choice is made.
+   "system" sets no attribute and the palettes above apply. The accent
+   itself still comes from the chosen color scheme (set inline on the
+   root), so a forced palette only re-bases the neutral colors around it.
+   These blocks repeat the :root values on purpose: they must win over
+   the media query above at equal specificity, so they come after it. */
+[data-background="light"] {
+  color-scheme: light;
+  --bg: #f4f5f7;
+  --surface: #ffffff;
+  --surface-alt: #eceef3;
+  --text: #141821;
+  --dim: #646b7a;
+  --border: #e2e4e9;
+  --grid-line: rgba(20, 24, 33, 0.055);
+  --window-bg: #ffffff;
+  --window-header-bg: color-mix(in srgb, var(--accent) 10%, #ffffff);
+  --window-border: #c9cdd8;
+  --window-shadow: 0 24px 64px rgba(16, 19, 30, 0.3), 0 4px 18px rgba(16, 19, 30, 0.14);
+  --backdrop: rgba(13, 16, 26, 0.56);
+}
+
+[data-background="dark"] {
+  color-scheme: dark;
+  --bg: #10131a;
+  --surface: #1a1e28;
+  --surface-alt: #232836;
+  --text: #eef0f5;
+  --dim: #9aa1b1;
+  --border: #2c3242;
+  --grid-line: rgba(238, 240, 245, 0.05);
+  --window-bg: #202634;
+  --window-header-bg: color-mix(in srgb, var(--accent) 16%, #202634);
+  --window-border: #454e66;
+  --window-shadow: 0 24px 64px rgba(0, 0, 0, 0.62), 0 4px 18px rgba(0, 0, 0, 0.4);
+  --backdrop: rgba(4, 6, 12, 0.66);
 }
 
 .canvas-grid {
@@ -81,5 +141,281 @@
   .bs-card-header {
     background: color-mix(in srgb, var(--text) 4%, var(--surface));
     border-bottom: 1px solid var(--border);
+  }
+
+  /* Window panels — Settings, sheets, the Query window, and MDI
+     workspace windows. A solid elevated body, a tinted title bar, a
+     strong border and a deep shadow: the window reads as one object
+     above the dashboard, not as the dashboard showing through. */
+  .window-panel {
+    background: var(--window-bg);
+    border: 1px solid var(--window-border);
+    border-radius: 0.875rem;
+    box-shadow: var(--window-shadow);
+  }
+  .window-titlebar {
+    background: var(--window-header-bg);
+    border-bottom: 1px solid var(--window-border);
+  }
+  .window-backdrop {
+    background: var(--backdrop);
+    backdrop-filter: blur(3px);
+    -webkit-backdrop-filter: blur(3px);
+  }
+
+  /* ---------------------------------------------------------------
+     UI STANDARDS — one standard for every similar surface.
+     The same kind of element looks and behaves the same everywhere
+     it appears: every primary action, every secondary action, every
+     text field, every toggle chip, every micro-label, every toolbar
+     bar, every section card, and every window title bar is drawn
+     from the classes below — never from a one-off combination of
+     utilities. A new surface uses these; it does not invent its
+     own paddings, radii, or font sizes for a familiar element.
+
+     Buttons:  .ui-btn-primary (the one accent action),
+               .ui-btn-secondary (the one bordered action),
+               .ui-btn-ghost (borderless, dim),
+               .ui-btn-danger / .ui-btn-danger-ghost,
+               .ui-btn-icon (square icon-only, 15–16px icon),
+               + .ui-btn-sm on any of them for the small size.
+     Fields:   .ui-input — inputs, selects, and textareas alike
+               (one box: --radius/2 radius, border, surface, 14px).
+     Toggles:  .ui-chip — the pill toggle; the ON state is the
+               accent fill, keyed off aria-pressed / aria-selected.
+     Labels:   .ui-label — the one micro-label (mono, 11px,
+               uppercase, dim) for field labels and section titles.
+     Bars:     .ui-toolbar — the wrap bar that groups controls or
+               status above a surface.
+     Cards:    .ui-section-card — the bordered section inside a
+               window or sheet (panels themselves stay .bs-card).
+     Windows:  .window-panel + .ui-titlebar (or .ui-titlebar-sm
+               for a view nested inside a window), .ui-title /
+               .ui-subtitle, and the .ui-dot window dots — red
+               closes, yellow collapses, green maximizes, in that
+               order, at the same 12px size everywhere.
+     --------------------------------------------------------------- */
+  .ui-btn-primary,
+  .ui-btn-secondary,
+  .ui-btn-ghost,
+  .ui-btn-danger,
+  .ui-btn-danger-ghost {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    border-radius: 0.5rem;
+    padding: 0.5rem 0.875rem;
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .ui-btn-primary {
+    background: var(--accent);
+    color: var(--on-accent);
+    border: 1px solid transparent;
+  }
+  .ui-btn-secondary {
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--border);
+  }
+  .ui-btn-ghost {
+    background: transparent;
+    color: var(--dim);
+    border: 1px solid transparent;
+  }
+  .ui-btn-ghost:hover {
+    color: var(--text);
+  }
+  .ui-btn-danger {
+    background: #dc2626;
+    color: #ffffff;
+    border: 1px solid transparent;
+  }
+  .ui-btn-danger-ghost {
+    background: var(--surface);
+    color: #dc2626;
+    border: 1px solid #fca5a5;
+  }
+  .ui-btn-sm {
+    padding: 0.375rem 0.625rem;
+    font-size: 12px;
+    line-height: 16px;
+  }
+  .ui-btn-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    border-radius: 0.5rem;
+    padding: 0.5rem;
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--border);
+  }
+  .ui-btn-icon-sm {
+    padding: 0.375rem;
+  }
+  /* Inside a window title bar the icon button takes the window's
+     own surface and border, so it reads as part of the window. */
+  .window-titlebar .ui-btn-icon {
+    background: var(--window-bg);
+    border-color: var(--window-border);
+  }
+  .ui-input {
+    border-radius: 0.5rem;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    padding: 0.5rem 0.75rem;
+    font-size: 14px;
+    line-height: 20px;
+    color: var(--text);
+  }
+  .ui-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    border-radius: 9999px;
+    padding: 0.375rem 0.75rem;
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 500;
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--border);
+    white-space: nowrap;
+  }
+  .ui-chip[aria-pressed="true"],
+  .ui-chip[aria-selected="true"],
+  .ui-chip[data-active="true"] {
+    background: var(--accent);
+    color: var(--on-accent);
+    border-color: transparent;
+  }
+  .ui-label {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--dim);
+  }
+  .ui-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    border-radius: 0.75rem;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    padding: 0.5rem 0.75rem;
+  }
+  .ui-section-card {
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .ui-titlebar {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    padding: 0.75rem 1rem;
+  }
+  .ui-titlebar-sm {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    padding: 0.5rem 0.75rem;
+  }
+  .ui-title {
+    font-family: var(--font-display);
+    font-size: 16px;
+    line-height: 1.25;
+    font-weight: 600;
+  }
+  .ui-title-sm {
+    font-family: var(--font-display);
+    font-size: 14px;
+    line-height: 1.25;
+    font-weight: 600;
+  }
+  .ui-subtitle {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--dim);
+  }
+  .ui-dot {
+    height: 0.75rem;
+    width: 0.75rem;
+    border-radius: 9999px;
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.1);
+    flex-shrink: 0;
+  }
+
+  /* MVC form classes — each declared form carries the CSS classes of
+     its MVC view in the contract (formClass, e.g. "mvc-form
+     mvc-form-master form-horizontal"), and the panel renders the form
+     with exactly those classes, so a host stylesheet loaded with the
+     panel styles the form here as it does in the view. These rules are
+     this template's own stand-in for that host stylesheet: the form's
+     field sections and its generated search panel scroll inside the
+     panel with a thin scrollbar, however many fields the form
+     declares. */
+  .mvc-form-fields,
+  .mvc-search-panel [role="group"] {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+  .mvc-form-fields::-webkit-scrollbar,
+  .mvc-search-panel [role="group"]::-webkit-scrollbar {
+    width: 6px;
+  }
+  .mvc-form-fields::-webkit-scrollbar-thumb,
+  .mvc-search-panel [role="group"]::-webkit-scrollbar-thumb {
+    background: var(--border);
+    border-radius: 3px;
+  }
+}
+
+/* Print: a report or a record page prints as the content alone —
+   white page, black text, no chrome. The banner, menu bar, Data Tree
+   dock, Ask launcher/panel, taskbar, sheets, and floating panel
+   controls are screen furniture and never print; panels avoid
+   breaking across pages where the browser can manage it. */
+@media print {
+  :root {
+    --bg: #ffffff;
+    --surface: #ffffff;
+    --surface-alt: #ffffff;
+    --text: #000000;
+    --dim: #333333;
+    --border: #999999;
+  }
+  body {
+    background: #ffffff !important;
+  }
+  header,
+  nav,
+  aside,
+  [role="dialog"],
+  .window-backdrop {
+    display: none !important;
+  }
+  main {
+    padding: 0 !important;
+  }
+  article,
+  section {
+    break-inside: avoid;
+    box-shadow: none !important;
+  }
+  a {
+    color: #000000;
+    text-decoration: none;
   }
 }
