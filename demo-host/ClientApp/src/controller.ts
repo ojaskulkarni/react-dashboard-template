@@ -923,6 +923,21 @@ export function parseViewsExport(json: string): { ok: true; value: ViewsExport }
         text: typeof s.text === "string" ? s.text : "",
         createdDaysAgo: typeof s.createdDaysAgo === "number" ? s.createdDaysAgo : null,
         sqlView: typeof s.sqlView === "string" ? s.sqlView : "",
+        // The view's query-builder conditions travel with it
+        // (0.8.4): the view IS the query, so an imported view that
+        // lost its conditions would open unfiltered — the same
+        // "saved view does not filter" failure as an unsaved one.
+        // Only well-formed conditions are carried; anything else
+        // is dropped, never wedging the import.
+        conditions: Array.isArray(s.conditions)
+          ? s.conditions
+              .filter((c): c is Record<string, unknown> => !!c && typeof c === "object" && typeof (c as Record<string, unknown>).field === "string")
+              .map((c) => ({
+                field: String(c.field),
+                op: (["contains", "equals", "starts", "notcontains", "empty", "notempty"].includes(String(c.op)) ? String(c.op) : "contains") as "contains" | "equals" | "starts" | "notcontains" | "empty" | "notempty",
+                value: typeof c.value === "string" ? c.value : "",
+              }))
+          : [],
       });
     }
   }
@@ -2154,6 +2169,75 @@ export interface QueryCondition {
  * condition naming a field the row doesn't carry only holds for
  * the "empty" check. Pure — the Query view's builder runs this
  * over the entity's rows and shows what survives. */
+/** A declared field's identity for value parsing: its name (the
+ * key conditions and displays read) and every label it is known
+ * by — the contract's label and the form's label for the same
+ * field, which can differ (the form's "Meta line" is the
+ * contract's "Meta"). */
+export interface FieldValueIdentity {
+  name: string;
+  labels: readonly string[];
+}
+
+/** Parse a record's extended-profile values out of its detail:
+ * the "Label: value" lines the record's form folds into the
+ * detail on save, keyed by field NAME. A line belongs to the
+ * first field (in declaration order) whose ANY known label
+ * prefixes it — so a value the form wrote and displays is found
+ * under exactly the name a query condition uses, whichever label
+ * the writing surface used. This is the one parsing rule behind
+ * "conditions evaluate against the same values the UI displays":
+ * core columns are keyed by their declared names by the caller
+ * (never by display aliases), and this supplies the rest. Pure. */
+export function parseDetailFieldValues(fields: readonly FieldValueIdentity[], detail: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const line of (detail ?? "").split("\n")) {
+    const f = fields.find((x) => x.labels.some((label) => label !== "" && line.startsWith(`${label}: `)));
+    if (f && out[f.name] === undefined) {
+      const label = f.labels.find((l) => l !== "" && line.startsWith(`${l}: `))!;
+      out[f.name] = line.slice(label.length + 2);
+    }
+  }
+  return out;
+}
+
+/** Build the saved view a query-builder "Save query" persists
+ * (0.8.4): the view IS the query, per the design — the builder's
+ * entity, conditions, created window, relationship, and SQL view
+ * travel into the named view in the configuration data, so the
+ * view shows in Settings' saved views and applying it (opening
+ * it, or promoting it to a panel) filters results by exactly
+ * these conditions. The legacy field/text pair is derived from
+ * the first condition, for the surfaces that still read it.
+ * Returns null when the name is blank — saving asks for a name
+ * first, it never persists an unnamed view. Pure. */
+export function savedViewFromQuery(args: {
+  name: string;
+  owner: string;
+  entity: RecordKind;
+  related?: string;
+  createdDaysAgo?: number | null;
+  sqlView?: string;
+  conditions: readonly QueryCondition[];
+}): SavedView | null {
+  const name = args.name.trim();
+  if (!name) return null;
+  const conditions = args.conditions.filter((c) => c.field).map((c) => ({ ...c }));
+  const first = conditions[0];
+  return {
+    id: `view-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "query"}`,
+    name,
+    owner: args.owner,
+    entity: args.entity,
+    related: args.related ?? "",
+    field: first?.field ?? "",
+    text: first?.value ?? "",
+    createdDaysAgo: args.createdDaysAgo ?? null,
+    sqlView: args.sqlView ?? "",
+    conditions,
+  };
+}
+
 export function applyQueryConditions<T extends { values: Record<string, string> }>(rows: T[], conditions: QueryCondition[]): T[] {
   const active = conditions.filter((c) => c.field && (c.op === "empty" || c.op === "notempty" || c.value.trim() !== ""));
   if (active.length === 0) return rows;
@@ -2833,6 +2917,14 @@ export interface FormPanelDescriptor {
   panelId?: string;
   /** For query panels: the search to run on open. */
   query?: { entity: string; text: string; field: string };
+  /** For record panels: which sub-view the panel is showing —
+   * "layout" (the record's layout page, form closed) or "form"
+   * (the edit form open). Persisted with the descriptor in the
+   * layout envelope (0.8.4), so a panel that was showing its form
+   * restores to the form after a reload, not back to the layout.
+   * Absent = the panel's landing rule decides (the entity click
+   * target setting), exactly as before this field existed. */
+  subView?: "layout" | "form";
 }
 
 /** The panel id for a record's form — the SAME id recordPanelId
@@ -2913,6 +3005,7 @@ export function sanitizeFormPanels(raw: unknown): FormPanelDescriptor[] {
       if ((f.action === "create" || f.action === "edit") && typeof f.entity === "string") desc.form = { action: f.action, entity: f.entity };
     }
     if (typeof d.panelId === "string") desc.panelId = d.panelId;
+    if (d.subView === "layout" || d.subView === "form") desc.subView = d.subView;
     if (d.query && typeof d.query === "object") {
       const q = d.query as Record<string, unknown>;
       if (typeof q.entity === "string") desc.query = { entity: q.entity, text: typeof q.text === "string" ? q.text : "", field: typeof q.field === "string" ? q.field : "" };
@@ -3388,6 +3481,34 @@ export function pageSpaceGeometry<T extends FloatingGeometry>(geometry: T, area:
   return { ...geometry, x: geometry.x + area.left, y: geometry.y + area.top };
 }
 
+/** The self-correcting maximize step (0.8.4): a maximize attempt
+ * requested `requested` (in the engine's own coordinates) and the
+ * panel's LIVE overlay then measured `measuredOverlay` in page
+ * coordinates — but the target is the desktop `area` box, and on
+ * a hosted copy the two can disagree (the element a host measures
+ * as "the desktop area" is not always the element the engine
+ * positions overlays against: chrome between them shifts the
+ * rendered box off the measured one, which is how 0.8.3's fill —
+ * exact in the space preview — landed ~24px above the desktop
+ * area and ~142px short of its bottom on the hosted demo). The
+ * correction assumes the engine's mapping is a constant offset +
+ * size delta between requested and rendered geometry (true for a
+ * positioned overlay in an untransformed layout): shifting the
+ * request by the measured error makes the rendered box land
+ * exactly on the target. Applied once, from a fresh measurement,
+ * it converges by construction — and when the first attempt was
+ * already exact, every delta is 0 and the request comes back
+ * unchanged. Pure. */
+export function correctedFloatingGeometry<T extends FloatingGeometry>(requested: T, measuredOverlay: FloatingGeometry, area: DesktopArea): T {
+  return {
+    ...requested,
+    x: requested.x + (area.left - measuredOverlay.x),
+    y: requested.y + (area.top - measuredOverlay.y),
+    width: Math.max(0, requested.width + (area.width - measuredOverlay.width)),
+    height: Math.max(0, requested.height + (area.height - measuredOverlay.height)),
+  };
+}
+
 // --------------------------------------------- close all / close others
 // The target sets for the bulk closes (0.8.2), as pure functions
 // over the open panel ids, in open order. Every entry point — the
@@ -3439,15 +3560,40 @@ export function hierarchyTitle(segments: readonly HierarchySegment[]): string {
   return segments.map((s) => s.label).join(" › ");
 }
 
+// ------------------------------------------------- front / z-order
+// The front rule (0.8.4): a panel that is OPENED — newly added or
+// focused through an open path — comes to the FRONT of the
+// floating z-order and becomes the active panel; it never opens
+// behind a panel that was already there. The z-order is kept as a
+// list of panel ids, back to front (the LAST id is the front-most
+// panel): opening or focusing a panel moves its id to the end.
+// Restore applies the same rule to the saved active panel, so the
+// panel that was active when the layout was saved is the front
+// panel after a reload. Pure.
+
+export function bringPanelToFront(zOrder: readonly string[], panelId: string): string[] {
+  if (!panelId) return [...zOrder];
+  return [...zOrder.filter((id) => id !== panelId), panelId];
+}
+
+/** The front-most panel in a z-order (the last id), or null when
+ * no panel is open. */
+export function frontPanelId(zOrder: readonly string[]): string | null {
+  return zOrder.length > 0 ? zOrder[zOrder.length - 1]! : null;
+}
+
 // --------------------------------------------------------- keyboard
 // The keyboard layer rides the engine's focus events: focus order is
 // the panels' own order (no roving tabindex), and Escape closes the
-// ACTIVE panel — except while typing in a field (Escape there keeps
-// its field meaning; closing Ask, when Ask is open, takes precedence
-// as before).
+// ACTIVE panel. Escape closes it regardless of which field inside
+// the panel has focus (0.8.4) — focus inside a form input or
+// textarea does not swallow it; the only things that take Escape
+// first are Ask (when open) and an open overlay (a menu, a dialog,
+// or the engine's own context-menu popover), whose own Escape
+// handling runs instead.
 
-export function escapeClosesPanel(args: { typing: boolean; askOpen: boolean; activePanelId: string | null }): boolean {
-  if (args.typing || args.askOpen) return false;
+export function escapeClosesPanel(args: { overlayOpen: boolean; askOpen: boolean; activePanelId: string | null }): boolean {
+  if (args.overlayOpen || args.askOpen) return false;
   return args.activePanelId != null && args.activePanelId !== "";
 }
 

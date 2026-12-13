@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } fr
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SafeAreaTopScrim } from "./stubs";
 import { actionFields } from "./fields";
-import { AGENT_METHODS, appendPromptCandidate, applyQueryConditions, askQueryOnlyRefusal, ASK_CONFIRMATION, ASK_DICTATION, ASK_PROMPT_RULES, ASK_STANDARD_TASKS, ASK_WEB_SEARCH_OFFLINE, askTaskUnavailable, cascadeFloatingGroups, cascadeFloatingGroupsInArea, clampFloatingGeometry, clampFloatingGeometryToArea, desktopSpaceGeometry, DEFAULT_ASK_PROMPT_CONFIG, buildLayoutProfile, buildViewsExport, callerContextOf, canAuthorViews, DASHBOARD_BEHAVIOR, dashboardController, demoSupervisorToggleEnabled, dockPanelOrder, entityController, entityShowsInMasterView, escapeClosesPanel, fieldLabelFor, filterRowsByOwnership, dockedPanelPosition, findFieldChangeTarget, formOpenTargetFor, formUrlTemplateFor, gridEngineAvailable, isWalkthroughSave, isWalkthroughSkip, isWalkthroughStart, isWalkthroughStop, mergeViewsImport, maximizedFloatingGeometry, maximizedFloatingGeometryInArea, overlapPanelGeometry, ownershipFieldFor, PANEL_ENGINE, PANEL_MODES, matchAskOnlyQuery, parseAskConfirmationReply, parseAskUpdateIntent, parseDockviewLayout, parseFieldChange, parseFieldNavigation, parseSettingsFile, parseViewsExport, parseWebSearchRequest, pageSpaceGeometry, panelIdsForCloseAll, panelIdsForCloseOthers, popPanelSnapshot, pushPanelSnapshot, relationshipsOf, resolveFieldChangeValue, resolveFormUrl, restoredFloatingGeometry, restoredFloatingGeometryInArea, scopedCaller, SCREEN_FORMS, serializeDockviewLayout, serializeSettingsFile, SERVICE_MODEL, setDemoSupervisorOverride, standardTaskEnabled, supervisorModeEnabled, dedupeFormPanels, formPanelAction, formPanelForForm, formPanelForRecord, formPanelForSettings, migrateWorkspaceToFormPanels, openFormEntriesFromFormPanels, type AskPromptCandidate, type AskPromptConfig, type CallerContext, type DashboardData, type DesktopArea, type EntityFormUrlConfig, type FormEntity, type FormPanelDescriptor, type LayoutProfile, type LookupHit, type OwnershipConfig, type PanelBackStacks, type QueryCondition, type RelationshipMapping, type SavedView, type ScreenForm, type ScreenFormField } from "./controller";
+import { AGENT_METHODS, appendPromptCandidate, applyQueryConditions, askQueryOnlyRefusal, ASK_CONFIRMATION, ASK_DICTATION, ASK_PROMPT_RULES, ASK_STANDARD_TASKS, ASK_WEB_SEARCH_OFFLINE, askTaskUnavailable, cascadeFloatingGroups, cascadeFloatingGroupsInArea, clampFloatingGeometry, clampFloatingGeometryToArea, correctedFloatingGeometry, desktopSpaceGeometry, DEFAULT_ASK_PROMPT_CONFIG, buildLayoutProfile, buildViewsExport, callerContextOf, canAuthorViews, DASHBOARD_BEHAVIOR, dashboardController, demoSupervisorToggleEnabled, dockPanelOrder, entityController, entityShowsInMasterView, escapeClosesPanel, fieldLabelFor, filterRowsByOwnership, dockedPanelPosition, findFieldChangeTarget, formOpenTargetFor, formUrlTemplateFor, gridEngineAvailable, isWalkthroughSave, isWalkthroughSkip, isWalkthroughStart, isWalkthroughStop, mergeViewsImport, maximizedFloatingGeometry, maximizedFloatingGeometryInArea, overlapPanelGeometry, ownershipFieldFor, PANEL_ENGINE, PANEL_MODES, matchAskOnlyQuery, parseAskConfirmationReply, parseAskUpdateIntent, parseDockviewLayout, parseFieldChange, parseFieldNavigation, parseSettingsFile, parseViewsExport, parseWebSearchRequest, pageSpaceGeometry, panelIdsForCloseAll, panelIdsForCloseOthers, parseDetailFieldValues, popPanelSnapshot, pushPanelSnapshot, relationshipsOf, resolveFieldChangeValue, resolveFormUrl, restoredFloatingGeometry, restoredFloatingGeometryInArea, savedViewFromQuery, scopedCaller, SCREEN_FORMS, serializeDockviewLayout, serializeSettingsFile, SERVICE_MODEL, setDemoSupervisorOverride, standardTaskEnabled, supervisorModeEnabled, dedupeFormPanels, formPanelAction, formPanelForForm, formPanelForRecord, formPanelForSettings, migrateWorkspaceToFormPanels, openFormEntriesFromFormPanels, type AskPromptCandidate, type AskPromptConfig, type CallerContext, type DashboardData, type DesktopArea, type EntityFormUrlConfig, type FormEntity, type FormPanelDescriptor, type LayoutProfile, type LookupHit, type OwnershipConfig, type PanelBackStacks, type QueryCondition, type RelationshipMapping, type SavedView, type ScreenForm, type ScreenFormField } from "./controller";
 import {
 AppWindow,
 ArrowDown,
@@ -432,7 +432,7 @@ function xlsxBlob(rows: (string | number)[][], sheetName: string): Blob {
 // map and controller actions, the data contract, and the persistence
 // rules.
 const LIBRARY_NAME = "@ojaskulkarni/dashboard-ui";
-const LIBRARY_VERSION = "0.8.3";
+const LIBRARY_VERSION = "0.8.4";
 
 const CRC_TABLE = (() => {
   const t = new Int32Array(256);
@@ -1012,7 +1012,35 @@ function notifyFloatingMax() {
   floatingMaxListeners.forEach((l) => l());
 }
 
+// Supervisor-toggle change signal (0.8.4): the demo supervisor
+// override lives outside React state (a module-level choice in
+// the controller), and panel contents render through the engine's
+// portals — a flip of the View-menu toggle re-renders the app,
+// but a portal panel's scope line could keep showing the scope
+// from before the flip while the query editor (rendered directly
+// by the app) already showed the new one. The toggle notifies
+// here; the portal content roots subscribe and re-render, so
+// every surface reads the same effective scope at the same time.
+const supervisorChangeListeners = new Set<() => void>();
+function notifySupervisorChange() {
+  supervisorChangeListeners.forEach((l) => l());
+}
+function useSupervisorChangeTick() {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const cb = () => setTick((t) => t + 1);
+    supervisorChangeListeners.add(cb);
+    return () => {
+      supervisorChangeListeners.delete(cb);
+    };
+  }, []);
+}
+
 function DockPanelContent(props: IDockviewPanelProps) {
+  // Re-render on a supervisor-toggle flip (0.8.4): the panel's
+  // scope line and provenance read the effective caller, which
+  // the flip changes outside this component's props.
+  useSupervisorChangeTick();
   const bridge = dockBridge.current;
   const panel = bridge?.panelById(props.api.id);
   if (!bridge || !panel) {
@@ -1144,6 +1172,7 @@ function DockHeaderActions(props: IDockviewHeaderActionsProps) {
 // migration removes. The hierarchy breadcrumb (entity › record) is
 // a nav row inside the content, exactly like a dashboard panel's.
 function DockFormPanelContent(props: IDockviewPanelProps) {
+  useSupervisorChangeTick();
   const bridge = dockBridge.current;
   const fp = bridge?.formPanelById(props.api.id);
   if (!bridge || !fp) {
@@ -1381,6 +1410,9 @@ export function App() {
     /** Escape with Ask closed: close the engine's active panel
      * (the keyboard layer riding Dockview's active-panel state). */
     closeActivePanel: () => void;
+    /** Whether an app overlay (a menu-bar dropdown, Settings, a
+     * sheet or dialog) is open: overlays take Escape first. */
+    overlayOpen: boolean;
   } | null>(null);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -1393,10 +1425,18 @@ export function App() {
           s.closeAsk();
           return;
         }
-        // Not typing: Escape closes the active panel (Ask takes
-        // precedence above; while typing, Escape keeps its field
-        // meaning — the facade's escapeClosesPanel rule).
-        if (!typing) s.closeActivePanel();
+        // An open overlay takes Escape first (0.8.4): a menu-bar
+        // dropdown, Settings, a sheet / dialog, or the engine's
+        // own tab context-menu popover — each has its own Escape
+        // handling (the popover's listener closes the menu), and
+        // the panel must not close underneath it.
+        const popoverOpen = !!document.querySelector(".dv-popover-anchor .dv-context-menu, .dv-popover-anchor [role='menu']");
+        if (s.overlayOpen || popoverOpen) return;
+        // Escape closes the active panel REGARDLESS of which field
+        // inside it has focus (0.8.4) — focus in a form input or
+        // textarea no longer swallows it (the facade's
+        // escapeClosesPanel rule).
+        s.closeActivePanel();
         return;
       }
       if (typing) return;
@@ -1452,13 +1492,30 @@ export function App() {
   const measureDesktopArea = (): DesktopArea | null => {
     const el = desktopAreaRef.current;
     if (!el) return null;
-    const r = el.getBoundingClientRect();
+    // Measure the ENGINE's shell element when it can be found
+    // (0.8.4): the shell is the element Dockview positions its
+    // floating overlays against, so its box IS the coordinate
+    // space the geometry rules convert into — on a hosted copy
+    // whose chrome wraps the engine in further elements, the
+    // wrapper's box and the shell's box differ (the 0.8.3 fill,
+    // measured against the wrapper, landed above / short of the
+    // real desktop area on the hosted demo). The desktop element
+    // itself is the fallback for a copy whose shell has not
+    // rendered yet.
+    const shell = el.querySelector(".dv-shell");
+    const r = (shell ?? el).getBoundingClientRect();
     if (!(r.width > 0) || !(r.height > 0)) return null;
     return { left: r.left, top: r.top, width: r.width, height: r.height };
   };
   const dockSyncingRef = useRef(false);
   const dockSaveTimer = useRef<number | null>(null);
   const dockSigRef = useRef("");
+  // Whether reconciliation has completed its first pass after the
+  // engine became ready (0.8.4): the first pass completes the
+  // restore and must not steal activation from the saved active
+  // panel; later passes add panels because they were OPENED, and
+  // an opened panel comes to the front (activatePanelInEngine).
+  const dockReconciledRef = useRef(false);
   const [dockReadyTick, setDockReadyTick] = useState(0);
   // The engine's event handlers, refreshed on every full render (the
   // listeners registered once in onDockReady call through this ref,
@@ -1583,12 +1640,27 @@ export function App() {
             }
           }
         }
+        const addedIds: string[] = [];
         visible.forEach((pn, i) => {
-          if (!api.getPanel(pn.id)) addDockPanelInto(api, pn, i, visible, mode, measureDesktopArea());
+          if (!api.getPanel(pn.id)) {
+            addDockPanelInto(api, pn, i, visible, mode, measureDesktopArea());
+            addedIds.push(pn.id);
+          }
         });
         forms.forEach((fp, i) => {
-          if (!api.getPanel(fp.id)) addFormPanelInto(api, fp, visible.length + i, combinedIds, mode, measureDesktopArea());
+          if (!api.getPanel(fp.id)) {
+            addFormPanelInto(api, fp, visible.length + i, combinedIds, mode, measureDesktopArea());
+            addedIds.push(fp.id);
+          }
         });
+        // A panel added after the first (restore) pass was just
+        // OPENED: it comes to the front and becomes the active
+        // panel (0.8.4) — never behind a panel already open. The
+        // activation runs under the sync guard, so it writes no
+        // layout save of its own; the open path's save carries it.
+        if (dockReconciledRef.current && addedIds.length > 0) {
+          activatePanelInEngine(addedIds[addedIds.length - 1]!);
+        }
         if (mode === "overlap") {
           const area = measureDesktopArea();
           visible.forEach((pn, i) => {
@@ -1604,6 +1676,7 @@ export function App() {
       }
     } finally {
       dockSyncingRef.current = false;
+      dockReconciledRef.current = true;
     }
   }, [dash.data, dockReadyTick, formPanels]);
 
@@ -1756,14 +1829,44 @@ export function App() {
     // engine arrangement (saveDockArrangement includes them).
     saveDockArrangement();
   };
+  // Bring a panel to the FRONT and make it active (0.8.4 — the
+  // facade's bringPanelToFront rule): a panel that is opened or
+  // focused never stays behind a panel that was already open. For
+  // a floating panel the engine raises its overlay when the
+  // group's active panel CHANGES — so when the panel is already
+  // the active one (a restored layout, a re-focus), activation
+  // alone changes nothing and the overlay stays where it was;
+  // cycling activation through another panel first makes the
+  // change — and with it the raise — actually happen. Docked
+  // panels need no cycle: setActive selects their tab.
+  const activatePanelInEngine = (panelId: string) => {
+    const api = dockApiRef.current;
+    const p = api?.getPanel(panelId);
+    if (!api || !p) return;
+    if (p.api.location.type === "floating" && api.activePanel?.id === panelId) {
+      const other = api.panels.find((x) => x.id !== panelId);
+      if (other) {
+        try {
+          other.api.setActive();
+        } catch {
+          // best-effort — the direct activation below still runs
+        }
+      }
+    }
+    try {
+      p.api.setActive();
+    } catch {
+      // best-effort: activation is a focus nicety, never a blocker
+    }
+  };
   const focusFormPanel = (panelId: string) => {
     const api = dockApiRef.current;
     const p = api?.getPanel(panelId);
-    if (p) p.api.setActive();
+    if (p) activatePanelInEngine(panelId);
     else if (formPanelsRef.current.some((f) => f.id === panelId)) {
       // Not in the engine yet (just added): reconciliation adds it;
       // activate it once it lands.
-      requestAnimationFrame(() => dockApiRef.current?.getPanel(panelId)?.api.setActive());
+      requestAnimationFrame(() => activatePanelInEngine(panelId));
     }
   };
   const openFormPanel = (desc: FormPanelDescriptor): "added" | "focused" => {
@@ -2016,13 +2119,15 @@ export function App() {
     toggleQuery: () => toggleQueryPanel(),
     toggleAsk: () => setAskOpen((open) => !open),
     closeAsk: () => setAskOpen(false),
+    overlayOpen: menuOpen || settingsOpen || addOpen || editPanelId != null || queryEditPanelId != null,
     closeActivePanel: () => {
       // Escape closes the engine's ACTIVE panel (facade rule:
-      // escapeClosesPanel — the caller has already established that
-      // Ask is closed and the user isn't typing).
+      // escapeClosesPanel — the caller has already established
+      // that Ask is closed and no menu / dialog / popover is open;
+      // the field that has focus does not matter).
       const api = dockApiRef.current;
       const activeId = api?.activePanel?.id ?? data.activePanelId;
-      if (!escapeClosesPanel({ typing: false, askOpen: false, activePanelId: activeId || null })) return;
+      if (!escapeClosesPanel({ overlayOpen: false, askOpen: false, activePanelId: activeId || null })) return;
       const target = panels.find((pn) => pn.id === activeId);
       const formTarget = formPanelsRef.current.find((f) => f.id === activeId);
       if (target) pushActivity(`Closed panel “${target.title}”`);
@@ -2156,7 +2261,16 @@ export function App() {
             embedded
             data={data}
             selected={{ kind: fp.recordKind as RecordKind, id: fp.recordId }}
-            focusForm={clickTarget === "form"}
+            focusForm={fp.subView ? fp.subView === "form" : clickTarget === "form"}
+            onSubViewChange={(open) => {
+              // Persist the sub-view with the panel's descriptor
+              // in the layout envelope (0.8.4): a reload restores
+              // the panel to the sub-view it was left in — the
+              // form stays open, the layout stays closed.
+              const next = open ? "form" : "layout";
+              if (formPanelsRef.current.find((f) => f.id === fp.id)?.subView === next) return;
+              persistFormPanels(formPanelsRef.current.map((f) => (f.id === fp.id ? { ...f, subView: next } : f)));
+            }}
             onBack={() => goBackFormPanel(fp.id)}
             onClose={() => closeFormPanel(fp.id)}
             onOpen={openRecord}
@@ -2470,6 +2584,37 @@ export function App() {
       return;
     }
     notifyFloatingMax();
+    // Self-correction (0.8.4): measure the LIVE overlay against
+    // the desktop area on the next frame and, if the rendered box
+    // is off the area box by more than a pixel on any edge, apply
+    // ONE corrected re-anchor (correctedFloatingGeometry) computed
+    // from that measurement. The first attempt is exact when the
+    // measured area is the engine's own space (the deltas are 0
+    // and nothing runs); on a host whose chrome shifts the
+    // rendered box off the measured area — the hosted demo's
+    // 0.8.3 failure — the correction closes the loop on the
+    // actual rendered result instead of trusting the conversion.
+    if (area) {
+      requestAnimationFrame(() => {
+        if (floatingMaxRef.current?.panelId !== panelId) return;
+        const areaNow = measureDesktopArea();
+        const live = liveFloatingGeometry(panelId);
+        const pNow = dockApiRef.current?.getPanel(panelId);
+        if (!areaNow || !live || !pNow || pNow.api.location.type !== "floating") return;
+        const off =
+          Math.abs(live.x - areaNow.left) > 1 ||
+          Math.abs(live.y - areaNow.top) > 1 ||
+          Math.abs(live.width - areaNow.width) > 1 ||
+          Math.abs(live.height - areaNow.height) > 1;
+        if (!off) return;
+        const corrected = correctedFloatingGeometry(full, live, areaNow);
+        try {
+          dockApiRef.current?.addFloatingGroup(pNow.group, { x: corrected.x, y: corrected.y, width: corrected.width, height: corrected.height });
+        } catch {
+          // best-effort: the first attempt's geometry stands
+        }
+      });
+    }
   };
 
   // ------------------------------------------------ close all / others
@@ -2666,7 +2811,11 @@ export function App() {
           }
         }
       }
-      if (data.activePanelId) api.getPanel(data.activePanelId)?.api.setActive();
+      // The saved active panel comes back ACTIVE and IN FRONT
+      // (0.8.4): activatePanelInEngine cycles activation when the
+      // restored arrangement already has it active, so its floating
+      // overlay is raised above the panels restored around it.
+      if (data.activePanelId) activatePanelInEngine(data.activePanelId);
     } finally {
       dockSyncingRef.current = false;
     }
@@ -3055,6 +3204,7 @@ export function App() {
             setDemoSupervisorOverride(next);
             pushActivity(`Supervisor mode ${next ? "on" : "off"} (demo testing toggle)`);
             setSupervisorTick((t) => t + 1);
+            notifySupervisorChange();
           }}
           queryOpen={queryPanelOpen}
           onToggleQuery={() => toggleQueryPanel()}
@@ -3283,6 +3433,13 @@ export function App() {
                 setQueryBuilderFull(false);
               }}
               onFullChange={setQueryBuilderFull}
+              onSaveView={(view) => {
+                // The saved view lives in the configuration data
+                // (Settings' saved views) — replacing any view of
+                // the same name this panel was re-saving.
+                saveSavedViewsList([...data.savedViews.filter((v) => v.name !== view.name), view]);
+                pushActivity(`Saved the query as the view “${view.name}”`);
+              }}
               onSave={(spec) => {
                 pushPanelHistory(qp);
                 const prevSpec = qp.querySpec;
@@ -3961,15 +4118,25 @@ interface PanelModeRow {
 }
 
 function panelModeRows(kind: RecordKind, data: Data): PanelModeRow[] {
-  const fields = SERVICE_MODEL.find((s) => s.kind === kind)?.fields ?? [];
-  const extrasOf = (detail: string): Record<string, string> => {
-    const out: Record<string, string> = {};
-    for (const line of (detail ?? "").split("\n")) {
-      const f = fields.find((x) => line.startsWith(`${x.label}: `));
-      if (f && out[f.name] === undefined) out[f.name] = line.slice(f.label.length + 2);
-    }
-    return out;
-  };
+  // The values a row carries are keyed by the DECLARED FIELD NAMES
+  // — the same names the query builder's conditions use and the
+  // same keys the server's table rows carry (0.8.4). Core columns
+  // sit under their declared names (a transaction's date is
+  // "dateLabel", an activity entry's when is "timeLabel", a linked
+  // record's master is "masterId" — never display aliases like
+  // "date" / "time" / "master", which made conditions on those
+  // fields silently match nothing), and the extended-profile
+  // values are parsed out of the detail by parseDetailFieldValues
+  // under BOTH the contract's labels and the form's labels for
+  // each field — so a condition evaluates against exactly the
+  // value the record's form displays, whichever surface wrote it.
+  const model = SERVICE_MODEL.find((s) => s.kind === kind);
+  const formFields = SCREEN_FORMS.find((f) => f.screen === { master: "MasterForm", linked: "LinkedForm", transaction: "TransactionForm", activity: "ActivityForm" }[kind])?.fields ?? [];
+  const identities = (model?.fields ?? []).map((f) => {
+    const formLabel = formFields.find((x) => x.name === f.name)?.label;
+    return { name: f.name, labels: formLabel && formLabel !== f.label ? [f.label, formLabel] : [f.label] };
+  });
+  const extrasOf = (detail: string): Record<string, string> => parseDetailFieldValues(identities, detail);
   if (kind === "master")
     return data.masterRecords.map((m) => ({
       id: m.id,
@@ -3983,7 +4150,7 @@ function panelModeRows(kind: RecordKind, data: Data): PanelModeRow[] {
         id: l.id,
         title: l.label,
         sub: `under ${m.name}`,
-        values: { label: l.label, detail: l.detail, master: m.name, ...extrasOf(l.detail) },
+        values: { label: l.label, detail: l.detail, masterId: String(m.id), ...extrasOf(l.detail) },
       })),
     );
   if (kind === "transaction")
@@ -3991,13 +4158,13 @@ function panelModeRows(kind: RecordKind, data: Data): PanelModeRow[] {
       id: t.id,
       title: t.label,
       sub: t.dateLabel,
-      values: { label: t.label, amount: t.amount, status: t.status, date: t.dateLabel, detail: t.detail, ...extrasOf(t.detail) },
+      values: { label: t.label, amount: t.amount, status: t.status, dateLabel: t.dateLabel, detail: t.detail, ...extrasOf(t.detail) },
     }));
   return data.activity.map((a) => ({
     id: a.id,
     title: a.text,
     sub: a.timeLabel,
-    values: { text: a.text, time: a.timeLabel, detail: a.detail, ...extrasOf(a.detail) },
+    values: { text: a.text, timeLabel: a.timeLabel, detail: a.detail, ...extrasOf(a.detail) },
   }));
 }
 
@@ -4219,7 +4386,9 @@ function OwnerScopeSelect({
       </select>
       <span className="text-xs text-[var(--dim)]">
         {value === "all"
-          ? "Scope: every user's records."
+          ? caller.supervisor
+            ? "Scope: every user's records — supervisor, so no ownership filter applies to you (the same effective scope the query editor's filter line shows)."
+            : "Scope: every user's records."
           : value === caller.user
             ? `Scope: your own records (signed in as ${caller.user}) — toggle to another user or All users to see theirs.`
             : `Scope: only ${value}'s records — the ownership view that user gets.`}
@@ -5165,6 +5334,7 @@ function RecordPage({
   data,
   selected,
   focusForm,
+  onSubViewChange,
   onBack,
   onClose,
   onOpen,
@@ -5176,6 +5346,10 @@ function RecordPage({
   // jump straight to the form; false lands on the layout for the form —
   // the record's details and related records — with the form closed.
   focusForm: boolean;
+  /** Reports sub-view switches (layout ↔ form) so a host panel can
+   * persist which sub-view this record is showing (0.8.4). Absent
+   * on the full-page record view, which has nothing to persist to. */
+  onSubViewChange?: (open: boolean) => void;
   onBack: () => void;
   // Close always leaves the form and returns to the dashboard — an
   // open form never traps the user. Full-page, Close is the same as
@@ -5191,6 +5365,12 @@ function RecordPage({
   const [notice, setNotice] = useState("");
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [formOpen, setFormOpen] = useState(focusForm);
+  // Every sub-view switch goes through here, so the host panel's
+  // persisted sub-view (the descriptor's subView) follows it.
+  const changeFormOpen = (open: boolean) => {
+    setFormOpen(open);
+    onSubViewChange?.(open);
+  };
 
   // Landing on the layout starts at the top of the record's page; landing
   // on the form is handled by the form itself, which scrolls into view.
@@ -5286,7 +5466,7 @@ function RecordPage({
             type="button"
             aria-label={`Open the form for ${title} in this panel`}
             onClick={() => {
-              setFormOpen(true);
+              changeFormOpen(true);
               requestAnimationFrame(() => document.getElementById("record-form-anchor")?.scrollIntoView({ behavior: "smooth", block: "start" }));
             }}
             className="font-mono text-xs break-all text-left text-[var(--accent)] underline"
@@ -5376,7 +5556,7 @@ function RecordPage({
           </p>
           <button
             type="button"
-            onClick={() => setFormOpen(true)}
+            onClick={() => changeFormOpen(true)}
             aria-label={`Open the edit form for ${title}`}
             className="mt-3 ui-btn-primary gap-2"
           >
@@ -8947,12 +9127,19 @@ function PanelQueryDialog({
   data,
   onClose,
   onSave,
+  onSaveView,
   onFullChange,
 }: {
   panel: Panel;
   data: Data;
   onClose: () => void;
   onSave: (spec: QuerySpec) => void;
+  /** Persist a named saved view built from the builder's query
+   * (0.8.4): "Save query" asks for a name and stores the query as
+   * a named view in the configuration data — it appears in
+   * Settings' saved views, and this panel's spec records the
+   * view's name as its provenance. */
+  onSaveView?: (view: SavedView) => void;
   /** Reports the builder's maximized state: while maximized, the
    * caller hides every other panel (the solo rule). */
   onFullChange?: (full: boolean) => void;
@@ -8966,6 +9153,11 @@ function PanelQueryDialog({
   const [createdDays, setCreatedDays] = useState(spec0?.createdDaysAgo != null ? String(spec0.createdDaysAgo) : "");
   const [view, setView] = useState<"list" | "chart">(spec0?.view ?? (panel.type === "chart" || panel.type === "pie" ? "chart" : "list"));
   const [related, setRelated] = useState(spec0?.related ?? "");
+  // "Save query" asks for a name (0.8.4): the query is saved as a
+  // named view, so the name is part of the save — prefilled with
+  // the view this panel already carries, when it has one.
+  const [viewName, setViewName] = useState(spec0?.savedView ?? "");
+  const [saveNote, setSaveNote] = useState("");
   const draft: QuerySpec = {
     entity,
     text: "",
@@ -9064,13 +9256,66 @@ function PanelQueryDialog({
                   <button
                     type="button"
                     aria-label={`Save query for panel ${panel.title}`}
-                    onClick={() => onSave(draft)}
+                    onClick={() => {
+                      // Saving asks for a name (0.8.4): the query
+                      // is persisted as a NAMED saved view (stored
+                      // as the query, per the design) and bound to
+                      // this panel under that name — an unnamed
+                      // save, or a name another view already has,
+                      // is called out here and nothing is saved.
+                      const name = viewName.trim();
+                      if (!name) {
+                        setSaveNote("Give the query a name first — it is saved as a named view, and that name is how you open it again.");
+                        return;
+                      }
+                      if (data.savedViews.some((v) => v.name.trim().toLowerCase() === name.toLowerCase() && v.name !== spec0?.savedView)) {
+                        setSaveNote(`A saved view named “${name}” already exists — pick another name.`);
+                        return;
+                      }
+                      const view = savedViewFromQuery({
+                        name,
+                        owner: callerContextOf(data).user,
+                        entity,
+                        related,
+                        createdDaysAgo: draft.createdDaysAgo,
+                        sqlView: draft.sqlView,
+                        conditions: draft.conditions ?? [],
+                      });
+                      if (!view) {
+                        setSaveNote("Give the query a name first — it is saved as a named view, and that name is how you open it again.");
+                        return;
+                      }
+                      onSaveView?.(view);
+                      onSave({ ...draft, savedView: view.name });
+                    }}
                     className="ui-btn-primary"
                   >
                     Save query
                   </button>
                 </span>
               </div>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <label htmlFor="panel-query-view-name" className="ui-label">
+                  View name
+                </label>
+                <input
+                  id="panel-query-view-name"
+                  aria-label="Name for the saved view"
+                  value={viewName}
+                  onChange={(e) => {
+                    setViewName(e.target.value);
+                    setSaveNote("");
+                  }}
+                  placeholder="e.g. Food clients"
+                  className="min-w-40 flex-1 ui-input"
+                />
+                <span className="text-xs text-[var(--dim)]">Save query stores this query as a named view — it appears under Settings → saved views, and this panel keeps filtering by it.</span>
+              </div>
+              {saveNote && (
+                <p role="alert" className="mt-2 text-sm text-red-600">
+                  {saveNote}
+                </p>
+              )}
             </div>
             <div className="ui-section-card p-3.5" aria-label="Preview of matching records">
               <p className="font-display text-sm font-semibold" role="status">
@@ -12161,7 +12406,13 @@ function MenuBar(props: MenuBarProps) {
 
   const dropdown = (key: string, children: React.ReactNode, wide = false, alignRightOnSmall = false) =>
     openMenu === key ? (
-      <div role="menu" aria-label={key} className={`bs-card absolute top-full left-0 z-40 mt-1 max-w-[calc(100vw-1.5rem)] p-1 shadow-lg ${wide ? "w-96" : "w-64"} ${alignRightOnSmall ? "max-lg:right-0 max-lg:left-auto" : ""}`}>
+      // A long menu scrolls within a max height (0.8.4): without
+      // the cap + overflow, a menu taller than the viewport (the
+      // View menu at a short window) put its lower items beyond
+      // the fold with no way to wheel to them. overscroll-contain
+      // keeps the wheel over the menu from scrolling the page
+      // behind it once the menu reaches its own end.
+      <div role="menu" aria-label={key} className={`bs-card absolute top-full left-0 z-40 mt-1 max-h-[min(75dvh,36rem)] max-w-[calc(100vw-1.5rem)] overflow-y-auto overscroll-contain p-1 shadow-lg ${wide ? "w-96" : "w-64"} ${alignRightOnSmall ? "max-lg:right-0 max-lg:left-auto" : ""}`}>
         {children}
       </div>
     ) : null;
