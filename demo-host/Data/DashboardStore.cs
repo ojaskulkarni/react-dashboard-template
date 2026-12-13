@@ -26,11 +26,28 @@ public sealed class DashboardStore
         if (File.Exists(_path))
         {
             _state = JsonNode.Parse(File.ReadAllText(_path)) as JsonObject ?? Seed.Create();
+            RefreshBuiltinTemplates();
         }
         else
         {
             _state = Seed.Create();
             Save();
+        }
+    }
+
+    /// <summary>
+    /// Built-in templates are code-defined content (they ship with the
+    /// app, in <see cref="Seed"/>), not user data: refresh them from
+    /// the seed on load, so a state file written by an older build
+    /// picks up new or changed built-ins. Custom templates and every
+    /// other part of the saved state are left untouched. The refreshed
+    /// list becomes durable on the next save, like any other state.
+    /// </summary>
+    private void RefreshBuiltinTemplates()
+    {
+        if (Seed.Create()["builtinTemplates"] is JsonArray builtins)
+        {
+            _state["builtinTemplates"] = builtins.DeepClone();
         }
     }
 

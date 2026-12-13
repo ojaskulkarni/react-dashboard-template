@@ -6,7 +6,7 @@ namespace DemoHost.Data;
 /// First-run demo data for the demo copy (demo tables only, no login).
 /// The shape is the DashboardData payload of library/src/types.ts:
 /// master records with their linked records underneath, transactions
-/// (subsidiary detail lines), the activity log, one built-in template,
+/// (subsidiary detail lines), the activity log, the built-in templates,
 /// and the default layout state. Dates are staggered across the week
 /// so created-date queries (INTEGRATION.md section 6a) have something
 /// to find.
@@ -86,6 +86,638 @@ public static class Seed
           "key": "default", "name": "Default",
           "description": "The standard four-panel dashboard.",
           "panelCount": 4, "colorScheme": "indigo", "panels": []
+        },
+        {
+          "key": "desktop-start",
+          "name": "Desktop — Start",
+          "description": "The main dashboard: the Data Tree docked on the left as a thin menu, the desktop on the right opening on a row of four charts — records per master, transaction amounts, transactions by status, and activity over time — each clickable through to its records, with the Query View panel below. Hide the Data Tree or any panel and reopen it from the View menu.",
+          "panelCount": 5,
+          "colorScheme": "indigo",
+          "panels": [
+            {
+              "id": "ds-pie-masters",
+              "type": "pie",
+              "title": "Records by master",
+              "body": "Linked records + transactions per master record, computed live. Click a slice to open the master record.",
+              "metric": "",
+              "accent": "indigo",
+              "entity": "master",
+              "span": 1,
+              "height": "normal",
+              "visible": true,
+              "values": [],
+              "progressValue": 0,
+              "items": [],
+              "masterItems": [],
+              "rows": [],
+              "segments": [],
+              "entries": [],
+              "querySpec": null
+            },
+            {
+              "id": "ds-chart-transactions",
+              "type": "chart",
+              "title": "Transaction amounts",
+              "body": "One bar per transaction, from the amount on each record. Click a bar to open the transaction.",
+              "metric": "",
+              "accent": "teal",
+              "entity": "transactions",
+              "span": 1,
+              "height": "normal",
+              "visible": true,
+              "values": [],
+              "progressValue": 0,
+              "items": [],
+              "masterItems": [],
+              "rows": [],
+              "segments": [],
+              "entries": [],
+              "querySpec": null
+            },
+            {
+              "id": "ds-pie-status",
+              "type": "pie",
+              "title": "Transactions by status",
+              "body": "Transactions grouped by their status. Click a slice to open the record behind it.",
+              "metric": "",
+              "accent": "amber",
+              "entity": "transactions",
+              "span": 1,
+              "height": "normal",
+              "visible": true,
+              "values": [],
+              "progressValue": 0,
+              "items": [],
+              "masterItems": [],
+              "rows": [],
+              "segments": [],
+              "entries": [],
+              "querySpec": null
+            },
+            {
+              "id": "ds-chart-activity",
+              "type": "chart",
+              "title": "Activity over time",
+              "body": "Activity entries grouped by when they happened. Click a bar to open the entry.",
+              "metric": "",
+              "accent": "rose",
+              "entity": "activity",
+              "span": 1,
+              "height": "normal",
+              "visible": true,
+              "values": [],
+              "progressValue": 0,
+              "items": [],
+              "masterItems": [],
+              "rows": [],
+              "segments": [],
+              "entries": [],
+              "querySpec": null
+            },
+            {
+              "id": "ds-query",
+              "type": "query",
+              "title": "Query View",
+              "body": "The Query View — a panel of its own on the desktop. Search any declared table here and open records from the results; their forms open on the desktop.",
+              "metric": "",
+              "accent": "teal",
+              "entity": "none",
+              "span": 2,
+              "height": "normal",
+              "visible": true,
+              "values": [],
+              "progressValue": 0,
+              "items": [],
+              "masterItems": [],
+              "rows": [],
+              "segments": [],
+              "entries": [],
+              "querySpec": {
+                "entity": "master",
+                "text": "",
+                "field": "",
+                "createdDaysAgo": null,
+                "view": "list",
+                "group": "",
+                "sqlView": "",
+                "related": "",
+                "savedView": "",
+                "conditions": []
+              }
+            }
+          ]
+        },
+        {
+          "key": "desktop-overview",
+          "name": "Desktop Overview",
+          "description": "The base layout: four panels in four boxes on the desktop — master data top-left, the breakdown top-right, transaction / subsidiary detail bottom-left, and the activity log bottom-right.",
+          "panelCount": 4,
+          "colorScheme": "indigo",
+          "panels": [
+            {
+              "id": "ov-master",
+              "type": "master",
+              "title": "Master Data & Linked Records",
+              "body": "Everything the API returns, in one place: master records first, each with its linked records underneath. Edit this panel to rename the groups for your own data.",
+              "metric": "",
+              "accent": "indigo",
+              "entity": "master",
+              "span": 1,
+              "height": "normal",
+              "visible": true,
+              "values": [],
+              "progressValue": 0,
+              "items": [],
+              "masterItems": [
+                {
+                  "name": "Master: Clients",
+                  "meta": "Primary table · from API",
+                  "linked": [
+                    "Linked: Contacts",
+                    "Linked: Addresses",
+                    "Linked: Tags"
+                  ]
+                },
+                {
+                  "name": "Master: Products",
+                  "meta": "Primary table · from API",
+                  "linked": [
+                    "Linked: Variants / SKUs",
+                    "Linked: Categories",
+                    "Linked: Suppliers"
+                  ]
+                },
+                {
+                  "name": "Master: Projects",
+                  "meta": "Primary table · from API",
+                  "linked": [
+                    "Linked: Tasks",
+                    "Linked: Files",
+                    "Linked: Members"
+                  ]
+                }
+              ],
+              "rows": [],
+              "segments": [],
+              "entries": [],
+              "querySpec": null
+            },
+            {
+              "id": "ov-pie",
+              "type": "pie",
+              "title": "Breakdown",
+              "body": "Linked records + transactions per master record, computed live from the API data.",
+              "metric": "",
+              "accent": "amber",
+              "entity": "master",
+              "span": 1,
+              "height": "normal",
+              "visible": true,
+              "values": [],
+              "progressValue": 0,
+              "items": [],
+              "masterItems": [],
+              "rows": [],
+              "segments": [
+                {
+                  "label": "Category A",
+                  "value": 40
+                },
+                {
+                  "label": "Category B",
+                  "value": 30
+                },
+                {
+                  "label": "Category C",
+                  "value": 20
+                },
+                {
+                  "label": "Category D",
+                  "value": 10
+                }
+              ],
+              "entries": [],
+              "querySpec": null
+            },
+            {
+              "id": "ov-transactions",
+              "type": "transactions",
+              "title": "Transactions · Subsidiary Detail",
+              "body": "Ledger-style detail lines that sit under the master data. Replace these sample lines with your own entries.",
+              "metric": "",
+              "accent": "teal",
+              "entity": "transactions",
+              "span": 1,
+              "height": "normal",
+              "visible": true,
+              "values": [],
+              "progressValue": 0,
+              "items": [],
+              "masterItems": [],
+              "rows": [
+                {
+                  "date": "Entry 01",
+                  "label": "Subsidiary line — opening entry",
+                  "amount": "0.00",
+                  "status": "Sample"
+                },
+                {
+                  "date": "Entry 02",
+                  "label": "Subsidiary line — linked to Master: Clients",
+                  "amount": "0.00",
+                  "status": "Sample"
+                },
+                {
+                  "date": "Entry 03",
+                  "label": "Subsidiary line — linked to Master: Products",
+                  "amount": "0.00",
+                  "status": "Sample"
+                },
+                {
+                  "date": "Entry 04",
+                  "label": "Subsidiary line — adjustment",
+                  "amount": "0.00",
+                  "status": "Sample"
+                }
+              ],
+              "segments": [],
+              "entries": [],
+              "querySpec": null
+            },
+            {
+              "id": "ov-activity",
+              "type": "activity",
+              "title": "Activity Log",
+              "body": "",
+              "metric": "",
+              "accent": "rose",
+              "entity": "activity",
+              "span": 1,
+              "height": "normal",
+              "visible": true,
+              "values": [],
+              "progressValue": 0,
+              "items": [],
+              "masterItems": [],
+              "rows": [],
+              "segments": [],
+              "entries": [
+                {
+                  "time": "Start",
+                  "text": "Dashboard created from the template"
+                },
+                {
+                  "time": "Next",
+                  "text": "Connect your data or edit the panels to make it yours"
+                },
+                {
+                  "time": "Tip",
+                  "text": "Open Settings to switch templates or change how many panels show"
+                }
+              ],
+              "querySpec": null
+            }
+          ]
+        },
+        {
+          "key": "compact-pair",
+          "name": "Compact Pair",
+          "description": "Just two sections: the master + linked data panel and the activity log beside it.",
+          "panelCount": 2,
+          "colorScheme": "teal",
+          "panels": [
+            {
+              "id": "cp-master",
+              "type": "master",
+              "title": "Master Data & Linked Records",
+              "body": "Everything the API returns, in one place: master records first, each with its linked records underneath. Edit this panel to rename the groups for your own data.",
+              "metric": "",
+              "accent": "indigo",
+              "entity": "master",
+              "span": 2,
+              "height": "normal",
+              "visible": true,
+              "values": [],
+              "progressValue": 0,
+              "items": [],
+              "masterItems": [
+                {
+                  "name": "Master: Clients",
+                  "meta": "Primary table · from API",
+                  "linked": [
+                    "Linked: Contacts",
+                    "Linked: Addresses",
+                    "Linked: Tags"
+                  ]
+                },
+                {
+                  "name": "Master: Products",
+                  "meta": "Primary table · from API",
+                  "linked": [
+                    "Linked: Variants / SKUs",
+                    "Linked: Categories",
+                    "Linked: Suppliers"
+                  ]
+                },
+                {
+                  "name": "Master: Projects",
+                  "meta": "Primary table · from API",
+                  "linked": [
+                    "Linked: Tasks",
+                    "Linked: Files",
+                    "Linked: Members"
+                  ]
+                }
+              ],
+              "rows": [],
+              "segments": [],
+              "entries": [],
+              "querySpec": null
+            },
+            {
+              "id": "cp-activity",
+              "type": "activity",
+              "title": "Activity Log",
+              "body": "",
+              "metric": "",
+              "accent": "rose",
+              "entity": "activity",
+              "span": 1,
+              "height": "normal",
+              "visible": true,
+              "values": [],
+              "progressValue": 0,
+              "items": [],
+              "masterItems": [],
+              "rows": [],
+              "segments": [],
+              "entries": [
+                {
+                  "time": "Start",
+                  "text": "Dashboard created from the template"
+                },
+                {
+                  "time": "Next",
+                  "text": "Connect your data or edit the panels to make it yours"
+                },
+                {
+                  "time": "Tip",
+                  "text": "Open Settings to switch templates or change how many panels show"
+                }
+              ],
+              "querySpec": null
+            }
+          ]
+        },
+        {
+          "key": "full-board",
+          "name": "Full Board · Six Panels",
+          "description": "The full six-section board: master + linked data, pie breakdown, bar chart, transactions, activity log, and a progress panel.",
+          "panelCount": 6,
+          "colorScheme": "rose",
+          "panels": [
+            {
+              "id": "fb-master",
+              "type": "master",
+              "title": "Master Data & Linked Records",
+              "body": "Everything the API returns, in one place: master records first, each with its linked records underneath. Edit this panel to rename the groups for your own data.",
+              "metric": "",
+              "accent": "indigo",
+              "entity": "master",
+              "span": 2,
+              "height": "normal",
+              "visible": true,
+              "values": [],
+              "progressValue": 0,
+              "items": [],
+              "masterItems": [
+                {
+                  "name": "Master: Clients",
+                  "meta": "Primary table · from API",
+                  "linked": [
+                    "Linked: Contacts",
+                    "Linked: Addresses",
+                    "Linked: Tags"
+                  ]
+                },
+                {
+                  "name": "Master: Products",
+                  "meta": "Primary table · from API",
+                  "linked": [
+                    "Linked: Variants / SKUs",
+                    "Linked: Categories",
+                    "Linked: Suppliers"
+                  ]
+                },
+                {
+                  "name": "Master: Projects",
+                  "meta": "Primary table · from API",
+                  "linked": [
+                    "Linked: Tasks",
+                    "Linked: Files",
+                    "Linked: Members"
+                  ]
+                }
+              ],
+              "rows": [],
+              "segments": [],
+              "entries": [],
+              "querySpec": null
+            },
+            {
+              "id": "fb-pie",
+              "type": "pie",
+              "title": "Breakdown",
+              "body": "Linked records + transactions per master record, computed live from the API data.",
+              "metric": "",
+              "accent": "amber",
+              "entity": "master",
+              "span": 1,
+              "height": "normal",
+              "visible": true,
+              "values": [],
+              "progressValue": 0,
+              "items": [],
+              "masterItems": [],
+              "rows": [],
+              "segments": [
+                {
+                  "label": "Category A",
+                  "value": 40
+                },
+                {
+                  "label": "Category B",
+                  "value": 30
+                },
+                {
+                  "label": "Category C",
+                  "value": 20
+                },
+                {
+                  "label": "Category D",
+                  "value": 10
+                }
+              ],
+              "entries": [],
+              "querySpec": null
+            },
+            {
+              "id": "fb-chart",
+              "type": "chart",
+              "title": "Trend",
+              "body": "One bar per transaction, from the amount on each API record.",
+              "metric": "",
+              "accent": "teal",
+              "entity": "transactions",
+              "span": 1,
+              "height": "normal",
+              "visible": true,
+              "values": [
+                32,
+                48,
+                41,
+                63,
+                55,
+                72,
+                66,
+                84
+              ],
+              "progressValue": 0,
+              "items": [],
+              "masterItems": [],
+              "rows": [],
+              "segments": [],
+              "entries": [],
+              "querySpec": null
+            },
+            {
+              "id": "fb-transactions",
+              "type": "transactions",
+              "title": "Transactions · Subsidiary Detail",
+              "body": "Ledger-style detail lines that sit under the master data. Replace these sample lines with your own entries.",
+              "metric": "",
+              "accent": "teal",
+              "entity": "transactions",
+              "span": 2,
+              "height": "normal",
+              "visible": true,
+              "values": [],
+              "progressValue": 0,
+              "items": [],
+              "masterItems": [],
+              "rows": [
+                {
+                  "date": "Entry 01",
+                  "label": "Subsidiary line — opening entry",
+                  "amount": "0.00",
+                  "status": "Sample"
+                },
+                {
+                  "date": "Entry 02",
+                  "label": "Subsidiary line — linked to Master: Clients",
+                  "amount": "0.00",
+                  "status": "Sample"
+                },
+                {
+                  "date": "Entry 03",
+                  "label": "Subsidiary line — linked to Master: Products",
+                  "amount": "0.00",
+                  "status": "Sample"
+                },
+                {
+                  "date": "Entry 04",
+                  "label": "Subsidiary line — adjustment",
+                  "amount": "0.00",
+                  "status": "Sample"
+                }
+              ],
+              "segments": [],
+              "entries": [],
+              "querySpec": null
+            },
+            {
+              "id": "fb-activity",
+              "type": "activity",
+              "title": "Activity Log",
+              "body": "",
+              "metric": "",
+              "accent": "rose",
+              "entity": "activity",
+              "span": 1,
+              "height": "normal",
+              "visible": true,
+              "values": [],
+              "progressValue": 0,
+              "items": [],
+              "masterItems": [],
+              "rows": [],
+              "segments": [],
+              "entries": [
+                {
+                  "time": "Start",
+                  "text": "Dashboard created from the template"
+                },
+                {
+                  "time": "Next",
+                  "text": "Connect your data or edit the panels to make it yours"
+                },
+                {
+                  "time": "Tip",
+                  "text": "Open Settings to switch templates or change how many panels show"
+                }
+              ],
+              "querySpec": null
+            },
+            {
+              "id": "fb-progress",
+              "type": "progress",
+              "title": "Completion",
+              "body": "How far along the current goal or period is.",
+              "metric": "",
+              "accent": "indigo",
+              "entity": "none",
+              "span": 1,
+              "height": "normal",
+              "visible": true,
+              "values": [],
+              "progressValue": 62,
+              "items": [],
+              "masterItems": [],
+              "rows": [],
+              "segments": [],
+              "entries": [],
+              "querySpec": null
+            }
+          ]
+        },
+        {
+          "key": "blank-canvas",
+          "name": "Blank Canvas",
+          "description": "One starter panel. Add the rest from the panel library and make it your own.",
+          "panelCount": 2,
+          "colorScheme": "slate",
+          "panels": [
+            {
+              "id": "bc-start",
+              "type": "text",
+              "title": "Start here",
+              "body": "This is your canvas. Turn on Customize to edit this panel, add more from the library, then save the layout as your own template in Settings.",
+              "metric": "",
+              "accent": "slate",
+              "entity": "none",
+              "span": 2,
+              "height": "normal",
+              "visible": true,
+              "values": [],
+              "progressValue": 0,
+              "items": [],
+              "masterItems": [],
+              "rows": [],
+              "segments": [],
+              "entries": [],
+              "querySpec": null
+            }
+          ]
         }
       ],
       "customTemplates": [],
