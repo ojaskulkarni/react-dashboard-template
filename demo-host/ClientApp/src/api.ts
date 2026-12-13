@@ -17,6 +17,19 @@
 //     does. getDashboard also supplies the payload fields the host's
 //     stored state predates (roleTemplates, activePanelId,
 //     entityFormUrls) as empty defaults.
+//   - saveLayout's dockviewLayout (the Dockview engine's serialized
+//     arrangement; since library 0.8.0 the v3 envelope, which also
+//     carries the form panels) persists to localStorage the same
+//     way, and getDashboard merges it back in: the host has no
+//     dockview_layout column, so the arrangement round-trips in the
+//     browser exactly as the Ask prompt configuration does. The
+//     field is stripped from the SaveLayout POST — the host neither
+//     stores nor echoes it. The one-time migration of the host's
+//     legacy workspaceState into form panels is pure controller
+//     logic: it reads the workspace state from this same payload
+//     and persists the result through this same saveLayout (the
+//     cleared workspaceState rides the POST; the v3 envelope lands
+//     in localStorage), so it runs exactly once here too.
 //   - importProfile is composed from the host's own SaveLayout
 //     action: a layout profile is a layout payload, so importing one
 //     is saving it as the current layout.
@@ -74,6 +87,37 @@ function readLocalAskPromptConfig(): Partial<AskPromptConfig> | null {
   }
 }
 
+// ------------------------------------------ Dockview arrangement
+// The demo host has no dockview_layout column, so the panel engine's
+// serialized arrangement the app saves with every layout change
+// lives in localStorage and is merged into every getDashboard
+// result — the same round-trip as the Ask prompt configuration
+// above, so a layout save -> reload restores the arrangement in
+// this browser exactly as the server copy's does from its state.
+// The bridge treats the string as opaque: the v2 envelope of 0.7.0
+// and the v3 envelope of 0.8.0 (form panels included) round-trip
+// identically.
+
+const DOCKVIEW_LAYOUT_KEY = "demoHost.dockviewLayout";
+
+function readLocalDockviewLayout(): string | null {
+  try {
+    return localStorage.getItem(DOCKVIEW_LAYOUT_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function writeLocalDockviewLayout(layout: string): void {
+  try {
+    localStorage.setItem(DOCKVIEW_LAYOUT_KEY, layout);
+  } catch {
+    // Storage unavailable (private mode, quota): the arrangement
+    // still applies for this session; it just won't survive a
+    // reload in this browser.
+  }
+}
+
 /** The host's Index payload, plus the newer fields it may or may not
  * carry depending on when its stored state was written. */
 type HostDashboardPayload = HostDashboardData & {
@@ -81,6 +125,7 @@ type HostDashboardPayload = HostDashboardData & {
   roleTemplates?: DashboardData["roleTemplates"];
   activePanelId?: string;
   entityFormUrls?: DashboardData["entityFormUrls"];
+  dockviewLayout?: string;
 };
 
 type FeedItem = { title: string; url: string; source: string; publishedLabel: string };
@@ -97,11 +142,19 @@ export const api = {
       roleTemplates: raw.roleTemplates ?? [],
       activePanelId: raw.activePanelId ?? "",
       entityFormUrls: raw.entityFormUrls ?? {},
+      dockviewLayout: readLocalDockviewLayout() ?? raw.dockviewLayout ?? "",
     };
   },
 
   saveLayout: async (args: Record<string, unknown>) => {
-    await postJson("/Dashboard/SaveLayout", args);
+    // The host's SaveLayout has no dockviewLayout field to bind:
+    // the arrangement is kept in localStorage (above) and stripped
+    // from the POST, while every other field saves exactly as the
+    // server copy's does. An absent field leaves the stored
+    // arrangement untouched, matching the server's semantics.
+    const { dockviewLayout, ...rest } = args;
+    if (typeof dockviewLayout === "string") writeLocalDockviewLayout(dockviewLayout);
+    await postJson("/Dashboard/SaveLayout", rest);
     return ok;
   },
 

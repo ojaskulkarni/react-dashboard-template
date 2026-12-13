@@ -210,7 +210,11 @@ export const panelSchema = z.object({
   // Settings; stored in the layout JSON, so it persists and travels with
   // any template saved from the layout. "none" = the panel's own content.
   entity: z.enum(["none", "master", "linked", "transactions", "activity"]).default("none"),
-  span: z.number().int().min(1).max(2).default(1),
+  // Typed exactly as the library contract types it (Panel.span in
+  // library/src/types.ts): the literal union 1 | 2 — 1 = standard
+  // width, 2 = wide — not a general number. The two typings were
+  // aligned in library 0.6.0 (the contract's typing won).
+  span: z.union([z.literal(1), z.literal(2)]).default(1),
   height: z.enum(["normal", "tall"]).default("normal"),
   visible: z.boolean().default(true),
   values: z.array(z.number().min(0).max(100)).max(24).default([]),
@@ -884,7 +888,7 @@ async function ensureState(ctx: Ctx) {
       id: 1,
       activeTemplateKey: fallback.key,
       activeTemplateName: fallback.name,
-      layoutJson: JSON.stringify(fallback.panels),
+      layoutJson: serializePanels(fallback.panels),
       density: "comfortable",
       panelCount: fallback.panelCount,
       serviceBase: "http://localhost:5000",
@@ -907,9 +911,42 @@ async function ensureState(ctx: Ctx) {
   return inserted;
 }
 
+// ---------------------------------------------------- layout payloads
+// Saved panel layouts are VERSIONED payloads (library 0.7.0, the
+// Dockview engine round; v3 in 0.8.0). Version 1 — every payload
+// written before the engine round — is a bare JSON array of
+// panels. Version 2 wraps the same panel list in an envelope that
+// names the panel engine: { v: 2, engine: "dockview", panels }.
+// Version 3 is the same envelope at v: 3 — the payload version the
+// form-panel migration (0.8.0) writes; the Dockview arrangement
+// envelope (dashboard_state.dockview_layout) is where v3 adds the
+// formPanels list. Reading accepts v1, v2, AND v3: older payloads
+// migrate in place (their panels load exactly as before and the
+// next save rewrites at the current version); an unparseable or
+// unknown-version payload resets gracefully to no panels rather
+// than wedging the dashboard. The Dockview arrangement itself
+// (grid + floating groups) travels separately in
+// dashboard_state.dockview_layout — the panels stay the content
+// source of truth, the engine layout is arrangement only, so a
+// lost or stale engine layout never loses a panel: the client
+// rebuilds the arrangement from the panels.
+export const LAYOUT_PAYLOAD_VERSION = 3;
+
+export function serializePanels(panels: Panel[]): string {
+  return JSON.stringify({ v: LAYOUT_PAYLOAD_VERSION, engine: "dockview", panels });
+}
+
 function parsePanels(json: string): Panel[] {
   try {
-    const parsed = panelListSchema.safeParse(JSON.parse(json));
+    const raw: unknown = JSON.parse(json);
+    const version = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as { v?: unknown }).v : undefined;
+    const list = Array.isArray(raw)
+      ? raw
+      : raw && typeof raw === "object" && (version === LAYOUT_PAYLOAD_VERSION || version === 2) && Array.isArray((raw as { panels?: unknown }).panels)
+        ? (raw as { panels: unknown }).panels
+        : null;
+    if (!list) return [];
+    const parsed = panelListSchema.safeParse(list);
     return parsed.success ? parsed.data : [];
   } catch {
     return [];
@@ -942,6 +979,7 @@ async function writeState(
     loginUser: string;
     loginPass: string;
     askPromptConfig: string;
+    dockviewLayout: string;
   }>,
 ) {
   const db = ctx.db<typeof schema>();
@@ -1242,6 +1280,7 @@ const dashboardResponse = z.object({
   ownershipConfig: ownershipConfigSchema,
   savedViews: z.array(savedViewSchema),
   askPromptConfig: askPromptConfigSchema,
+  dockviewLayout: z.string(),
 });
 
 type DashboardResponse = z.infer<typeof dashboardResponse>;
@@ -1364,6 +1403,7 @@ async function loadDashboard(ctx: Ctx): Promise<DashboardResponse> {
     ownershipConfig: parseOwnershipConfig(state.ownershipConfig),
     savedViews: parseSavedViews(state.savedViews),
     askPromptConfig: parseAskPromptConfig(state.askPromptConfig),
+    dockviewLayout: state.dockviewLayout ?? "",
   };
 }
 
@@ -1639,7 +1679,7 @@ export const Actions = {
 
   saveLayout: defineAction({
     description:
-      "Saves the current panel layout and display settings (density, how many panels to show, accent color scheme, and the page background — light, dark, or system), marking the layout as customized if a name is given.",
+      "Saves the current panel layout and display settings (density, how many panels to show, accent color scheme, and the page background — light, dark, or system), marking the layout as customized if a name is given. The panel list is stored as a versioned (v2) Dockview-engine payload; the engine's own serialized arrangement may travel as dockviewLayout.",
     request: z.object({
       panels: panelListSchema,
       density: z.enum(["comfortable", "compact"]),
@@ -1662,12 +1702,15 @@ export const Actions = {
       relationships: z.array(relationshipMappingSchema).max(40).optional(),
       ownershipConfig: ownershipConfigSchema.optional(),
       savedViews: z.array(savedViewSchema).max(60).optional(),
+      // The Dockview engine's serialized arrangement (versioned
+      // envelope, arrangement only — panels stay authoritative).
+      dockviewLayout: z.string().max(200_000).optional(),
     }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args) {
       const state = await ensureState(ctx);
       await writeState(ctx, {
-        layoutJson: JSON.stringify(args.panels),
+        layoutJson: serializePanels(args.panels),
         density: args.density,
         panelCount: args.panelCount,
         ...(args.serviceBase !== undefined ? { serviceBase: args.serviceBase } : {}),
@@ -1687,6 +1730,7 @@ export const Actions = {
         ...(args.relationships !== undefined ? { relationships: JSON.stringify(args.relationships) } : {}),
         ...(args.ownershipConfig !== undefined ? { ownershipConfig: JSON.stringify(args.ownershipConfig) } : {}),
         ...(args.savedViews !== undefined ? { savedViews: JSON.stringify(args.savedViews) } : {}),
+        ...(args.dockviewLayout !== undefined ? { dockviewLayout: args.dockviewLayout } : {}),
         ...(args.markCustomized && state.activeTemplateKey !== "custom"
           ? {
               activeTemplateKey: "custom",
@@ -1720,7 +1764,7 @@ export const Actions = {
         await writeState(ctx, {
           activeTemplateKey: `custom-${t.id}`,
           activeTemplateName: t.name,
-          layoutJson: JSON.stringify(panels),
+          layoutJson: serializePanels(panels),
           panelCount: Math.min(6, Math.max(1, panels.length || 1)),
           colorScheme: t.colorScheme,
         });
@@ -1729,7 +1773,7 @@ export const Actions = {
         await writeState(ctx, {
           activeTemplateKey: t.key,
           activeTemplateName: t.name,
-          layoutJson: JSON.stringify(t.panels),
+          layoutJson: serializePanels(t.panels),
           panelCount: t.panelCount,
           colorScheme: t.colorScheme,
         });
@@ -1767,7 +1811,7 @@ export const Actions = {
       await writeState(ctx, {
         activeTemplateKey: `role-${rt.role.toLowerCase()}`,
         activeTemplateName: rt.name,
-        layoutJson: JSON.stringify(t.panels),
+        layoutJson: serializePanels(t.panels),
         panelCount: t.panelCount,
         colorScheme: t.colorScheme,
       });
@@ -2030,7 +2074,7 @@ export const Actions = {
       await writeState(ctx, {
         activeTemplateKey: "imported",
         activeTemplateName: pr.name,
-        layoutJson: JSON.stringify(pr.panels),
+        layoutJson: serializePanels(pr.panels),
         density: pr.density,
         panelCount: pr.panelCount,
         ...(pr.colorScheme !== undefined ? { colorScheme: pr.colorScheme } : {}),
@@ -2062,7 +2106,7 @@ export const Actions = {
       await writeState(ctx, {
         activeTemplateKey: "none",
         activeTemplateName: "Default dashboard (no template loaded)",
-        layoutJson: JSON.stringify(fallback.panels),
+        layoutJson: serializePanels(fallback.panels),
         panelCount: fallback.panelCount,
         colorScheme: fallback.colorScheme,
       });
@@ -2081,7 +2125,7 @@ export const Actions = {
       const builtin = BUILTIN_TEMPLATES.find((b) => b.key === state.activeTemplateKey);
       if (builtin) {
         await writeState(ctx, {
-          layoutJson: JSON.stringify(builtin.panels),
+          layoutJson: serializePanels(builtin.panels),
           panelCount: builtin.panelCount,
         });
       } else if (state.activeTemplateKey === "none" || state.activeTemplateKey === "custom") {
@@ -2089,7 +2133,7 @@ export const Actions = {
         // the default layout.
         const fallback = BUILTIN_TEMPLATES[0]!;
         await writeState(ctx, {
-          layoutJson: JSON.stringify(fallback.panels),
+          layoutJson: serializePanels(fallback.panels),
           panelCount: fallback.panelCount,
         });
       } else if (state.activeTemplateKey.startsWith("custom-")) {
@@ -2104,7 +2148,7 @@ export const Actions = {
           if (t) {
             const panels = parsePanels(t.layoutJson);
             await writeState(ctx, {
-              layoutJson: JSON.stringify(panels),
+              layoutJson: serializePanels(panels),
               panelCount: Math.min(6, Math.max(1, panels.length || 1)),
             });
           }
@@ -2132,7 +2176,7 @@ export const Actions = {
         .values({
           name: args.name,
           description: args.description,
-          layoutJson: JSON.stringify(args.panels),
+          layoutJson: serializePanels(args.panels),
           colorScheme: args.colorScheme,
         })
         .returning();
@@ -2161,7 +2205,7 @@ export const Actions = {
           name: args.name,
           description: args.description,
           updatedAt: new Date(),
-          ...(args.panels ? { layoutJson: JSON.stringify(args.panels) } : {}),
+          ...(args.panels ? { layoutJson: serializePanels(args.panels) } : {}),
           ...(args.colorScheme ? { colorScheme: args.colorScheme } : {}),
         })
         .where(eq(schema.customTemplates.id, args.id));

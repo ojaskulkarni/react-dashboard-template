@@ -711,6 +711,24 @@ export const PANEL_MODES: { mode: "view" | "lookup" | "graph" | "search"; label:
  * in the dashboard settings, exactly as before.
  */
 export const DASHBOARD_BEHAVIOR = {
+  panelEngine: {
+    /**
+     * The panel engine (library 0.7.0): Dockview, behind the
+     * library's own facade (see ./dockview). Internal config like
+     * every behavior rule here — NOT a setting, never in the
+     * dashboard settings JSON. The engine name and its EXACT pinned
+     * version; the renderer the integration must configure
+     * ("always": hidden panels never unmount, so form state is
+     * never lost on a switch); and the layout payload version the
+     * saved layouts carry. Bumping the version is a deliberate
+     * library change gated on the full test suite (INTEGRATION.md).
+     */
+    name: "dockview",
+    package: "dockview-react",
+    version: "7.0.4",
+    renderer: "always",
+    layoutPayloadVersion: 3,
+  },
   overlap: {
     /** Where the first not-yet-placed panel lands on the Overlap
      * desktop, and how far each following unplaced panel cascades. */
@@ -739,6 +757,56 @@ export const DASHBOARD_BEHAVIOR = {
     /** Closing a master record's window also closes the windows
      * opened from its linked records. */
     closeMasterCascadesToLinked: true,
+  },
+  ui: {
+    /**
+     * The usability rules (library 0.6.0) — behavior, not settings:
+     * - Every panel header carries a Back link: it returns the panel
+     *   to the view it showed before the last mode/query change, and
+     *   never leaves the panel (the panel-level twin of the window
+     *   history rule in ./helpers: navigateView / backInPanel).
+     * - Internal annotations never render: template state ("ACTIVE
+     *   TEMPLATE"), span/height captions ("wide", "standard",
+     *   "tall"), and mode captions are metadata that drives layout
+     *   silently — they are not captions on the dashboard or panels.
+     * - Bring-to-front applies at EVERY nesting level: clicking a
+     *   panel raises the panel, clicking a window raises the window,
+     *   and clicking a view inside a window makes that view the
+     *   window's active view.
+     * - The query builder is a large editing surface, reachable from
+     *   every row/chart panel, and it surfaces relationship pull-ins
+     *   in the builder itself — a relationship is configured where
+     *   the query is built, not only in Settings.
+     * - Maximizing the query builder HIDES every other panel (it
+     *   does not merely cover them); restoring it returns every
+     *   panel exactly as it was — positions, sizes, and open state
+     *   are never written by the maximize/restore pair.
+     */
+    panelHeaderBackLink: true,
+    internalCaptionsRender: false,
+    /** A record ALWAYS opens as a top-level panel/window on the
+     * desktop — never nested inside the panel or window it was
+     * clicked from (no panel-in-panel). Every open path (tree,
+     * list, linked record, search result, a panel hosted inside a
+     * window) routes to the one top-level record window; in-window
+     * navigation (navigateView) is for views the window itself owns,
+     * never for a record clicked inside a hosted panel. */
+    recordsOpenTopLevel: true,
+    /** One record, one panel: opening a record that is already
+     * open anywhere (tree, list, search, Ask, the tree's open-forms
+     * list) brings the existing panel/window forward with fresh
+     * data — a duplicate is never opened. */
+    reuseOpenRecordPanel: true,
+    /** Forms are Dockview panels too (0.8.0): the workspace
+     * windows were retired onto the same engine — one form, one
+     * panel, one title bar (the engine's tab + header-action row);
+     * the per-view second bar never renders. Opening a form that
+     * is already open focuses its panel from every path. */
+    formsOnDockview: true,
+    singleTitleBarPerForm: true,
+    bringToFrontAtEveryLevel: true,
+    queryBuilderShowsRelationships: true,
+    queryBuilderMaximizeHidesOthers: true,
   },
   supervisor: {
     /**
@@ -1440,7 +1508,7 @@ export const DASHBOARD_ACTIONS = [
   { action: "askAboutImage", route: "VISION /Ask (pasted image)", purpose: "Ask's standard pasted-image task (Ask.ReadPastedImage): answers the caller's question about a pasted image (or describes it and extracts its text), with the prompt built under ASK_PROMPT_RULES from the host's AskPromptConfig." },
   { action: "saveAskPromptConfig", route: "POST /AskPromptConfig (host settings store)", purpose: "Persists the host's AskPromptConfig (templates, included context, rule settings) — the prompt feature's configuration surface: the demo edits it in Settings → Ask prompt configuration and the server applies it to every prompt Ask builds; a deployed host may instead supply it through its contract document's askPromptConfig. Configuration, never a code change." },
   { action: "queryEntityTable", route: "POST /Dashboard/QueryEntityTable", purpose: "The generic table endpoint for table-only entities: resolves the entity from the contract's master list, validates the requested field against its declared fields, and queries its table server-side — or runs the entity's configured SQL from the same list. The client sends only entity, field, and query text." },
-  { action: "saveLayout", route: "POST /Dashboard/SaveLayout", purpose: "Persists any subset of the layout state: panels, density, color scheme, layout mode, entity click target, data-tree open/state, maximized panel, MDI workspace state, entity groups & roles, and the query configuration (relationship mappings, per-entity filter configuration, saved views)." },
+  { action: "saveLayout", route: "POST /Dashboard/SaveLayout", purpose: "Persists any subset of the layout state: panels (stored as the versioned v2 engine payload), the Dockview engine's serialized arrangement (dockviewLayout — arrangement only; the panels stay authoritative), density, color scheme, layout mode, entity click target, data-tree open/state, maximized panel, MDI workspace state, entity groups & roles, and the query configuration (relationship mappings, per-entity filter configuration, saved views)." },
   { action: "applyTemplate", route: "POST /Dashboard/ApplyTemplate", purpose: "Loads a built-in or saved template as the active layout." },
   { action: "applyRoleTemplate", route: "POST /Dashboard/ApplyRoleTemplate", purpose: "Applies a predefined role template: loads the role's starting layout and creates the role's sample entities. The role mapping prioritizes the role's common tables/forms; it never restricts access." },
   { action: "importProfile", route: "POST /Dashboard/ImportProfile", purpose: "Imports a layout profile (JSON file exported by another user) as the current layout and settings." },

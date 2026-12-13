@@ -51,6 +51,10 @@ into an MVC-based app hosted the standard Visual Studio way:
   `react-dom`) — the library's declared peer range; it is built and
   tested against React 19 and stays compatible with 18.3.1+.
 - **recharts `^3.0.0`** for the chart panels.
+- **Dockview `7.0.4` exactly** (`dockview` + `dockview-react`) —
+  the panel engine since 0.7.0, pinned as peers: the host's UI
+  layer supplies them, and the version only moves after the full
+  test suite passes (see INTEGRATION.md §5c). MIT core only.
 - A .NET 8+ MVC host for the .NET side (the C# project targets
   net8.0 and is consumable unchanged by a .NET 10 host).
 

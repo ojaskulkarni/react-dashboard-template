@@ -1,0 +1,594 @@
+// Dockview engine rounds (0.7.0 + 0.8.0): the panel engine is Dockview behind
+// the library's facade. These tests pin the engine's pure core — the
+// pinned version and facade rule, the versioned layout payload
+// (round-trip, old-payload migration, graceful reset), panel reuse
+// (one record, one panel), cascade geometry over floating groups,
+// the always-mounted renderer rule, the form hierarchy title, and
+// the Escape keyboard rule. The framework's own event handling
+// (drag / pointer / focus / resize) is Dockview's job and is not
+// re-tested here; what is tested is everything the library builds
+// on top of its events.
+
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import {
+  CASCADE_DEFAULTS,
+  DOCKVIEW_PACKAGE,
+  DOCKVIEW_VERSION,
+  LAYOUT_PAYLOAD_VERSION,
+  PANEL_ENGINE,
+  cascadeFloatingGroups,
+  escapeClosesPanel,
+  formHierarchy,
+  hierarchyTitle,
+  parseDockviewLayout,
+  parsePanelListPayload,
+  recordPanelAction,
+  recordPanelId,
+  dedupeFormPanels,
+  formPanelAction,
+  formPanelForForm,
+  formPanelForLegacyScreen,
+  formPanelForRecord,
+  formPanelForSettings,
+  formPanelHeaderCount,
+  migrateWorkspaceToFormPanels,
+  openFormEntriesFromFormPanels,
+  sanitizeFormPanels,
+  serializeDockviewLayout,
+  serializePanelListPayload,
+  type FormPanelDescriptor,
+  type LegacyWorkspaceState,
+} from "../src/dockview";
+import { DASHBOARD_BEHAVIOR } from "../src/mvc";
+
+describe("the pinned engine", () => {
+  test("dockview-react is pinned EXACTLY, in the library package and the behavior config alike", () => {
+    const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
+      peerDependencies?: Record<string, string>;
+      dependencies?: Record<string, string>;
+    };
+    expect(DOCKVIEW_VERSION).toBe("7.0.4");
+    expect(DOCKVIEW_PACKAGE).toBe("dockview-react");
+    expect(pkg.peerDependencies?.["dockview-react"]).toBe(DOCKVIEW_VERSION);
+    expect(pkg.peerDependencies?.["dockview"]).toBe(DOCKVIEW_VERSION);
+    // MIT core only: the commercial enterprise edition appears nowhere.
+    const allDeps = { ...(pkg.dependencies ?? {}), ...(pkg.peerDependencies ?? {}) };
+    expect(Object.keys(allDeps).some((k) => k.includes("enterprise"))).toBe(false);
+    expect(DASHBOARD_BEHAVIOR.panelEngine).toEqual({
+      name: "dockview",
+      package: "dockview-react",
+      version: DOCKVIEW_VERSION,
+      renderer: "always",
+      layoutPayloadVersion: LAYOUT_PAYLOAD_VERSION,
+    });
+  });
+
+  test("the facade never leaks the engine: no dockview import in the engine module, renderer always-mounted", () => {
+    const src = readFileSync(new URL("../src/dockview.ts", import.meta.url), "utf8");
+    expect(src).not.toContain('from "dockview');
+    expect(src).not.toContain("from 'dockview");
+    // The always-mounted rule is the deliberate configuration: hidden
+    // panels never unmount, so form state survives a switch.
+    expect(PANEL_ENGINE.renderer).toBe("always");
+    expect(PANEL_ENGINE.name).toBe("dockview");
+    expect(PANEL_ENGINE.contentComponent).toBe("dashboardPanel");
+    // 0.8.0: form windows render through the same engine, as the
+    // second content component — there is no other panel engine.
+    expect(PANEL_ENGINE.formContentComponent).toBe("formPanel");
+  });
+});
+
+describe("versioned layout payloads", () => {
+  test("the engine layout envelope round-trips", () => {
+    const arrangement = { grid: { root: { type: "leaf", data: { id: "g1", views: ["a"] } } }, panels: { a: { id: "a" } } };
+    const env = serializeDockviewLayout(arrangement, "a");
+    expect(env.version).toBe(3);
+    expect(env.formPanels).toEqual([]);
+    expect(env.engine).toBe("dockview");
+    const parsed = parseDockviewLayout(JSON.stringify(env));
+    expect(parsed.migrated).toBe(false);
+    expect(parsed.reset).toBe(false);
+    expect(parsed.envelope.activePanelId).toBe("a");
+    expect(parsed.envelope.dockview).toEqual(arrangement);
+  });
+
+  test("a pre-Dockview payload migrates: arrangement rebuilds from the panels, nothing wedges", () => {
+    // v1 shapes: an empty string (fresh copy), an unversioned object,
+    // and a bare array all read as "migrated", never as an error.
+    for (const raw of ["", JSON.stringify({ panels: [] }), JSON.stringify([1, 2])]) {
+      const parsed = parseDockviewLayout(raw);
+      expect(parsed.envelope.dockview).toBeNull();
+      expect(parsed.reset).toBe(false);
+    }
+    expect(parseDockviewLayout("").migrated).toBe(false);
+    expect(parseDockviewLayout(JSON.stringify({ panels: [] })).migrated).toBe(true);
+    expect(parseDockviewLayout(JSON.stringify([1, 2])).migrated).toBe(true);
+  });
+
+  test("a corrupt or future-version payload resets gracefully instead of wedging", () => {
+    for (const raw of ["{not json", JSON.stringify({ version: 99, engine: "dockview" })]) {
+      const parsed = parseDockviewLayout(raw);
+      expect(parsed.reset).toBe(true);
+      expect(parsed.envelope.dockview).toBeNull();
+      expect(parsed.envelope.version).toBe(LAYOUT_PAYLOAD_VERSION);
+    }
+  });
+
+  test("the panel-list payload: v1 bare arrays migrate, v2 envelopes round-trip, garbage resets", () => {
+    const panels = [{ id: "p1", title: "One" }, { id: "p2", title: "Two" }];
+    const v1 = parsePanelListPayload(JSON.stringify(panels));
+    expect(v1.panels).toEqual(panels);
+    expect(v1.migrated).toBe(true);
+
+    const v2 = parsePanelListPayload(serializePanelListPayload(panels));
+    expect(v2.panels).toEqual(panels);
+    expect(v2.migrated).toBe(false);
+    expect(v2.reset).toBe(false);
+
+    const bad = parsePanelListPayload("{oops");
+    expect(bad.panels).toEqual([]);
+    expect(bad.reset).toBe(true);
+  });
+});
+
+describe("panel reuse — one record, one panel", () => {
+  test("record panel ids are stable across every open path", () => {
+    expect(recordPanelId("master", 3)).toBe("record-master-3");
+    expect(recordPanelId("linked", 12)).toBe("record-linked-12");
+  });
+
+  test("opening an already-open record focuses it; a new record adds", () => {
+    const open = ["cp-master", recordPanelId("master", 3)];
+    expect(recordPanelAction(open, "master", 3)).toEqual({ action: "focus", panelId: "record-master-3" });
+    expect(recordPanelAction(open, "master", 4)).toEqual({ action: "add", panelId: "record-master-4" });
+    expect(recordPanelAction([], "activity", 1).action).toBe("add");
+  });
+});
+
+describe("cascade over floating groups", () => {
+  test("positions stagger from the origin; sizes are NEVER changed (restore keeps restored sizes)", () => {
+    const groups = [
+      { id: "a", x: 400, y: 300, width: 560, height: 360 },
+      { id: "b", x: 10, y: 10, width: 480, height: 300 },
+      { id: "c", x: 900, y: 700, width: 640, height: 420 },
+    ];
+    const out = cascadeFloatingGroups(groups);
+    expect(out.map((g) => [g.x, g.y])).toEqual([
+      [CASCADE_DEFAULTS.originPx, CASCADE_DEFAULTS.originPx],
+      [CASCADE_DEFAULTS.originPx + CASCADE_DEFAULTS.stepPx, CASCADE_DEFAULTS.originPx + CASCADE_DEFAULTS.stepPx],
+      [CASCADE_DEFAULTS.originPx + 2 * CASCADE_DEFAULTS.stepPx, CASCADE_DEFAULTS.originPx + 2 * CASCADE_DEFAULTS.stepPx],
+    ]);
+    expect(out.map((g) => [g.width, g.height])).toEqual(groups.map((g) => [g.width, g.height]));
+    // The input is not mutated.
+    expect(groups[0]).toEqual({ id: "a", x: 400, y: 300, width: 560, height: 360 });
+  });
+
+  test("a long cascade wraps after wrapAfter groups so it stays on the desktop", () => {
+    const groups = Array.from({ length: 8 }, (_, i) => ({ id: `g${i}`, x: 0, y: 0, width: 400, height: 300 }));
+    const out = cascadeFloatingGroups(groups, { originPx: 24, stepPx: 36, wrapAfter: 6 });
+    expect([out[6]!.x, out[6]!.y]).toEqual([24, 24]);
+    expect([out[7]!.x, out[7]!.y]).toEqual([60, 60]);
+  });
+});
+
+describe("form hierarchy title + keyboard layer", () => {
+  test("a form's hierarchy is entity › record, each level its own segment", () => {
+    const segs = formHierarchy("Master records", "Acme Bakery");
+    expect(segs).toEqual([
+      { level: "entity", label: "Master records" },
+      { level: "record", label: "Acme Bakery" },
+    ]);
+    expect(hierarchyTitle(segs)).toBe("Master records › Acme Bakery");
+  });
+
+  test("Escape closes the active panel only when not typing and Ask is closed", () => {
+    expect(escapeClosesPanel({ typing: false, askOpen: false, activePanelId: "p1" })).toBe(true);
+    expect(escapeClosesPanel({ typing: true, askOpen: false, activePanelId: "p1" })).toBe(false);
+    expect(escapeClosesPanel({ typing: false, askOpen: true, activePanelId: "p1" })).toBe(false);
+    expect(escapeClosesPanel({ typing: false, askOpen: false, activePanelId: null })).toBe(false);
+    expect(escapeClosesPanel({ typing: false, askOpen: false, activePanelId: "" })).toBe(false);
+  });
+});
+
+// ------------------------------------------------------------
+// Behavior-level coverage: a minimal in-memory implementation of
+// the PanelEngineFacade over the pure helpers, standing in for the
+// framework binding. It pins the SEMANTICS the binding must keep —
+// reuse/focus, always-mounted state, the save → reload round-trip,
+// cascade, and Ask's highlight following the active-panel event —
+// the same behaviors the demo's Dockview wiring implements over
+// the real framework events.
+
+import {
+  PANEL_HEADER_ACTIONS,
+  dockedPanelPosition,
+  hierarchySegmentAction,
+  panelFocusOrder,
+  type DockviewLayoutEnvelope,
+  type FloatingGroupGeometry,
+  type PanelEngineFacade,
+  type PanelEnginePanel,
+} from "../src/dockview";
+import { openWindowsWithViews } from "../src/helpers";
+
+class FacadeDouble implements PanelEngineFacade {
+  panels = new Map<string, PanelEnginePanel>();
+  /** Panels the renderer has mounted — with the always-mounted
+   * renderer this only ever shrinks when a panel CLOSES, never
+   * when the active panel switches. */
+  mounted = new Set<string>();
+  /** In-progress form state per panel: survives every switch. */
+  formState = new Map<string, string>();
+  /** The active-panel event log — what Ask's highlight follows. */
+  activeEvents: (string | null)[] = [];
+  floating: FloatingGroupGeometry[] = [];
+  private active: string | null = null;
+
+  private setActive(id: string | null) {
+    this.active = id;
+    this.activeEvents.push(id);
+  }
+  openPanel(panel: PanelEnginePanel) {
+    if (this.panels.has(panel.id)) {
+      this.focusPanel(panel.id);
+      return { action: "focused" as const, panelId: panel.id };
+    }
+    this.panels.set(panel.id, panel);
+    this.mounted.add(panel.id);
+    this.setActive(panel.id);
+    return { action: "added" as const, panelId: panel.id };
+  }
+  focusPanel(panelId: string) {
+    if (!this.panels.has(panelId)) return false;
+    this.setActive(panelId);
+    return true;
+  }
+  closePanel(panelId: string) {
+    const had = this.panels.delete(panelId);
+    this.mounted.delete(panelId);
+    this.formState.delete(panelId);
+    if (this.active === panelId) {
+      // The framework activates a remaining panel when the active
+      // one closes (or none, when it was the last).
+      this.setActive([...this.panels.keys()][0] ?? null);
+    }
+    return had;
+  }
+  activePanelId() {
+    return this.active;
+  }
+  cascade() {
+    this.floating = cascadeFloatingGroups(this.floating);
+  }
+  serialize(): DockviewLayoutEnvelope {
+    return serializeDockviewLayout({ panelIds: [...this.panels.keys()], floating: this.floating }, this.active ?? "");
+  }
+  restore(envelope: DockviewLayoutEnvelope) {
+    const data = envelope.dockview as { panelIds: string[]; floating: FloatingGroupGeometry[] };
+    this.panels.clear();
+    this.mounted.clear();
+    for (const id of data.panelIds) {
+      this.panels.set(id, { id, title: id });
+      this.mounted.add(id);
+    }
+    this.floating = data.floating ?? [];
+    this.setActive(envelope.activePanelId || null);
+  }
+}
+
+describe("facade behavior — reuse, focus, always-mounted state", () => {
+  test("opening a record twice adds once, then focuses (recordPanelAction + facade agree)", () => {
+    const engine = new FacadeDouble();
+    const id = recordPanelId("master", 7);
+    expect(recordPanelAction([...engine.panels.keys()], "master", 7).action).toBe("add");
+    expect(engine.openPanel({ id, title: "Master: Clients" }).action).toBe("added");
+    expect(recordPanelAction([...engine.panels.keys()], "master", 7).action).toBe("focus");
+    expect(engine.openPanel({ id, title: "Master: Clients" }).action).toBe("focused");
+    expect(engine.panels.size).toBe(1);
+    expect(engine.activePanelId()).toBe(id);
+  });
+
+  test("focus semantics: focusing an open panel activates it; a missing panel is a clean false", () => {
+    const engine = new FacadeDouble();
+    engine.openPanel({ id: "a", title: "A" });
+    engine.openPanel({ id: "b", title: "B" });
+    expect(engine.activePanelId()).toBe("b");
+    expect(engine.focusPanel("a")).toBe(true);
+    expect(engine.activePanelId()).toBe("a");
+    expect(engine.focusPanel("nope")).toBe(false);
+    expect(engine.activePanelId()).toBe("a");
+  });
+
+  test("always-mounted: switching the active panel never unmounts another, and form state survives the switches", () => {
+    const engine = new FacadeDouble();
+    engine.openPanel({ id: "form-1", title: "Form 1" });
+    engine.openPanel({ id: "form-2", title: "Form 2" });
+    engine.formState.set("form-1", "half-typed value");
+    engine.focusPanel("form-2");
+    engine.focusPanel("form-1");
+    engine.focusPanel("form-2");
+    // Both panels stayed mounted through every switch…
+    expect([...engine.mounted].sort()).toEqual(["form-1", "form-2"]);
+    // …and the in-progress form state is exactly as left.
+    expect(engine.formState.get("form-1")).toBe("half-typed value");
+    // Only closing unmounts.
+    engine.closePanel("form-2");
+    expect([...engine.mounted]).toEqual(["form-1"]);
+    expect(engine.activePanelId()).toBe("form-1");
+  });
+
+  test("Ask's highlight follows the active-panel event, not the open order", () => {
+    const engine = new FacadeDouble();
+    engine.openPanel({ id: "p1", title: "One" });
+    engine.openPanel({ id: "p2", title: "Two" });
+    engine.openPanel({ id: "p3", title: "Three" });
+    // Ask acts on p1: the engine activates it, the event fires, and
+    // the highlight target is the event's panel — the last active.
+    engine.focusPanel("p1");
+    const highlight = engine.activeEvents[engine.activeEvents.length - 1];
+    expect(highlight).toBe("p1");
+    expect(engine.activePanelId()).toBe("p1");
+  });
+});
+
+describe("facade behavior — save → reload round-trip and cascade", () => {
+  test("serialize → JSON → parse → restore reproduces panels, active panel, and floating geometry", () => {
+    const engine = new FacadeDouble();
+    engine.openPanel({ id: "a", title: "A" });
+    engine.openPanel({ id: "b", title: "B" });
+    engine.focusPanel("a");
+    engine.floating = [
+      { id: "ga", x: 300, y: 200, width: 560, height: 360 },
+      { id: "gb", x: 40, y: 420, width: 480, height: 300 },
+    ];
+    const saved = JSON.stringify(engine.serialize());
+    const parsed = parseDockviewLayout(saved);
+    expect(parsed.migrated).toBe(false);
+    expect(parsed.reset).toBe(false);
+
+    const reloaded = new FacadeDouble();
+    reloaded.restore(parsed.envelope);
+    expect([...reloaded.panels.keys()]).toEqual(["a", "b"]);
+    expect(reloaded.activePanelId()).toBe("a");
+    expect(reloaded.floating).toEqual(engine.floating);
+    expect([...reloaded.mounted].sort()).toEqual(["a", "b"]);
+  });
+
+  test("cascade through the facade staggers floating groups at their restored sizes", () => {
+    const engine = new FacadeDouble();
+    engine.floating = [
+      { id: "ga", x: 900, y: 800, width: 560, height: 360 },
+      { id: "gb", x: 5, y: 5, width: 480, height: 300 },
+    ];
+    engine.cascade();
+    expect(engine.floating.map((g) => [g.x, g.y, g.width, g.height])).toEqual([
+      [24, 24, 560, 360],
+      [60, 60, 480, 300],
+    ]);
+  });
+});
+
+describe("header-action slots, hierarchy navigation, focus order, empty windows", () => {
+  test("the header's declared actions: the library's own (Back, dock controls) in the slot; maximize/close are the framework's", () => {
+    const byAction = new Map(PANEL_HEADER_ACTIONS.map((a) => [a.action, a]));
+    for (const own of ["back", "dockLeft", "dockRight", "undock", "editQuery", "refresh", "export"] as const) {
+      expect(byAction.get(own)?.providedBy).toBe("library");
+    }
+    expect(byAction.get("maximize")?.providedBy).toBe("framework");
+    expect(byAction.get("close")?.providedBy).toBe("framework");
+    // Order: Back first, close last — the arrangement every header shows.
+    expect(PANEL_HEADER_ACTIONS[0]?.action).toBe("back");
+    expect(PANEL_HEADER_ACTIONS[PANEL_HEADER_ACTIONS.length - 1]?.action).toBe("close");
+  });
+
+  test("hierarchy navigation: the entity level opens the entity; the record level focuses the form", () => {
+    const [entity, record] = formHierarchy("Master records", "Acme Bakery");
+    expect(hierarchySegmentAction(entity!)).toBe("open-entity");
+    expect(hierarchySegmentAction(record!)).toBe("focus-form");
+  });
+
+  test("focus order is the layout order of the visible panels only", () => {
+    const panels = [
+      { id: "a", visible: true },
+      { id: "b", visible: false },
+      { id: "c", visible: true },
+    ];
+    expect(panelFocusOrder(panels)).toEqual(["a", "c"]);
+    expect(panelFocusOrder([])).toEqual([]);
+  });
+
+  test("no empty windows: only open windows holding a view render", () => {
+    const windows = [
+      { id: "w1", open: true, screens: [{ key: "s1" }] },
+      { id: "w2", open: true, screens: [] },
+      { id: "w3", open: false, screens: [{ key: "s2" }] },
+      { id: "w4", open: true, screens: [{ key: "s3" }, { key: "s4" }] },
+    ];
+    expect(openWindowsWithViews(windows).map((w) => w.id)).toEqual(["w1", "w4"]);
+  });
+});
+
+describe("the docked grid rule — balanced two columns, no slivers, no duplicates", () => {
+  test("positions: first panel stands alone, second opens the right column, the rest stack in their own column", () => {
+    expect(dockedPanelPosition(0)).toBeNull();
+    expect(dockedPanelPosition(1)).toEqual({ direction: "right", referenceIndex: 0 });
+    expect(dockedPanelPosition(2)).toEqual({ direction: "below", referenceIndex: 0 });
+    expect(dockedPanelPosition(3)).toEqual({ direction: "below", referenceIndex: 1 });
+    expect(dockedPanelPosition(4)).toEqual({ direction: "below", referenceIndex: 2 });
+    expect(dockedPanelPosition(5)).toEqual({ direction: "below", referenceIndex: 3 });
+  });
+
+  test("assembling six panels by the rule yields two balanced columns and every panel exactly once", () => {
+    // A minimal grid model standing in for the framework: columns
+    // are stacks; "right of X" starts a new column beside X's;
+    // "below X" appends to X's column.
+    const columns: number[][] = [];
+    const columnOf = (idx: number) => columns.findIndex((c) => c.includes(idx));
+    for (let i = 0; i < 6; i++) {
+      const pos = dockedPanelPosition(i);
+      if (!pos) {
+        columns.push([i]);
+      } else if (pos.direction === "right") {
+        columns.splice(columnOf(pos.referenceIndex) + 1, 0, [i]);
+      } else {
+        columns[columnOf(pos.referenceIndex)]!.push(i);
+      }
+    }
+    expect(columns).toEqual([
+      [0, 2, 4],
+      [1, 3, 5],
+    ]);
+    const placed = columns.flat();
+    expect(new Set(placed).size).toBe(6);
+    expect(placed.sort()).toEqual([0, 1, 2, 3, 4, 5]);
+  });
+
+  test("every position references an earlier panel (the builder never references a panel that does not exist yet)", () => {
+    for (let i = 1; i < 12; i++) {
+      const pos = dockedPanelPosition(i)!;
+      expect(pos.referenceIndex).toBeLessThan(i);
+      expect(pos.referenceIndex).toBeGreaterThanOrEqual(0);
+    }
+  });
+});
+
+describe("workspace windows onto Dockview (0.8.0) — one panel per form", () => {
+  test("every form maps to exactly one deterministic panel id, in the shared identity space", () => {
+    // A record's form panel IS its record panel — dashboard panels
+    // and form panels can never duplicate each other.
+    expect(formPanelForRecord("master", 3, "Clients").id).toBe(recordPanelId("master", 3));
+    expect(formPanelForRecord("transaction", 9, "Invoice").id).toBe("record-transaction-9");
+    // Declared forms: one form (entity + action), one panel; the
+    // Example form has its own stable id.
+    expect(formPanelForForm("example", "create", "Example form").id).toBe("form-example");
+    expect(formPanelForForm("master", "edit", "Modify master").id).toBe("form-master-edit");
+    expect(formPanelForSettings().id).toBe("form-settings");
+    // A list of descriptors never holds the same panel twice.
+    const dupes = dedupeFormPanels([
+      formPanelForRecord("master", 3, "Clients"),
+      formPanelForRecord("master", 3, "Clients again"),
+      formPanelForForm("example", "create", "Example form"),
+    ]);
+    expect(dupes.map((d) => d.id)).toEqual(["record-master-3", "form-example"]);
+  });
+
+  test("duplicate-open focuses the existing panel from EVERY open path", () => {
+    // The paths all derive the same descriptor for the same record:
+    // data tree and list click-through build it from kind + id…
+    const fromTree = formPanelForRecord("master", 5, "Acme");
+    const fromList = formPanelForRecord("master", 5, "Acme");
+    // …the hierarchy breadcrumb's record level targets the same id…
+    const crumb = formHierarchy("Master records", "Acme");
+    expect(crumb[1]?.panelId ?? formPanelForRecord("master", 5, "Acme").id).toBe(fromTree.id);
+    const open = [fromTree.id, "form-example"];
+    // …Ask opening the record…
+    expect(formPanelAction(open, fromList)).toEqual({ action: "focus", panelId: "record-master-5" });
+    // …and the open-forms list: its entry for the record carries
+    // the same panel id, and focusing it is a focus, never an add.
+    const entries = openFormEntriesFromFormPanels([fromTree, formPanelForForm("example", "create", "Example form")], "form-example");
+    expect(entries.map((e) => e.panelId)).toEqual(["record-master-5", "form-example"]);
+    expect(entries.find((e) => e.panelId === "record-master-5")?.active).toBe(false);
+    expect(entries.find((e) => e.panelId === "form-example")?.active).toBe(true);
+    expect(formPanelAction(open, { ...fromTree })).toEqual({ action: "focus", panelId: "record-master-5" });
+    // A genuinely new form still adds.
+    expect(formPanelAction(open, formPanelForRecord("master", 6, "Beta"))).toEqual({ action: "add", panelId: "record-master-6" });
+  });
+
+  test("one title bar per form window: the header count is exactly one for every form kind", () => {
+    const all: FormPanelDescriptor[] = [
+      formPanelForRecord("transaction", 4, "Payment"),
+      formPanelForForm("example", "create", "Example form"),
+      formPanelForSettings(),
+      { id: "form-query-x", kind: "query", title: "Search: acme", query: { entity: "master", text: "acme", field: "name" } },
+      { id: "form-tree", kind: "tree", title: "Data Tree" },
+    ];
+    for (const d of all) expect(formPanelHeaderCount(d)).toBe(1);
+  });
+
+  test("workspace-state persistence round-trip, including an old-format payload", () => {
+    // A 0.7.0-era save: a v2 envelope (no formPanels) PLUS a legacy
+    // workspace state in which the same record is open in TWO
+    // windows, one window is closed, and one window is empty.
+    const v2raw = JSON.stringify({
+      version: 2,
+      engine: "dockview",
+      engineVersion: "7.0.4",
+      activePanelId: "cp-master",
+      dockview: { grid: { root: { type: "leaf", data: { id: "g1", views: ["cp-master"] } } } },
+    });
+    const parsed = parseDockviewLayout(v2raw);
+    expect(parsed.migrated).toBe(true);
+    expect(parsed.reset).toBe(false);
+    expect(parsed.envelope.version).toBe(3);
+    expect(parsed.envelope.activePanelId).toBe("cp-master");
+    expect(parsed.envelope.formPanels).toEqual([]);
+
+    const legacy: LegacyWorkspaceState = {
+      maximizedWindowId: "w1",
+      windows: [
+        {
+          id: "w1",
+          title: "Clients",
+          open: true,
+          screens: [
+            { key: "s1", kind: "record", recordKind: "master", recordId: 5, title: "Acme" },
+            { key: "s2", kind: "form", form: { action: "create", entity: "example" }, title: "Example form" },
+          ],
+        },
+        {
+          id: "w2",
+          title: "Clients again",
+          open: true,
+          screens: [{ key: "s3", kind: "record", recordKind: "master", recordId: 5, title: "Acme" }],
+        },
+        { id: "w3", title: "Closed", open: false, screens: [{ key: "s4", kind: "record", recordKind: "master", recordId: 8, title: "Ghost" }] },
+        { id: "w4", title: "Empty", open: true, screens: [] },
+      ],
+    };
+    const migrated = migrateWorkspaceToFormPanels(legacy);
+    // The record open in two windows migrates to exactly ONE panel;
+    // the closed window and the empty window contribute nothing.
+    expect(migrated.map((d) => d.id)).toEqual(["record-master-5", "form-example"]);
+
+    // Round-trip: the migrated panels persist in the v3 envelope
+    // and come back identical.
+    const saved = serializeDockviewLayout(parsed.envelope.dockview, "record-master-5", migrated);
+    const restored = parseDockviewLayout(JSON.stringify(saved));
+    expect(restored.migrated).toBe(false);
+    expect(restored.reset).toBe(false);
+    expect(restored.envelope.formPanels).toEqual(migrated);
+    expect(restored.envelope.activePanelId).toBe("record-master-5");
+
+    // Malformed saved form panels sanitize away instead of wedging.
+    expect(sanitizeFormPanels([{ id: 3 }, null, { id: "x", kind: "nope", title: "T" }, migrated[0], migrated[0]])).toEqual([migrated[0]]);
+    expect(migrateWorkspaceToFormPanels(null)).toEqual([]);
+    expect(migrateWorkspaceToFormPanels({ windows: "nope" } as unknown as LegacyWorkspaceState)).toEqual([]);
+  });
+
+  test("a legacy screen maps by content, never by the window it sat in", () => {
+    const a = formPanelForLegacyScreen({ key: "k1", kind: "record", recordKind: "linked", recordId: 2, title: "Sub" });
+    const b = formPanelForLegacyScreen({ key: "k9", kind: "record", recordKind: "linked", recordId: 2, title: "Sub" });
+    expect(a.id).toBe(b.id);
+    expect(a.id).toBe("record-linked-2");
+  });
+
+  test("form state survives tab/group switches on the engine (always-mounted)", () => {
+    const engine = new FacadeDouble();
+    const txn = formPanelForRecord("transaction", 11, "Payment #11");
+    const example = formPanelForForm("example", "create", "Example form");
+    engine.openPanel({ id: txn.id, title: txn.title });
+    engine.openPanel({ id: example.id, title: example.title });
+    engine.formState.set(txn.id, "amount typed: 42.50");
+    // Switch back and forth between the form panels (tabs/groups)…
+    engine.focusPanel(example.id);
+    engine.focusPanel(txn.id);
+    engine.focusPanel(example.id);
+    // …both stay mounted, and the typed value is exactly as left.
+    expect([...engine.mounted].sort()).toEqual([example.id, txn.id].sort());
+    expect(engine.formState.get(txn.id)).toBe("amount typed: 42.50");
+    // Reopening the transaction form focuses the same panel.
+    expect(engine.openPanel({ id: txn.id, title: txn.title }).action).toBe("focused");
+    expect(engine.panels.size).toBe(2);
+  });
+});

@@ -264,7 +264,7 @@ describe("standalone library independence", () => {
         // Relative imports stay inside the package; the only bare
         // specifiers allowed are the declared peer dependencies.
         if (spec.startsWith(".")) continue;
-        expect(["react", "react-dom", "recharts"], `${file} imports ${spec}`).toContain(spec);
+        expect(["react", "react-dom", "recharts", "dockview", "dockview-react"], `${file} imports ${spec}`).toContain(spec);
       }
       expect(text.includes("@hatch/space-sdk"), file).toBe(false);
       expect(text.includes("app.db"), file).toBe(false);
@@ -277,6 +277,6 @@ describe("standalone library independence", () => {
       peerDependencies?: Record<string, string>;
     };
     expect(pkg.dependencies ?? {}).toEqual({});
-    expect(Object.keys(pkg.peerDependencies ?? {}).sort()).toEqual(["react", "react-dom", "recharts"]);
+    expect(Object.keys(pkg.peerDependencies ?? {}).sort()).toEqual(["dockview", "dockview-react", "react", "react-dom", "recharts"]);
   });
 });

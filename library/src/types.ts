@@ -359,7 +359,14 @@ export interface WorkspaceWindow {
   z?: number;
 }
 
-/** The whole MDI workspace, persisted with the layout. */
+/** The whole MDI workspace, persisted with the layout.
+ * LEGACY (0.8.0): the workspace windows were retired onto the
+ * Dockview engine — forms now persist as form panels in the v3
+ * layout envelope (see ./dockview: FormPanelDescriptor +
+ * migrateWorkspaceToFormPanels). This shape remains in the
+ * contract ONLY as the migration source: a host payload that still
+ * carries it is read once, migrated into form panels, and never
+ * rendered as windows again. New code must not build on it. */
 export interface WorkspaceState {
   windows: WorkspaceWindow[];
   maximizedWindowId: string;
@@ -423,6 +430,16 @@ export interface DashboardData {
   relationships?: RelationshipMapping[];
   ownershipConfig?: OwnershipConfig;
   savedViews?: SavedView[];
+  /** The panel engine's serialized arrangement (a versioned
+   * DockviewLayoutEnvelope JSON string; see ./dockview). Optional so
+   * a host that predates the engine round still satisfies the
+   * contract — absent/empty means the arrangement is built from the
+   * panels. The panels remain the content source of truth. At
+   * payload v3 (0.8.0) the envelope ALSO carries the form panels
+   * (record forms, declared forms, Settings, Query views) — the
+   * whole surface, dashboard panels and form windows alike, runs
+   * on the one engine and persists in this one payload. */
+  dockviewLayout?: string;
 }
 
 /** Arguments accepted by the `saveLayout` controller action. Only the
@@ -450,4 +467,7 @@ export interface SaveLayoutArgs {
   relationships?: RelationshipMapping[];
   ownershipConfig?: OwnershipConfig;
   savedViews?: SavedView[];
+  /** The panel engine's serialized arrangement (versioned envelope
+   * JSON; arrangement only — the panels stay authoritative). */
+  dockviewLayout?: string;
 }

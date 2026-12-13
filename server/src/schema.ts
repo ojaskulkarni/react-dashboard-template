@@ -122,6 +122,14 @@ export const dashboardState = sqliteTable("dashboard_state", {
   // ASK_PROMPT_RULES. "" means "not configured" — the declared
   // defaults apply.
   askPromptConfig: text("ask_prompt_config").notNull().default(""),
+  // The Dockview panel engine's serialized layout (JSON envelope,
+  // versioned — see LAYOUT_PAYLOAD_VERSION in the library): the grid /
+  // floating-group arrangement Dockview restores on load, stored
+  // alongside the panel list (which stays the content source of
+  // truth). "" means "no engine layout saved yet" — the client builds
+  // one from the panels and the layout mode. Pre-Dockview copies have
+  // no value here and migrate by building from their panels.
+  dockviewLayout: text("dockview_layout").notNull().default(""),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),

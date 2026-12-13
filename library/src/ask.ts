@@ -7,6 +7,55 @@
 // the MVC controllers) lives in the app; everything here is shared,
 // host-independent, and covered by tests/ask-panel.test.ts.
 
+/**
+ * Dictation patience (library 0.6.0): how long the microphone keeps
+ * listening through silence before it stops on its own. Recognition
+ * runs CONTINUOUSLY and, when the browser ends a session by itself,
+ * the panel restarts it while the user has not tapped stop and the
+ * silence since the last heard words is under `silenceToleranceMs` —
+ * a speaker pausing mid-thought is not cut off. The stop control is
+ * unchanged: tapping the microphone button again ends dictation at
+ * once, whatever the tolerance says.
+ */
+export const ASK_DICTATION = {
+  continuous: true,
+  silenceToleranceMs: 10000,
+} as const;
+
+/**
+ * The confirmation rule (library 0.6.0) — a firm rule of the Ask
+ * surface, not a supervisor-only behavior: a command that would SAVE
+ * or UPDATE data (create / edit / delete a record, save a form —
+ * staged draft or open form — apply a role template) NEVER runs on
+ * the command alone. Ask first states what will change and on which
+ * record, and runs the command only after the user confirms (the
+ * Confirm control in the panel, or a spoken/typed "yes"). Read-only
+ * commands — queries, lookups, counts, navigation, panel and layout
+ * arrangement — run immediately, as before. The supervisor guardrail
+ * is separate and still applies first: where updates are not allowed
+ * at all, the command is refused, never confirmed.
+ */
+export const ASK_CONFIRMATION = {
+  requiredForUpdates: true,
+  /** The exact sentence frame Ask answers with when a command is
+   * held for confirmation — the summary names the change and the
+   * record it lands on. */
+  prompt: (summary: string) =>
+    `Before I do that, please confirm: ${summary} Nothing has changed yet — confirm with the Confirm button below, or say “yes” to go ahead and “no” to cancel.`,
+  cancelled: "Cancelled — nothing was changed.",
+} as const;
+
+/** A reply to a pending confirmation: "yes" / "confirm" / "go ahead"
+ * confirms; "no" / "cancel" / "stop" cancels; anything else is a new
+ * command (the pending confirmation stays until it is answered or
+ * replaced). */
+export function parseAskConfirmationReply(text: string): "confirm" | "cancel" | null {
+  const q = text.trim().toLowerCase().replace(/[.!]+$/, "");
+  if (["yes", "confirm", "go ahead", "yes confirm", "do it", "proceed"].includes(q)) return "confirm";
+  if (["no", "cancel", "stop", "never mind", "nevermind", "don't", "do not"].includes(q)) return "cancel";
+  return null;
+}
+
 // ------------------------------------------------------------ Ask surface
 // The Ask panel's command surface as pure functions — the exact
 // recognizers and rules the panel runs, factored out of the view so
@@ -295,7 +344,8 @@ export const ASK_VOICE_SURFACE = [
     iconOnly: true,
     label: "Dictate with the microphone",
     engine: "SpeechRecognition (feature-detected)",
-    behavior: "Dictated words (interim and final) land in the prompt box; Send treats them exactly like typed text.",
+    behavior:
+      "Dictated words (interim and final) land in the prompt box; Send treats them exactly like typed text. Listening is patient: it runs continuously and tolerates a mid-thought pause (see ASK_DICTATION) — tapping the microphone again is the stop control.",
   },
   {
     id: "spoken-replies",

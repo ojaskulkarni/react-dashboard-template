@@ -2,7 +2,7 @@
 // payload, with no I/O. Panels, the workspace summary view, and charts
 // all share these so every presentation of the same data agrees.
 
-import type { DashboardData, EntityGroups, EntityKind } from "./types";
+import type { DashboardData, EntityGroups, EntityKind, Panel, WorkspaceWindow } from "./types";
 
 /**
  * The groups a role sees in the layout: a group with an empty `roles`
@@ -177,6 +177,124 @@ export function applyQueryConditions<T extends { values: Record<string, string> 
       }
     }),
   );
+}
+
+/**
+ * Overlap-desktop geometry — the cascade rule, as pure functions over
+ * a panel's saved geometry. A panel is "not placed yet" while it still
+ * carries the untouched defaults (origin position and z = 1): it
+ * renders at the cascade slot for its index among the shown panels —
+ * origin plus one step per panel — at its saved size, so a fresh
+ * Overlap desktop reads as a cascade of overlapping windows, never as
+ * a docked grid. A placed panel renders exactly at its saved geometry.
+ */
+export interface OverlapBehaviorShape {
+  originPx: number;
+  cascadeStepPx: number;
+  defaultPanelWidthPx: number;
+  defaultPanelHeightPx: number;
+}
+
+/** Whether the panel carries real saved overlap geometry yet, as
+ * opposed to the untouched defaults that mean "cascade me". */
+export function panelIsPlaced(panel: Pick<Panel, "posX" | "posY" | "z">, behavior: OverlapBehaviorShape): boolean {
+  return !(panel.posX === behavior.originPx && panel.posY === behavior.originPx && panel.z === 1);
+}
+
+/** The geometry a panel renders at on the Overlap desktop: its saved
+ * geometry when placed; otherwise the cascade slot for its index —
+ * offset by one step per panel from the origin, at its saved size
+ * (falling back to the behavior defaults when the size is unset). */
+export function overlapPanelGeometry(
+  panel: Pick<Panel, "posX" | "posY" | "winWidth" | "winHeight" | "z">,
+  index: number,
+  behavior: OverlapBehaviorShape,
+): { x: number; y: number; w: number; h: number } {
+  if (panelIsPlaced(panel, behavior)) return { x: panel.posX, y: panel.posY, w: panel.winWidth, h: panel.winHeight };
+  const step = (Math.max(0, index) % 8) * behavior.cascadeStepPx;
+  return {
+    x: behavior.originPx + step,
+    y: behavior.originPx + step,
+    w: panel.winWidth || behavior.defaultPanelWidthPx,
+    h: panel.winHeight || behavior.defaultPanelHeightPx,
+  };
+}
+
+
+/**
+ * The windows that actually render on the desktop: open AND holding
+ * at least one view. An empty window — open but with nothing in it —
+ * never occupies the desktop: windows appear when they hold a view
+ * (or when the user explicitly opens one and puts a view in it),
+ * and a window whose last view closes goes away (its `open` flag is
+ * cleared by the close path; this filter is the render-side rule
+ * that keeps even a saved empty window off the desktop).
+ */
+export function openWindowsWithViews<T extends { open: boolean; screens: readonly unknown[] }>(windows: readonly T[]): T[] {
+  return windows.filter((w) => w.open && w.screens.length > 0);
+}
+
+/**
+ * The data tree's "Open forms" list: one entry per record or form
+ * screen currently open in an open window — the title the user sees,
+ * plus which entity/record it is. Derived from the workspace state
+ * alone, so the list updates by construction as forms open and close;
+ * clicking an entry brings that window (and its active view) forward.
+ */
+export interface OpenFormEntry {
+  windowId: string;
+  screenKey: string;
+  title: string;
+  /** Which entity/record the form is for, in plain words ("" when the
+   * screen carries no record reference). */
+  detail: string;
+  /** True when this entry is the window's active (front) view. */
+  active: boolean;
+}
+
+export function openFormEntries(windows: WorkspaceWindow[]): OpenFormEntry[] {
+  const entries: OpenFormEntry[] = [];
+  for (const w of windows) {
+    if (!w.open) continue;
+    for (const s of w.screens) {
+      if (s.kind !== "record" && s.kind !== "form") continue;
+      const detail =
+        s.kind === "record" && s.recordKind
+          ? `${s.recordKind} record${s.recordId != null ? ` #${s.recordId}` : ""}`
+          : s.kind === "form" && s.form
+            ? `${s.form.entity} form · ${s.form.action}`
+            : "";
+      entries.push({ windowId: w.id, screenKey: s.key, title: s.title, detail, active: w.activeKey === s.key });
+    }
+  }
+  return entries;
+}
+
+/**
+ * A panel's Back stack: snapshots of the panel taken just before its
+ * view changes (a mode switch, a query edit), keyed by panel id. The
+ * panel header's Back link pops the latest snapshot and restores it —
+ * Back returns the panel to the view it showed before, and never
+ * leaves the panel. Session state, deliberately not persisted: the
+ * stack is a navigation convenience, not layout.
+ */
+export type PanelBackStacks = Record<string, Panel[]>;
+
+export function pushPanelSnapshot(stacks: PanelBackStacks, panel: Panel, cap = 25): PanelBackStacks {
+  const prev = stacks[panel.id] ?? [];
+  if (prev[prev.length - 1] === panel) return stacks;
+  return { ...stacks, [panel.id]: [...prev, panel].slice(-cap) };
+}
+
+export function popPanelSnapshot(stacks: PanelBackStacks, panelId: string): { panel: Panel | null; stacks: PanelBackStacks } {
+  const stack = stacks[panelId] ?? [];
+  if (stack.length === 0) return { panel: null, stacks };
+  const panel = stack[stack.length - 1]!;
+  const rest = stack.slice(0, -1);
+  const next = { ...stacks };
+  if (rest.length > 0) next[panelId] = rest;
+  else delete next[panelId];
+  return { panel, stacks: next };
 }
 
 /** Back inside one panel: pop the most recent closed view off the

@@ -64,7 +64,8 @@ are the normative detail (contract §3–§4, form metadata §6a, layouts
   passed.
 - **The library stands alone.** It has no dependency on any demo
   host or backend: the JS package declares no runtime dependencies
-  (React / ReactDOM / Recharts are peer dependencies the host
+  (React / ReactDOM / Recharts — and, since 0.7.0, Dockview at the
+  pinned 7.0.4 — are peer dependencies the host
   supplies), its sources import nothing outside the package, and
   the .NET project references only the ASP.NET Core framework.
   Anything the library needs from the host arrives through the
@@ -544,9 +545,89 @@ written) and returned by `getDashboard`:
 Keyboard shortcuts trigger the same actions as the menus: `?`
 opens/closes Ask, `Alt+1…4` switch the layout mode (Docked /
 Stacked / Desktop / Overlap), `Alt+T` toggles the Data Tree dock,
-`Alt+Q` toggles the Query View panel, `Esc` closes Ask. They never
+`Alt+Q` toggles the Query View panel, `Esc` closes Ask — and, since
+0.7.0, with Ask closed `Esc` closes the panel engine's active panel
+(never while typing; the facade's `escapeClosesPanel` rule). They never
 fire while the user is typing in a field, and the focus order is
 the page's tab order (no roving tabindex).
+
+## 5c. The panel engine: Dockview behind the facade (0.7.0)
+
+Since 0.7.0 the panels run on **Dockview** — docking, floating
+groups (Overlap mode), drag / resize, z-order, maximize / restore,
+and the active-panel event are the framework's job, including the
+deep event handling (pointer / drag, focus, resize) that hand-rolled
+window managers keep getting subtly wrong. The rules a host must
+keep:
+
+- **Facade rule (non-negotiable)**: hosts and integrators call the
+  library's own panel operations only — the `PanelEngineFacade`
+  shape in `src/dockview.ts` (open / focus / close / cascade /
+  serialize / restore over panel ids and plain JSON). No Dockview
+  type appears in the library's public contract, and none may be
+  added: the engine is an internal implementation detail, recorded
+  in internal config (`DASHBOARD_BEHAVIOR.panelEngine`), so it can
+  be serviced or swapped without a host change.
+- **Pinned version + upgrade policy**: `dockview` and
+  `dockview-react` are pinned EXACTLY at **7.0.4** — in the
+  library's peer dependencies and in the consuming app's
+  package.json alike, as declared npm dependencies (never vendored,
+  never machine-local `file:` paths, so a downloaded copy of the
+  library source installs cleanly anywhere). MIT core only: the
+  commercial `dockview-enterprise` edition stays out of the
+  dependency tree. A Dockview bump is a deliberate library change,
+  adopted only after the full library test suite passes against
+  the new version.
+- **Always-mounted renderer**: configure the framework with
+  `defaultRenderer: "always"`. Its default renderer unmounts
+  hidden panels, which would lose form state on a switch; the
+  always-mounted setting is deliberate and must not drift.
+- **Layout payload versioning**: the saved panel list is a v2
+  envelope (`{ v: 2, engine: "dockview", panels }`), and the
+  engine's own serialized arrangement persists alongside it as
+  `dockviewLayout` (a `DockviewLayoutEnvelope` — arrangement only;
+  the panel list stays the content source of truth). Pre-Dockview
+  v1 payloads (a bare panel array) migrate on read: panels load
+  exactly as before and the arrangement is built from them.
+  Corrupt or future-version payloads reset the arrangement
+  gracefully — the dashboard never wedges on an old payload, and a
+  lost arrangement never loses a panel.
+- **Standard chrome**: use the framework's tab chrome, close, and
+  group maximize / restore. The library's own controls (Back, dock
+  left / right, undock, query, refresh, export) render in the
+  framework's header-action slots — do not bolt custom chrome onto
+  panels. Cascade is NOT a framework feature: it is the facade's
+  positioning routine over floating groups
+  (`cascadeFloatingGroups` — staggered offsets at restored sizes).
+- **Panel identity**: a record's panel id is derived
+  (`recordPanelId`), so every open path — tree, list, search, Ask,
+  the tree's open-forms list — resolves an already-open record to
+  focus + refresh of the existing panel, and a record always opens
+  as a top-level panel, never nested inside the panel it was
+  clicked from.
+- **Hierarchy title**: a form panel's header shows entity › record
+  as clickable segments (`formHierarchy`): the entity level
+  navigates up to / brings forward that level, the record level
+  brings the form forward. Flat framework tab labels don't provide
+  this; it is built on the panel header.
+- **Desktop-first**: 0.7.0 drops mobile for this release; a
+  separate mobile portal is the later route. Do not re-add phone
+  layouts to the engine round.
+
+- **Form windows are engine panels too (0.8.0)**: since 0.8.0
+  there is no second window manager. A form (record form, declared
+  form, Settings, Query view) is a Dockview panel rendered through
+  the engine's `formPanel` content component, with exactly one
+  title bar — the engine's tab + header-action row; form content
+  carries no window bar of its own. Form-panel identity is
+  deterministic and shared with dashboard panels (a record's form
+  panel id IS `recordPanelId(kind, id)`), and every open path
+  resolves through `formPanelAction`, so an already-open form is
+  focused + refreshed, never duplicated. The layout envelope is
+  v3 and carries the form-panel descriptors in `formPanels`;
+  pre-0.8.0 workspace state migrates once through
+  `migrateWorkspaceToFormPanels` (content-derived ids, open
+  windows only, no empty panels) and is then cleared.
 
 How the dashboard itself behaves — the overlap cascade origin and
 step, that Restore returns to the saved geometry, that closing a
@@ -558,7 +639,46 @@ users never see it, and changing it is a library code change. Keep
 it that way when integrating — do not grow Settings toggles for
 behavior rules.
 
+## 5b. The Settings surface: everyday settings vs. Advanced & configuration (0.6.0)
+
+The Settings sheet is deliberately two-tiered, so an end user is
+never faced with the full configuration surface at once:
+
+- **On the surface** — only what an end user changes: Panels on
+  dashboard, Layout, "Clicking an entity opens", Background,
+  Color scheme, Density, Windows, Templates, "Save current layout
+  as a template", and Reset.
+- **Behind one "Advanced & configuration" disclosure** inside the
+  same sheet, indented one level: Keyboard shortcuts, "Open views
+  in panels", Window panels & appearance, Interface standards,
+  the Ask prompt configuration, Entity form URLs, Relationships &
+  filters, Panel data sources, Entity groups & roles, Role
+  templates, Layout profiles, Forms & fields, the .NET service
+  (MVC) section, Library, and Deployment.
+
+Nothing moved out of the sheet and no persisted key changed — the
+advanced sections are one deliberate click deeper, in the same
+place every time. Hosts rendering their own Settings should keep
+the same split: everyday choices on the surface, technical
+configuration behind the disclosure.
+
+The UI behavior rules that accompany the split — panel headers
+carry a Back link, internal captions never render, records always
+open top-level and are reused when already open, the query
+builder shows its relationship pull-in and maximizes by hiding
+the other panels, clicking brings any nesting level forward —
+live in `DASHBOARD_BEHAVIOR.ui` (`src/mvc.ts`), under the same
+rule as §5a: internal configuration, not Settings.
+
 ## 6. The MDI workspace
+
+> **0.8.0:** the workspace views below now run as Dockview form
+> panels in the one panel engine (§5c) — there is no separate
+> workspace-window manager. The rules in this section describe
+> what the views themselves guarantee; where they say "window",
+> read "form panel": one panel, one title bar, framework
+> maximize / close, and the saved workspace state survives only
+> as the one-time migration source into the v3 layout envelope.
 
 Screens that normally run full-screen run **inside the layout** as
 tabs in windows: panel views, a record's Details/Edit view, the Query

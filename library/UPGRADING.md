@@ -14,6 +14,105 @@ The two markers always match. Check this file for the notes on your
 version jump before rebuilding; contract changes are called out
 explicitly, and anything not mentioned here is additive or internal.
 
+## 0.8.0 — Workspace windows onto Dockview
+
+The library ships as source, as before; copy the new source over
+the old and rebuild. What changes for a host:
+
+- **Second engine removal**: the hand-rolled MDI workspace-window
+  manager is gone. Forms (record forms, declared forms such as the
+  Example form, Settings, Query views) open as Dockview panels in
+  the same engine instance as the dashboard panels, through the
+  engine's `formPanel` content component. A form is exactly one
+  panel with one title bar — the old per-view ViewFrame bar no
+  longer exists. Hosts with their own workspace-window chrome
+  should delete it and open forms through the form-panel API
+  (`formPanelForRecord` / `formPanelForForm` / `formPanelForSettings`
+  + `formPanelAction`) instead.
+- **Layout payload v3**: `DockviewLayoutEnvelope.version` is now
+  3 and the envelope carries `formPanels`. `serializeDockviewLayout`
+  takes the form-panel list as its third argument. v2 and v1
+  payloads migrate on read (arrangement and active panel carry
+  over); corrupt or future-version payloads reset gracefully, as
+  before. Hosts that persist the envelope opaquely need no change.
+- **Legacy workspace state migrates once**: a host still holding
+  pre-0.8.0 `workspaceState` folds it in on first load with
+  `migrateWorkspaceToFormPanels` (open windows only, de-duplicated
+  by content-derived panel id), saves the result into the v3
+  envelope, and clears the legacy state. The `workspaceState`
+  field remains in the contract as the migration source; new
+  writes should leave it empty.
+- **Panel API otherwise unchanged**: the facade, the contract
+  types, and the pinned Dockview peers (7.0.4, MIT core only) are
+  exactly as in 0.7.0. No new settings; form-window behavior is
+  internal config (`DASHBOARD_BEHAVIOR.ui.formsOnDockview`,
+  `ui.singleTitleBarPerForm`, `panelEngine.layoutPayloadVersion: 3`).
+
+## 0.7.0 — Dockview panel engine
+
+The library ships as source, as before; copy the new source over
+the old and rebuild. What changes for a host:
+
+- **New pinned peers**: the host's UI layer now needs `dockview`
+  and `dockview-react` at EXACTLY **7.0.4** (declared as peers in
+  the library's package.json; the demo's root package.json carries
+  the same pins as direct dependencies). MIT core only — do not
+  add dockview-enterprise. Engine bumps are deliberate: a new
+  Dockview version is adopted only after the full library test
+  suite passes against it.
+- **Layout payloads are versioned (v2)**: the panel list your host
+  persists (through `saveLayout`) is written as a v2 envelope, and
+  `saveLayout` accepts a new optional field, `dockviewLayout` —
+  the engine's serialized arrangement (opaque JSON string,
+  arrangement only). Hosts that persist layout state opaquely need
+  no change: v1 payloads migrate on read, and a missing
+  `dockviewLayout` simply means the arrangement is rebuilt from
+  the panels. `DashboardData.dockviewLayout` is optional in the
+  contract for the same reason.
+- **Panel API is unchanged**: the facade (`PanelEngineFacade`,
+  the dashboard's open / focus / close operations, the contract
+  types) is exactly as in 0.6.0 — Dockview never appears in it.
+  Hosts with their own panel chrome should move their controls
+  into the framework's header-action slots and drop hand-rolled
+  drag / resize / z-order code, as the demo did.
+- **Behavior notes**: the renderer must be configured
+  always-mounted (`defaultRenderer: "always"`) or form state will
+  be lost on panel switches; maximize/restore and close are the
+  framework's own; cascade is the facade routine
+  (`cascadeFloatingGroups`), not a framework feature. Mobile is
+  dropped for this release — the engine round is desktop-first,
+  and a separate mobile portal is the later route.
+
+## 0.6.0 — Usability refinement round
+
+The library ships as source, as before; copy the new source over
+the old and rebuild. What changes for a host:
+
+- **Settings surface**: the demo's Settings sheet is restructured
+  into an everyday surface plus one "Advanced & configuration"
+  disclosure. No setting was removed and no persisted key changed
+  — hosts that render their own Settings can keep their layout;
+  hosts mirroring the demo's should adopt the split (INTEGRATION.md
+  documents which sections moved).
+- **Ask behavior change (visible)**: save/update commands from Ask
+  now require an explicit confirmation before they run
+  (`ASK_CONFIRMATION`). Hosts with their own Ask surface must park
+  mutations the same way; read-only commands are unaffected. The
+  supervisor guardrail still refuses first where updates are not
+  allowed.
+- **Contract tightening**: `Panel.span` is `1 | 2` everywhere —
+  the demo server schema now validates the union instead of any
+  number. Hosts persisting spans outside 1–2 (none are known)
+  would fail validation.
+- **Package entry point**: `exports` / `main` / `module` point at
+  `./dist/index.js`. If your copy already carries the CI fix, this
+  matches it; nothing to do.
+- **Additive**: new helpers (`panelIsPlaced`,
+  `overlapPanelGeometry`, `bringPanelToFrontPatch`,
+  `openFormEntries`, `pushPanelSnapshot`, `popPanelSnapshot`),
+  `ASK_DICTATION`, and the `DASHBOARD_BEHAVIOR.ui` behavior block.
+  No endpoint, DTO, or persistence changes.
+
 ## 0.5.0 — Recharts v3; library typecheck fix
 
 One breaking change: **the recharts peer range is now `^3.0.0`**

@@ -1,5 +1,274 @@
 # Changelog — @ojaskulkarni/dashboard-ui
 
+## 0.8.0 — 2026-12-13
+
+The workspace-windows round: the forms that used to open into the
+hand-rolled MDI workspace windows (the transaction form, the
+Example form, every entity form) now run on Dockview too, so the
+whole surface — desktop panels AND form windows — runs on exactly
+one panel engine. The hand-rolled workspace-window manager is
+removed, the same way the hand-rolled panel manager was removed
+in 0.7.0: no dual code paths left behind.
+
+- **One engine, one panel per form**: a form maps to exactly one
+  Dockview panel (the engine's second content component,
+  `formPanel`), with ONE title bar and ONE set of header controls.
+  The duplicate per-view title bar (outer workspace window bar +
+  inner ViewFrame bar) is gone — form content renders no window
+  bar of its own; the hierarchy breadcrumb (entity › record, each
+  level clickable) is a nav row inside the content, as on
+  dashboard panels. `formPanelHeaderCount` states the rule as
+  data: every form panel has exactly one header.
+- **Duplicates cannot show**: form-panel identity is deterministic
+  and shares the dashboard identity space — a record's form panel
+  IS its record panel (`formPanelIdForRecord` = `recordPanelId`);
+  declared forms are `form-<entity>-<action>` (the Example form is
+  `form-example`); Settings is `form-settings`. Every open path —
+  data tree, list click-through, hierarchy breadcrumb, Ask, the
+  tree's open-forms list — resolves through `formPanelAction`:
+  opening an already-open form focuses + refreshes the existing
+  panel, never a second copy.
+- **Everything the workspace windows provided survives on the
+  framework**: multiple views are Dockview tabs/groups (not nested
+  window chrome), maximize/restore and close are the framework's,
+  Back walks a visit stack of previously-active panels, and
+  closing a master record's form panel still closes its linked
+  records' form panels.
+- **Layout payload v3**: the `DockviewLayoutEnvelope` gains
+  `formPanels` (the form-panel descriptors — the content source of
+  truth for form panels). Parsers accept v1 (migrate), v2
+  (migrate: arrangement + active panel carry over, form panels
+  start empty and the caller folds in legacy workspace state), and
+  v3; corrupt or future-version payloads reset gracefully.
+- **Workspace-state migration**: on first load, open legacy
+  workspace windows migrate through `migrateWorkspaceToFormPanels`
+  — each screen maps to a form panel by its CONTENT
+  (`formPanelForLegacyScreen`), so a record open in two windows
+  becomes one panel; closed and empty windows contribute nothing
+  (no empty panels). The migrated set is saved into the v3
+  envelope and the legacy workspace state is cleared, so the
+  migration runs exactly once. The `workspaceState` column stays
+  as the migration source only.
+- **Standing rules held**: facade unchanged for hosts, renderer
+  always-mounted (form state survives tab/group switches), no
+  empty windows rendered, no new user settings (behavior stays in
+  `DASHBOARD_BEHAVIOR` — `ui.formsOnDockview`,
+  `ui.singleTitleBarPerForm`), desktop-first, library stays
+  downloadable with the pinned npm dependencies only.
+- Tests: the full library suite passes, with new behavior coverage
+  in `tests/dockview-engine.test.ts` for the migration — one panel
+  per form, duplicate-open focus from each path, single title bar
+  per form window, the workspace-state persistence round-trip
+  including an old-format (v2 + legacy workspace) payload, and
+  form state surviving tab/group switches.
+
+## 0.7.0 — 2026-12-13
+
+The Dockview engine round: the panel/desktop engine is re-platformed
+onto Dockview, and the hand-rolled panel mechanics (HTML5 drag-dock,
+pointer drag/resize, custom z-order) are retired. Everything else —
+contract, Ask, query, forms, the settings model — is as shipped in
+0.6.0.
+
+- **Panel engine: Dockview** (pinned EXACTLY: `dockview` +
+  `dockview-react` **7.0.4**, MIT core only — the commercial
+  dockview-enterprise edition is not, and must never become, a
+  dependency). Docking, floating groups (Overlap mode), drag /
+  resize, z-order, and maximize / restore are the framework's; the
+  deep event handling (pointer / drag, focus, resize, active-panel)
+  rides its events — the active panel comes from
+  `onDidActivePanelChange`, and Ask's highlight activates the panel
+  through the engine. New module `src/dockview.ts` carries the
+  engine's pure core and the facade types.
+- **Facade, unchanged contract**: hosts and integrators keep calling
+  the library's own panel operations (`PanelEngineFacade`:
+  open / focus / close / cascade / serialize / restore). No Dockview
+  type appears in the public contract; Dockview is an internal
+  implementation detail of the panel layer, recorded as internal
+  config (`DASHBOARD_BEHAVIOR.panelEngine`), never a setting.
+- **Always-mounted renderer**: the integration configures
+  `defaultRenderer: "always"` — hidden / inactive panels never
+  unmount, so form state is never lost on a switch.
+- **Versioned layout payloads (v2)**: saved panel layouts are now
+  stored as `{ v: 2, engine: "dockview", panels }`, and the engine's
+  serialized arrangement travels alongside as `dockviewLayout`
+  (a `DockviewLayoutEnvelope`: arrangement only — the panel list
+  stays the content source of truth). Pre-Dockview (v1) payloads
+  migrate on read: their panels load exactly as before and the
+  arrangement is built from them; corrupt or future-version
+  payloads reset the arrangement gracefully instead of wedging the
+  dashboard. `parseDockviewLayout` / `parsePanelListPayload` /
+  `serializeDockviewLayout` in `src/dockview.ts`.
+- **Panel reuse on the engine's identity**: every open path derives
+  the same record panel id (`recordPanelId`), so opening an
+  already-open record focuses + refreshes the existing panel
+  (`recordPanelAction`) — never a duplicate, never a panel nested
+  inside another panel.
+- **Cascade as a routine**: not a framework built-in — the facade's
+  `cascadeFloatingGroups` staggers floating-group positions from the
+  origin at their restored sizes (sizes are never changed), wrapping
+  so a long cascade stays on the desktop; the View/Settings menu's
+  new "Cascade panels" item runs it over the engine's floating
+  groups, next to the existing windows cascade.
+- **Standard chrome**: panels use Dockview's own tab chrome, close,
+  and group maximize / restore. The library's controls (Back, dock
+  left / right, undock-to-floating-group, query, refresh, export)
+  render in the framework's header-action slot — no bolted-on custom
+  chrome. The old floating-chip PanelCard is gone.
+- **Clickable hierarchy title for forms**: a form panel's header
+  shows its hierarchy — entity › record (`formHierarchy`) — as
+  clickable segments: the entity level opens that entity as its own
+  panel, the record level brings the form forward. Entity-bound
+  dashboard panels carry the same breadcrumb above their body.
+- **Keyboard layer**: Escape closes the engine's active panel when
+  Ask is closed and the user isn't typing (`escapeClosesPanel`);
+  focus order is the panels' own order, riding the framework's
+  focus events.
+- **Desktop-first**: mobile is dropped for this release (a separate
+  mobile portal is the later route); no phone layout work in this
+  round.
+- **No empty windows**: a window with nothing in it never renders
+  on the desktop — windows appear when they hold a view (or when
+  the user explicitly opens one and puts a view in it), and a
+  window whose last view closes goes away instead of lingering as
+  a labeled empty box.
+- **No new settings**: every engine parameter (cascade offsets,
+  floating-group behavior, header actions, keyboard behavior) is
+  internal behavior configuration (`DASHBOARD_BEHAVIOR.panelEngine`
+  and the existing behavior rules) — the user-facing Settings
+  surface stays at the 0.6.0 minimum.
+- 198 library tests (23 net new in `tests/dockview-engine.test.ts` — two pre-engine bring-to-front patch tests retired with the helper they covered:
+  the pin, the facade rule, payload round-trip / migration / reset,
+  panel reuse, cascade geometry, hierarchy, Escape rule; the
+  standalone-independence test now expects the two Dockview peers).
+
+## 0.6.0 — 2026-12-13
+
+The usability refinement round: the dashboard learned from a
+hands-on test of the live demo. Form-first flow, a Settings
+surface an end user can face, an Ask that shows its work and asks
+before it writes, and two regressions (Overlap cascade, internal
+captions) fixed at the root.
+
+- **Overlap actually cascades (regression fix)**: panels that have
+  not been placed yet render at a cascade slot — origin plus one
+  step per panel, at their saved size — instead of stacking at the
+  origin and reading as docked. Clicking a panel brings it forward
+  AND pins the slot it was shown at, so it comes forward where it
+  sits instead of snapping to the origin (raising z alone used to
+  end the "unplaced" state). The active panel/window is visibly
+  highlighted. New pure helpers in `helpers.ts`:
+  `panelIsPlaced`, `overlapPanelGeometry`,
+  `bringPanelToFrontPatch`.
+- **Internal captions removed (regression fix)**: panel headers no
+  longer render the internal annotation line (panel type, "wide",
+  height, data source, mode), maximized views no longer carry a
+  "— maximized" suffix or a caption strip, and the dashboard header
+  no longer labels the template "Active template". Metadata still
+  drives layout; it just does not print. The rule is recorded in
+  `DASHBOARD_BEHAVIOR.ui.internalCaptionsRender: false`.
+- **Back in every panel header**: each panel header carries a Back
+  link beside Maximize/Restore/Close. A panel remembers the view
+  it showed before a mode switch or query edit
+  (`pushPanelSnapshot` / `popPanelSnapshot`); Back restores exactly
+  that view. Windows gained the same Back link over their view
+  history.
+- **View → Search**: the menu bar follows the Microsoft pattern —
+  the record search lives in the View menu under the plain name
+  "Search" (and the top-level menu is renamed from "Lookup" to
+  "Search").
+- **Open forms in the data tree**: the tree lists the forms and
+  record views currently open ("Open forms · N", from
+  `openFormEntries`), each with its entity/record; clicking one
+  brings that window forward with the form active and highlighted.
+  The tree also states plainly that a picked record's form opens
+  on the right, beside the tree.
+- **Settings, drastically reduced**: the Settings surface now shows
+  only what an end user changes — panels on the dashboard, layout,
+  click target, background, color scheme, density, windows,
+  templates, reset. Everything technical moved behind ONE
+  "Advanced & configuration" disclosure inside the same sheet:
+  keyboard shortcuts, window-panel appearance, interface
+  standards, the Ask prompt configuration, entity form URLs,
+  relationships & filters, panel data sources, entity groups &
+  roles, role templates, layout profiles, forms & fields, the
+  .NET service section, library, and deployment. Nothing was
+  deleted; it is one deliberate click deeper. INTEGRATION.md
+  documents the split.
+- **Query builder**: the per-panel query editor is now a large,
+  near-full surface (conditions, a relationship pull-in, and a
+  live results preview side by side), reachable from chart, list,
+  and other entity panels — not only from the Query view — and
+  the Query window itself carries the relationship pull-in in
+  plain terms ("also pull in …"), so configuring a relationship
+  happens inside the query flow, not only in Settings. Maximizing
+  the builder hides every other panel; restoring brings them all
+  back exactly as they were (positions, sizes, open state are
+  never touched). The rules live in
+  `DASHBOARD_BEHAVIOR.ui.queryBuilderShowsRelationships` and
+  `queryBuilderMaximizeHidesOthers`.
+- **Ask highlights its target**: when Ask toggles, maximizes,
+  re-modes, or creates the panel it is acting on, that panel
+  flashes — accent ring, shadow, and an "Ask is working here" tag
+  — so the user sees what is being touched.
+- **Ask confirms before it writes (firm rule)**: any Ask command
+  that would save or update data — create, rename, set status or
+  amount, delete, save a form (draft, open form, walkthrough), or
+  apply a role template — is parked behind a confirmation that
+  states what will change and on which record, and runs only on
+  Confirm (the card's button, or a typed/spoken "yes"). Read-only
+  commands run immediately. The supervisor guardrail still applies
+  first: where updates are not allowed, the command is refused,
+  never confirmed. Contract: `ASK_CONFIRMATION` and
+  `parseAskConfirmationReply` in `ask.ts`.
+- **Ask input clears after a run**: once a command has run, the
+  prompt box is empty and ready for the next command; the run
+  command stays in the prompt history and the conversation.
+- **Patient dictation**: dictation is continuous
+  (`ASK_DICTATION`: `continuous: true`, `silenceToleranceMs:
+  10000`) and restarts itself through shorter pauses, so a
+  dictated command is not cut off mid-thought. The microphone
+  button remains the stop control.
+- **Panels respond at any level**: clicking a view inside a
+  window makes it that window's active view (nested bring-to-front,
+  `DASHBOARD_BEHAVIOR.ui.bringToFrontAtEveryLevel`); panel headers
+  carry visible dock controls (dock left / dock right / undock)
+  beside the resize drag handle, which now works in docked layouts
+  too (drag past the threshold to grow/shrink span and height).
+- **No panel-in-panel (regression fix)**: a record always opens as
+  a top-level panel/window on the desktop
+  (`DASHBOARD_BEHAVIOR.ui.recordsOpenTopLevel`). Clicks from a
+  panel hosted inside a window, from a window's query view, or
+  from a window's tree previously navigated/opened the record
+  INSIDE that window; they now open the one top-level record
+  window, like a tree click on the dashboard.
+- **One record, one panel**: opening a record that is already open
+  — from the tree, a list, search, Ask, or the tree's open-forms
+  list — brings the existing window forward with fresh data
+  instead of opening a duplicate
+  (`DASHBOARD_BEHAVIOR.ui.reuseOpenRecordPanel`). Ask's "open in a
+  window" path, which could add a second copy of an already-open
+  record to another window, now dedupes the same way the tree and
+  list paths always did.
+- **Package entry point (source fix)**: `package.json`
+  `exports["."].import`, `main`, and `module` now point at
+  `./dist/index.js` — the file the build actually produces. The
+  repo copy carried this fix from the CI work (run #7); it is now
+  in the library source so future source deliveries cannot revert
+  it. `types` stays `./dist/index.d.ts`.
+- **Panel.span typing aligned**: the library contract's
+  `span: 1 | 2` wins over the demo server schema's looser
+  `number`; the server schema now validates the same union
+  (`z.literal(1) | z.literal(2)`), so a span outside 1–2 is
+  rejected at the boundary instead of flowing through.
+- **Planned direction — Dockview**: the panel/window engine will
+  be re-platformed onto Dockview in a follow-on round. The
+  behavior requirements recorded this round (cascade,
+  bring-to-front at every level, dock controls, resize in every
+  layout, no nested panels, panel reuse) are binding on that
+  round; this round implements them on the current manager only
+  to the extent it allows without deep rework.
+
 ## 0.5.0 — 2026-12-13
 
 Recharts moves to v3, and the library typechecks on a clean

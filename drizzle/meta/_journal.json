@@ -134,6 +134,13 @@
       "when": 1797135640089,
       "tag": "0019_add_ask_prompt_config_setting",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "6",
+      "when": 1797144209128,
+      "tag": "0020_add_dockview_layout_setting",
+      "breakpoints": true
     }
   ]
 }

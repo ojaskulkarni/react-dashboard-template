@@ -2,6 +2,8 @@
   "dependencies": {
     "@hatch/space-sdk": "file:./vendor/space-sdk.tgz",
     "@tanstack/react-query": "5.100.10",
+    "dockview": "7.0.4",
+    "dockview-react": "7.0.4",
     "drizzle-orm": "0.45.2",
     "lucide-react": "0.469.0",
     "react": "19.2.5",

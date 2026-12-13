@@ -2,11 +2,12 @@ import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } fr
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SafeAreaTopScrim } from "./stubs";
 import { actionFields } from "./fields";
-import { AGENT_METHODS, appendPromptCandidate, applyQueryConditions, askQueryOnlyRefusal, ASK_PROMPT_RULES, ASK_STANDARD_TASKS, ASK_WEB_SEARCH_OFFLINE, askTaskUnavailable, DEFAULT_ASK_PROMPT_CONFIG, buildLayoutProfile, buildViewsExport, callerContextOf, canAuthorViews, DASHBOARD_BEHAVIOR, dashboardController, demoSupervisorToggleEnabled, dockPanelOrder, entityController, entityShowsInMasterView, fieldLabelFor, filterRowsByOwnership, findFieldChangeTarget, formOpenTargetFor, formUrlTemplateFor, gridEngineAvailable, isWalkthroughSave, isWalkthroughSkip, isWalkthroughStart, isWalkthroughStop, mergeViewsImport, ownershipFieldFor, PANEL_MODES, matchAskOnlyQuery, parseAskUpdateIntent, parseFieldChange, parseFieldNavigation, parseSettingsFile, parseViewsExport, parseWebSearchRequest, relationshipsOf, resolveFieldChangeValue, resolveFormUrl, scopedCaller, SCREEN_FORMS, serializeSettingsFile, SERVICE_MODEL, setDemoSupervisorOverride, standardTaskEnabled, supervisorModeEnabled, type AskPromptCandidate, type AskPromptConfig, type CallerContext, type DashboardData, type EntityFormUrlConfig, type FormEntity, type LayoutProfile, type LookupHit, type OwnershipConfig, type QueryCondition, type RelationshipMapping, type SavedView, type ScreenForm, type ScreenFormField } from "./controller";
+import { AGENT_METHODS, appendPromptCandidate, applyQueryConditions, askQueryOnlyRefusal, ASK_CONFIRMATION, ASK_DICTATION, ASK_PROMPT_RULES, ASK_STANDARD_TASKS, ASK_WEB_SEARCH_OFFLINE, askTaskUnavailable, cascadeFloatingGroups, DEFAULT_ASK_PROMPT_CONFIG, buildLayoutProfile, buildViewsExport, callerContextOf, canAuthorViews, DASHBOARD_BEHAVIOR, dashboardController, demoSupervisorToggleEnabled, dockPanelOrder, entityController, entityShowsInMasterView, escapeClosesPanel, fieldLabelFor, filterRowsByOwnership, dockedPanelPosition, findFieldChangeTarget, formOpenTargetFor, formUrlTemplateFor, gridEngineAvailable, isWalkthroughSave, isWalkthroughSkip, isWalkthroughStart, isWalkthroughStop, mergeViewsImport, overlapPanelGeometry, ownershipFieldFor, PANEL_ENGINE, PANEL_MODES, matchAskOnlyQuery, parseAskConfirmationReply, parseAskUpdateIntent, parseDockviewLayout, parseFieldChange, parseFieldNavigation, parseSettingsFile, parseViewsExport, parseWebSearchRequest, popPanelSnapshot, pushPanelSnapshot, relationshipsOf, resolveFieldChangeValue, resolveFormUrl, scopedCaller, SCREEN_FORMS, serializeDockviewLayout, serializeSettingsFile, SERVICE_MODEL, setDemoSupervisorOverride, standardTaskEnabled, supervisorModeEnabled, dedupeFormPanels, formPanelAction, formPanelForForm, formPanelForRecord, formPanelForSettings, migrateWorkspaceToFormPanels, openFormEntriesFromFormPanels, type AskPromptCandidate, type AskPromptConfig, type CallerContext, type DashboardData, type EntityFormUrlConfig, type FormEntity, type FormPanelDescriptor, type LayoutProfile, type LookupHit, type OwnershipConfig, type PanelBackStacks, type QueryCondition, type RelationshipMapping, type SavedView, type ScreenForm, type ScreenFormField } from "./controller";
 import {
 AppWindow,
 ArrowDown,
 ArrowLeft,
+ArrowRight,
 ArrowUp,
 Check,
 ChevronDown,
@@ -20,17 +21,14 @@ RefreshCw,
 Expand,
 Eye,
 EyeOff,
-GripVertical,
 LayoutGrid,
 LayoutPanelLeft,
 Link2,
 ListTree,
-Maximize2,
 MessageCircle,
 Mic,
 MicOff,
 Minimize,
-Minimize2,
 Pencil,
 Plus,
 Printer,
@@ -43,6 +41,8 @@ VolumeX,
 X,
 } from "lucide-react";
 import { Cell, Pie, PieChart, Tooltip } from "recharts";
+import { DockviewReact, type DockviewApi, type DockviewReadyEvent, type IDockviewHeaderActionsProps, type IDockviewPanelProps, type SerializedDockview } from "dockview-react";
+import "dockview-react/dist/styles/dockview.css";
 
 const FIELDS = actionFields();
 
@@ -77,8 +77,7 @@ type DataTreeState = Data["dataTreeState"];
 // layout exactly like the panels.
 type WorkspaceState = Data["workspaceState"];
 type EntityGroups = Data["entityGroups"];
-type WorkspaceWindowState = WorkspaceState["windows"][number];
-type WorkspaceScreen = WorkspaceWindowState["screens"][number];
+type WorkspaceScreen = WorkspaceState["windows"][number]["screens"][number];
 // The signed-in user and their role, from the user → role table in
 // Settings. Roles filter which entity groups appear in the layout (the
 // data tree and Lookup) — they do not lock any function or record.
@@ -98,54 +97,15 @@ function visibleGroupsOf(data: Data): EntityGroups["groups"] {
 type LayoutMode = "docked" | "stacked" | "desktop" | "overlap";
 const layoutModeOf = (value: string): LayoutMode => (value === "overlap" ? "overlap" : value === "desktop" ? "desktop" : value === "stacked" ? "stacked" : "docked");
 
-interface WorkspaceActions {
-  openScreen: (windowId: string, screen: WorkspaceScreen) => void;
-  closeScreen: (windowId: string, key: string) => void;
-  /** Existing-flow navigation: replace the current view (fromKey) with the next view, closing the current one. */
-  navigateScreen: (windowId: string, fromKey: string, screen: WorkspaceScreen) => void;
-  /** Back within this panel/window: reopen the previous view here — never leaves the panel. */
-  goBack: (windowId: string) => void;
-  makeRecordScreen: (kind: RecordKind, id: number) => WorkspaceScreen;
-  // Open a record in a separate window of its own — the behavior a
-  // click in the data tree has. Used by the Query window: a record
-  // opened from Query results gets its own window (stackable,
-  // overlapping, dockable like any other), never just a tab added to
-  // the Query window itself.
-  openRecordWindow: (kind: RecordKind, id: number) => void;
-  updateWindow: (id: string, fn: (w: WorkspaceWindowState) => WorkspaceWindowState) => void;
-  closeWindow: (id: string) => void;
-  toggleMaximizeWindow: (id: string) => void;
-  moveWindow: (id: string, dir: -1 | 1) => void;
-  dockWindow: (draggedId: string, targetId: string) => void;
-  toggleSummary: (id: string) => void;
-  toggleMinimize: (id: string) => void;
-  toggleTask: (panelId: string, idx: number) => void;
-  setPanel: (panel: Panel) => void;
-  persistTreeState: (state: DataTreeState) => void;
-  clickTargetForm: boolean;
-  // Overlap desktop: clicking a window brings it to the front (raises
-  // its z above every other window), dragging its title bar moves it,
-  // and dragging its corner resizes it — each window still controls
-  // its own content (its screens, tabs, arrangement, and zoom).
-  bringToFront: (id: string) => void;
-  setWindowGeometry: (id: string, geom: { x?: number; y?: number; width?: number; height?: number }) => void;
-  cascadeWindows: () => void;
-  tileWindows: () => void;
-  // Settings as its own separate panel: renders the Settings content
-  // (embedded, no sheet chrome) inside a workspace window screen.
-  renderSettingsPanel: (onClose: () => void) => ReactNode;
-  // Saved views (configuration data): persist the views list, and
-  // promote one view to a permanent panel on the dashboard.
-  saveSavedViews: (views: SavedView[]) => void;
-  promoteSavedView: (view: SavedView) => void;
-  // Entity-based panel modes (Lookup / Graph) open a related
-  // entity's panel directly — the same related panel the dashboard
-  // panels open.
-  openRelatedPanel: (kind: RecordKind) => void;
-  /** Load an entity as an extra panel on the dashboard (the
-   * no-MVC-link click-through fallback). */
-  openAsPanel: (kind: RecordKind) => void;
-}
+// Form windows are Dockview panels now (0.8.0): the workspace-window
+// layer is gone, and every form/record/view that used to open in a
+// workspace window opens as a form panel in the same Dockview engine
+// as the dashboard panels — one panel, one title bar, panel identity
+// from the facade (see formPanelForRecord / formPanelForForm in the
+// controller). The callbacks the form content needs are the plain
+// functions in the App body (openFormPanel / closeFormPanel /
+// focusFormPanel), passed through the Dock bridge below.
+
 // Actions the Ask panel may take through the agentic interface — the
 // same MVC controller methods the UI uses, exposed for agent use.
 interface AskAgentActions {
@@ -473,7 +433,7 @@ function xlsxBlob(rows: (string | number)[][], sheetName: string): Blob {
 // map and controller actions, the data contract, and the persistence
 // rules.
 const LIBRARY_NAME = "@ojaskulkarni/dashboard-ui";
-const LIBRARY_VERSION = "0.5.0";
+const LIBRARY_VERSION = "0.8.0";
 
 const CRC_TABLE = (() => {
   const t = new Int32Array(256);
@@ -747,10 +707,10 @@ source.
     description:
       "Reusable dashboard template library: panels, data tree, record pages, and an MDI screens workspace, driven by an MVC controller layer. Integrates into an existing Vite-hosted MVC app as the dashboard's main endpoint — see INTEGRATION.md.",
     type: "module",
-    main: "./dist/dashboard-ui.js",
-    module: "./dist/dashboard-ui.js",
+    main: "./dist/index.js",
+    module: "./dist/index.js",
     types: "./dist/index.d.ts",
-    exports: { ".": { types: "./dist/index.d.ts", import: "./dist/dashboard-ui.js" } },
+    exports: { ".": { types: "./dist/index.d.ts", import: "./dist/index.js" } },
     files: ["dist", "README.md", "INTEGRATION.md"],
     publishConfig: { registry: "https://npm.pkg.github.com" },
     peerDependencies: { react: "^18.3.1 || ^19.0.0", "react-dom": "^18.3.1 || ^19.0.0", recharts: "^3.0.0" },
@@ -825,21 +785,35 @@ const RUNTIME_SDK_PATH = "/opt/hatch/skills/spaces/ts-runtime/dist/space-sdk.tgz
 const RUNTIME_LUCIDE_TARBALL = /lucide-react@\/home\/hatch\/workspace\/space-deps\/[^\s",\]]+\.tgz/g;
 const RUNTIME_LUCIDE_SPEC = /"lucide-react": "file:\/home\/hatch\/workspace\/space-deps\/[^"]+\.tgz"/g;
 
-// The live artifact's own install records its two tarball dependencies
+// The Dockview panel engine (library 0.7.0) is a declared, pinned
+// npm dependency — dockview / dockview-react / dockview-core at
+// exactly the engine version — never vendored and never a
+// machine-local path, so the downloaded source installs anywhere.
+const DOCKVIEW_NPM_VERSION = "7.0.4";
+const RUNTIME_DOCKVIEW_NAMES = ["dockview-react", "dockview-core", "dockview"] as const;
+
+// The live artifact's own install records its tarball dependencies
 // under Hatch-runtime absolute paths (the runtime's space-deps store).
 // Those paths exist only inside the runtime, so before the files are
 // zipped they are rewritten to the maintainable forms the project
 // itself declares: the vendored relative path for the SDK and the
-// published npm version for lucide-react, in package.json and in
-// bun.lock alike. When the project files already carry the fixed
-// forms (the normal case) these replacements change nothing.
+// published npm versions for lucide-react and the Dockview packages,
+// in package.json and in bun.lock alike. When the project files
+// already carry the fixed forms (the normal case) these
+// replacements change nothing.
 function fixRootDependencyRefs(path: string, content: string): string {
   if (path !== "package.json" && path !== "bun.lock") return content;
-  return content
+  let out = content
     .replaceAll(`file:${RUNTIME_SDK_PATH}`, VENDORED_SDK_SPEC)
     .replaceAll(`@hatch/space-sdk@${RUNTIME_SDK_PATH}`, "@hatch/space-sdk@vendor/space-sdk.tgz")
     .replace(RUNTIME_LUCIDE_SPEC, `"lucide-react": "${LUCIDE_NPM_VERSION}"`)
     .replace(RUNTIME_LUCIDE_TARBALL, `lucide-react@${LUCIDE_NPM_VERSION}`);
+  for (const name of RUNTIME_DOCKVIEW_NAMES) {
+    out = out
+      .replace(new RegExp(`"${name}": "file:/home/hatch/workspace/space-deps/[^"]+\\.tgz"`, "g"), `"${name}": "${DOCKVIEW_NPM_VERSION}"`)
+      .replace(new RegExp(`${name}@/home/hatch/workspace/space-deps/[^\\s",\\]]+\\.tgz`, "g"), `${name}@${DOCKVIEW_NPM_VERSION}`);
+  }
+  return out;
 }
 
 function base64ToBytes(b64: string): Uint8Array {
@@ -895,8 +869,9 @@ start testing. Expect to iterate: change, test, repeat.
   so the project carries its own copy and the root \`package.json\`
   references it with a relative path (\`file:./vendor/space-sdk.tgz\`);
   \`vendor/README.md\` records its version and integrity. Every other
-  root dependency — \`lucide-react\` 0.469.0 included — is a published
-  npm version.
+  root dependency — \`lucide-react\` 0.469.0 and the Dockview panel
+  engine (\`dockview\` / \`dockview-react\` / \`dockview-core\`,
+  pinned exactly at 7.0.4) included — is a published npm version.
 
 ## Install the root app
 
@@ -980,6 +955,308 @@ function exportPanel(panel: Panel, data: Data) {
   downloadFile(`${name}.csv`, rows.map((r) => r.map(csvCell).join(",")).join("\n"), "text/csv");
 }
 
+// ------------------------------------------------- Dockview panel engine
+// The desktop's panels run on Dockview (pinned dockview-react — see
+// PANEL_ENGINE in the controller): docking, floating groups, drag /
+// resize, z-order, maximize / restore, and the active-panel event are
+// the framework's job. The library's facade stays the only surface
+// the rest of the app calls: panels are still the saved Panel list
+// (content + visibility), and Dockview holds only their arrangement,
+// persisted as the versioned dockviewLayout envelope. The renderer is
+// "always" — hidden panels never unmount, so form state survives
+// every switch.
+//
+// Dockview renders panel content, tabs, and header actions through
+// its own component slots, outside the App component's closures, so
+// those components read the current panel lookup and handlers from
+// this bridge — refreshed by App on every render (the same pattern
+// as the keyboard-shortcut ref).
+
+type DockHeaderAction = "back" | "dockLeft" | "dockRight" | "undock" | "maximize" | "editQuery" | "refresh" | "export" | "close";
+
+interface DockBridge {
+  panelById: (id: string) => Panel | undefined;
+  renderBody: (panel: Panel) => ReactNode;
+  headerAction: (action: DockHeaderAction, panelId: string | null) => void;
+  canBack: (panelId: string) => boolean;
+  isMaximized: (panelId: string | null) => boolean;
+  /** Ask is acting on this panel right now: it renders with a strong
+   * highlight and an "Ask" marker until the flash clears. */
+  askFlash: (panelId: string) => boolean;
+  /** For an entity-bound panel: the hierarchy's upper level (the
+   * entity), shown as a clickable breadcrumb above the panel body. */
+  entityCrumb: (panel: Panel) => { label: string; kind: RecordKind } | null;
+  onCrumbEntity: (kind: RecordKind) => void;
+  /** Form panels (0.8.0): the same engine hosts them under the
+   * "formPanel" component. The bridge resolves a form panel's
+   * descriptor and renders its body — the form content carries NO
+   * title bar of its own; the engine's tab is the one title bar. */
+  formPanelById: (id: string) => FormPanelDescriptor | undefined;
+  renderFormBody: (fp: FormPanelDescriptor) => ReactNode;
+  /** The title of ANY panel in the engine (dashboard or form), for
+   * the shared header-action row. */
+  anyTitle: (id: string) => string | undefined;
+  /** For a form panel: its hierarchy breadcrumb (entity › record /
+   * form), rendered like the dashboard panels' crumb. */
+  formCrumb: (fp: FormPanelDescriptor) => { label: string; kind: RecordKind } | null;
+}
+
+const dockBridge: { current: DockBridge | null } = { current: null };
+
+function DockPanelContent(props: IDockviewPanelProps) {
+  const bridge = dockBridge.current;
+  const panel = bridge?.panelById(props.api.id);
+  if (!bridge || !panel) {
+    return (
+      <div className="flex h-full items-center justify-center bg-[var(--surface)] p-4 text-sm text-[var(--dim)]">
+        Loading panel…
+      </div>
+    );
+  }
+  const crumb = bridge.entityCrumb(panel);
+  const flash = bridge.askFlash(panel.id);
+  return (
+    <div className={`relative flex h-full flex-col overflow-hidden bg-[var(--surface)] text-[var(--text)] ${flash ? "ring-4 ring-inset ring-[var(--accent)]" : ""}`}>
+      {flash && (
+        <span className="absolute top-2 right-2 z-10 rounded-full bg-[var(--accent)] px-2 py-0.5 text-[11px] font-semibold text-[var(--on-accent)]" role="status">
+          Ask is working here
+        </span>
+      )}
+      {crumb && (
+        <nav aria-label={`Hierarchy for ${panel.title}`} className="flex items-center gap-1.5 border-b border-[var(--border)] px-4 py-1.5 text-xs text-[var(--dim)]">
+          <button
+            type="button"
+            aria-label={`Go up to ${crumb.label}`}
+            title={`Go up to ${crumb.label} — open it as its own panel`}
+            onClick={() => bridge.onCrumbEntity(crumb.kind)}
+            className="shrink-0 font-medium text-[var(--accent)] hover:underline"
+          >
+            {crumb.label}
+          </button>
+          <span aria-hidden>›</span>
+          <span className="truncate font-medium text-[var(--text)]">{panel.title}</span>
+        </nav>
+      )}
+      <div className="min-h-0 flex-1 overflow-y-auto px-5 pt-4 pb-5">{bridge.renderBody(panel)}</div>
+    </div>
+  );
+}
+
+// The group's header-action slot: the library's own controls (Back,
+// dock left / right, undock, query, refresh, export) render HERE —
+// inside the framework's header, in the standard position — alongside
+// the framework's own maximize / restore and close, which are driven
+// through the panel API rather than re-implemented.
+function DockHeaderActions(props: IDockviewHeaderActionsProps) {
+  // The framework does not re-render header actions when a group
+  // maximizes or restores, so the toggle's label/icon cannot be
+  // derived at render time alone — the component subscribes to the
+  // framework's maximized-group event and tracks its own group's
+  // state. (Clicks were never affected: they decide from the panel
+  // api's live isMaximized() through the bridge.)
+  const [groupMaximized, setGroupMaximized] = useState<boolean>(() => props.group.api.isMaximized());
+  useEffect(() => {
+    const sub = props.containerApi.onDidMaximizedGroupChange((e) => {
+      if (e.group.id === props.group.id) setGroupMaximized(e.isMaximized);
+    });
+    return () => sub.dispose();
+  }, [props.containerApi, props.group]);
+  const bridge = dockBridge.current;
+  const activeId = props.activePanel?.id ?? null;
+  // EVERY group carries the action row for its active panel — dock
+  // buttons on every panel header, every panel interactive at all
+  // times (the owner's standing rule). The row stays inside its
+  // header because the secondary actions (dock / undock / query /
+  // refresh / export) yield at narrow widths via dv-ha-optional,
+  // tabs truncate with an ellipsis, and the grid builder never
+  // makes sliver groups — maximize and close always stay.
+  if (!bridge) return null;
+  const title = (activeId && bridge.anyTitle(activeId)) || "panel";
+  const maximized = groupMaximized;
+  const btn = "dv-header-action";
+  const optionalBtn = "dv-header-action dv-ha-optional";
+  return (
+    <div className="flex items-center gap-0.5 px-1">
+      {activeId && bridge.canBack(activeId) && (
+        <button type="button" aria-label={`Back in ${title}`} title="Back — return this panel to the view it showed before" onClick={() => dockBridge.current?.headerAction("back", activeId)} className={`${btn} w-auto px-1.5 text-xs font-medium`}>
+          <ArrowLeft size={13} aria-hidden /> Back
+        </button>
+      )}
+      <button type="button" aria-label={`Dock ${title} to the left`} title="Dock left — move this panel to dock against its left neighbor" onClick={() => dockBridge.current?.headerAction("dockLeft", activeId)} className={optionalBtn}>
+        <ArrowLeft size={14} aria-hidden />
+      </button>
+      <button type="button" aria-label={`Dock ${title} to the right`} title="Dock right — move this panel to dock against its right neighbor" onClick={() => dockBridge.current?.headerAction("dockRight", activeId)} className={optionalBtn}>
+        <ArrowRight size={14} aria-hidden />
+      </button>
+      <button type="button" aria-label={`Undock ${title}`} title="Undock — float this panel as its own window on the desktop" onClick={() => dockBridge.current?.headerAction("undock", activeId)} className={optionalBtn}>
+        <AppWindow size={14} aria-hidden />
+      </button>
+      <button type="button" aria-label={`Edit query for ${title}`} title="Edit query — open the query builder for this panel" onClick={() => dockBridge.current?.headerAction("editQuery", activeId)} className={optionalBtn}>
+        <Pencil size={14} aria-hidden />
+      </button>
+      <button type="button" aria-label={`Refresh panel ${title}`} title="Refresh — reload this panel's content" onClick={() => dockBridge.current?.headerAction("refresh", activeId)} className={optionalBtn}>
+        <RefreshCw size={14} aria-hidden />
+      </button>
+      <button type="button" aria-label={`Export ${title}`} title="Export this panel's data" onClick={() => dockBridge.current?.headerAction("export", activeId)} className={optionalBtn}>
+        <Download size={14} aria-hidden />
+      </button>
+      <button
+        type="button"
+        aria-label={maximized ? `Restore ${title}` : `Maximize ${title}`}
+        title={maximized ? "Restore this panel to its place on the desktop" : "Maximize this panel"}
+        onClick={() => dockBridge.current?.headerAction("maximize", activeId)}
+        className={btn}
+      >
+        {maximized ? <Minimize size={14} aria-hidden /> : <Expand size={14} aria-hidden />}
+      </button>
+      <button type="button" aria-label={`Close ${title}`} title="Close this panel — reopen it from the View menu or Settings" onClick={() => dockBridge.current?.headerAction("close", activeId)} className={btn}>
+        <X size={14} aria-hidden />
+      </button>
+    </div>
+  );
+}
+
+// A form panel's content: the form itself, under the engine's one
+// title bar. There is deliberately NO second bar here — the old
+// workspace window rendered an outer window bar plus a per-view
+// ViewFrame bar for one form; that duplicate chrome is what this
+// migration removes. The hierarchy breadcrumb (entity › record) is
+// a nav row inside the content, exactly like a dashboard panel's.
+function DockFormPanelContent(props: IDockviewPanelProps) {
+  const bridge = dockBridge.current;
+  const fp = bridge?.formPanelById(props.api.id);
+  if (!bridge || !fp) {
+    return (
+      <div className="flex h-full items-center justify-center bg-[var(--surface)] p-4 text-sm text-[var(--dim)]">
+        Loading form…
+      </div>
+    );
+  }
+  const crumb = bridge.formCrumb(fp);
+  const flash = bridge.askFlash(fp.id);
+  return (
+    <div className={`relative flex h-full flex-col overflow-hidden bg-[var(--surface)] text-[var(--text)] ${flash ? "ring-4 ring-inset ring-[var(--accent)]" : ""}`}>
+      {flash && (
+        <span className="absolute top-2 right-2 z-10 rounded-full bg-[var(--accent)] px-2 py-0.5 text-[11px] font-semibold text-[var(--on-accent)]" role="status">
+          Ask is working here
+        </span>
+      )}
+      {crumb && (
+        <nav aria-label={`Hierarchy for ${fp.title}`} className="flex items-center gap-1.5 border-b border-[var(--border)] px-4 py-1.5 text-xs text-[var(--dim)]">
+          <button
+            type="button"
+            aria-label={`Go up to ${crumb.label}`}
+            title={`Go up to ${crumb.label} — open it as its own panel`}
+            onClick={() => bridge.onCrumbEntity(crumb.kind)}
+            className="shrink-0 font-medium text-[var(--accent)] hover:underline"
+          >
+            {crumb.label}
+          </button>
+          <span aria-hidden>›</span>
+          <span className="truncate font-medium text-[var(--text)]">{fp.title}</span>
+        </nav>
+      )}
+      <div className="min-h-0 flex-1 overflow-y-auto px-5 pt-4 pb-5">{bridge.renderFormBody(fp)}</div>
+    </div>
+  );
+}
+
+const DOCK_COMPONENTS = { dashboardPanel: DockPanelContent, formPanel: DockFormPanelContent };
+
+// Add one panel to the engine in the arrangement the layout mode
+// asks for: Overlap panels float at their saved/cascade geometry;
+// Stacked panels pile below one another; Docked / Desktop panels
+// form a two-column grid (right of the previous, below the one two
+// back). Used for the first build and whenever reconciliation finds
+// a visible panel the engine doesn't have yet.
+function addDockPanelInto(api: DockviewApi, panel: Panel, index: number, all: Panel[], mode: LayoutMode): void {
+  const prev = index > 0 ? all[index - 1] : undefined;
+  // Docked / Desktop: the facade's two-column rule (dockedPanelPosition)
+  // — panel 1 opens the second column; every later panel stacks
+  // below the panel two back, IN ITS OWN COLUMN. (Referencing the
+  // previous panel for odd indices past 1 split the previous cell
+  // sideways instead, squeezing the last panel into a sliver.)
+  const docked = mode !== "overlap" && mode !== "stacked" ? dockedPanelPosition(index) : null;
+  const dockedRef = docked ? all[docked.referenceIndex] : undefined;
+  const position =
+    mode === "overlap" || index === 0 || !prev
+      ? undefined
+      : mode === "stacked"
+        ? { direction: "below" as const, referencePanel: prev.id }
+        : docked && dockedRef
+          ? { direction: docked.direction, referencePanel: dockedRef.id }
+          : undefined;
+  const created = api.addPanel({
+    id: panel.id,
+    component: PANEL_ENGINE.contentComponent,
+    title: panel.title,
+    ...(position ? { position } : {}),
+  });
+  if (mode === "overlap") {
+    const g = overlapPanelGeometry(panel, index, DASHBOARD_BEHAVIOR.overlap);
+    api.addFloatingGroup(created, { x: g.x, y: g.y, width: g.w, height: g.h });
+  }
+}
+
+function buildDockLayoutInto(api: DockviewApi, panels: Panel[], mode: LayoutMode): void {
+  const visible = panels.filter((pn) => pn.visible);
+  visible.forEach((pn, i) => addDockPanelInto(api, pn, i, visible, mode));
+}
+
+// Add one FORM panel to the engine: placed by the same rules as a
+// dashboard panel (its index is its position in the combined panel
+// order the caller passes), floating at cascade geometry in
+// Overlap. Form panels and dashboard panels share the one engine
+// instance — tabs/groups are how multiple views sit together now.
+function addFormPanelInto(api: DockviewApi, fp: FormPanelDescriptor, index: number, combinedIds: string[], mode: LayoutMode): void {
+  const docked = mode !== "overlap" && mode !== "stacked" ? dockedPanelPosition(index) : null;
+  const refId = docked ? combinedIds[docked.referenceIndex] : index > 0 ? combinedIds[index - 1] : undefined;
+  const position =
+    mode === "overlap" || index === 0 || !refId
+      ? undefined
+      : mode === "stacked"
+        ? { direction: "below" as const, referencePanel: refId }
+        : docked
+          ? { direction: docked.direction, referencePanel: refId }
+          : undefined;
+  const created = api.addPanel({
+    id: fp.id,
+    component: PANEL_ENGINE.formContentComponent,
+    title: fp.title,
+    ...(position ? { position } : {}),
+  });
+  if (mode === "overlap") {
+    const step = (Math.max(0, index) % 8) * DASHBOARD_BEHAVIOR.overlap.cascadeStepPx;
+    api.addFloatingGroup(created, {
+      x: DASHBOARD_BEHAVIOR.overlap.originPx + step,
+      y: DASHBOARD_BEHAVIOR.overlap.originPx + step,
+      width: DASHBOARD_BEHAVIOR.overlap.defaultPanelWidthPx,
+      height: DASHBOARD_BEHAVIOR.overlap.defaultPanelHeightPx,
+    });
+  }
+}
+
+// Map a legacy workspace screen (the pre-0.8.0 shape, still used by
+// a few internal call sites while they migrate) to the form-panel
+// descriptor that replaces it. Identity comes from the screen's
+// content — the same rule migrateWorkspaceToFormPanels applies to
+// saved state.
+function descriptorForLegacyScreen(screen: WorkspaceScreen): FormPanelDescriptor {
+  if (screen.kind === "record" && screen.recordKind && screen.recordId != null) return formPanelForRecord(screen.recordKind, screen.recordId, screen.title);
+  if (screen.kind === "form" && screen.form) return formPanelForForm(screen.form.entity, screen.form.action, screen.title);
+  if (screen.kind === "settings") return formPanelForSettings(screen.title || "Settings");
+  if (screen.kind === "query")
+    return {
+      id: `form-query-${screen.key}`.slice(0, 80),
+      kind: "query",
+      title: screen.title,
+      ...(screen.query ? { query: { entity: screen.query.entity, text: screen.query.text, field: screen.query.field } } : {}),
+    };
+  if (screen.kind === "tree") return { id: "form-tree", kind: "tree", title: screen.title };
+  if (screen.kind === "panel" && screen.panelId) return { id: `form-panel-${screen.panelId}`, kind: "panel", title: screen.title, panelId: screen.panelId };
+  return { id: `form-screen-${screen.key}`.slice(0, 80), kind: "panel", title: screen.title };
+}
+
 // ------------------------------------------------------------------ app
 
 export function App() {
@@ -1014,12 +1291,10 @@ export function App() {
   // Whether the Screens workspace section is showing even with no window
   // open in it yet.
   const [, setWorkspaceShown] = useState(false);
-  const [dragId, setDragId] = useState<string | null>(null);
-  const [dropId, setDropId] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
 
   const saveLayout = useMutation({
-    mutationFn: async (args: { panels: Panel[]; density: "comfortable" | "compact"; panelCount: number; markCustomized: boolean; serviceBase?: string; colorScheme?: SchemeKey; background?: BackgroundMode; layoutMode?: LayoutMode; entityClickTarget?: EntityClickTarget; openViewsInPanels?: boolean; dataTreeOpen?: boolean; dataTreeState?: DataTreeState; maximizedPanelId?: string; activePanelId?: string; workspaceState?: WorkspaceState; entityGroups?: EntityGroups; layoutFilter?: string; entityFormUrls?: Record<string, { url: string; open: "panel" | "window"; printUrl?: string }>; relationships?: RelationshipMapping[]; ownershipConfig?: OwnershipConfig; savedViews?: SavedView[] }) =>
+    mutationFn: async (args: { panels: Panel[]; density: "comfortable" | "compact"; panelCount: number; markCustomized: boolean; serviceBase?: string; colorScheme?: SchemeKey; background?: BackgroundMode; layoutMode?: LayoutMode; entityClickTarget?: EntityClickTarget; openViewsInPanels?: boolean; dataTreeOpen?: boolean; dataTreeState?: DataTreeState; maximizedPanelId?: string; activePanelId?: string; workspaceState?: WorkspaceState; entityGroups?: EntityGroups; layoutFilter?: string; entityFormUrls?: Record<string, { url: string; open: "panel" | "window"; printUrl?: string }>; relationships?: RelationshipMapping[]; ownershipConfig?: OwnershipConfig; savedViews?: SavedView[]; dockviewLayout?: string }) =>
       await dashboardController.saveLayout(args),
     onError: (e) => setNotice(`Couldn't save the layout: ${e.message}`),
     onSettled: invalidate,
@@ -1082,6 +1357,9 @@ export function App() {
     toggleQuery: () => void;
     toggleAsk: () => void;
     closeAsk: () => void;
+    /** Escape with Ask closed: close the engine's active panel
+     * (the keyboard layer riding Dockview's active-panel state). */
+    closeActivePanel: () => void;
   } | null>(null);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -1090,7 +1368,14 @@ export function App() {
       const target = e.target as HTMLElement | null;
       const typing = !!target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable);
       if (e.key === "Escape") {
-        if (s.askOpen) s.closeAsk();
+        if (s.askOpen) {
+          s.closeAsk();
+          return;
+        }
+        // Not typing: Escape closes the active panel (Ask takes
+        // precedence above; while typing, Escape keeps its field
+        // meaning — the facade's escapeClosesPanel rule).
+        if (!typing) s.closeActivePanel();
         return;
       }
       if (typing) return;
@@ -1116,6 +1401,143 @@ export function App() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+
+  // Usability-round session state — declared BEFORE the loading
+  // returns below so the hook order never changes between the
+  // loading render and the loaded one: panel Back stacks, the Ask
+  // target flash, and the query builder's maximized flag.
+  const [panelBackStacks, setPanelBackStacks] = useState<PanelBackStacks>({});
+  const [askFlashId, setAskFlashId] = useState<string | null>(null);
+  const askFlashTimer = useRef<number | null>(null);
+  const [queryBuilderFull, setQueryBuilderFull] = useState(false);
+
+  // Dockview engine state — also declared before the loading returns
+  // (hook order): the framework API once ready, a guard that marks
+  // programmatic layout sync (so the engine's own events don't echo
+  // back as user actions), the debounce for persisting the engine's
+  // serialized arrangement, and a tick that re-runs reconciliation
+  // once the engine is ready.
+  const dockApiRef = useRef<DockviewApi | null>(null);
+  const dockSyncingRef = useRef(false);
+  const dockSaveTimer = useRef<number | null>(null);
+  const dockSigRef = useRef("");
+  const [dockReadyTick, setDockReadyTick] = useState(0);
+  // The engine's event handlers, refreshed on every full render (the
+  // listeners registered once in onDockReady call through this ref,
+  // so they always act on the latest panels / layout).
+  const dockHandlersRef = useRef<{
+    onActivePanel: (panelId: string) => void;
+    onRemovePanel: (panelId: string) => void;
+    onLayoutChange: () => void;
+    onMaximizedChange: (panelId: string | null) => void;
+  } | null>(null);
+
+  // Form panels (0.8.0) — also declared before the loading returns:
+  // the form windows' descriptors, hosted in the SAME Dockview
+  // engine as the dashboard panels. Initialized once from the saved
+  // v3 envelope, or migrated from the legacy workspace state the
+  // copy still holds (see the init effect below). The ref mirrors
+  // the state for the engine callbacks, which run outside renders.
+  const [formPanels, setFormPanels] = useState<FormPanelDescriptor[]>([]);
+  const formPanelsRef = useRef<FormPanelDescriptor[]>([]);
+  const formInitRef = useRef(false);
+  // The form-panel visit stack: opening a form panel records the
+  // panel that was active before it, and a form panel's Back
+  // focuses the previous panel — Back never leaves the desktop.
+  const [formNavStack, setFormNavStack] = useState<string[]>([]);
+
+  // One-time initialization + migration: the v3 envelope's
+  // formPanels win; with none saved, any legacy workspace state
+  // migrates into form panels (migrateWorkspaceToFormPanels) and
+  // the migration is persisted — the form panels land in the v3
+  // envelope and the legacy workspace state is cleared, so it runs
+  // exactly once and old copies never wedge.
+  useEffect(() => {
+    const d = dash.data;
+    if (!d || formInitRef.current) return;
+    formInitRef.current = true;
+    const parsed = parseDockviewLayout(d.dockviewLayout);
+    let initial = parsed.envelope.formPanels;
+    let fromWorkspace: FormPanelDescriptor[] = [];
+    if (initial.length === 0) {
+      fromWorkspace = migrateWorkspaceToFormPanels(d.workspaceState as unknown as Parameters<typeof migrateWorkspaceToFormPanels>[0]);
+      initial = fromWorkspace;
+    }
+    initial = dedupeFormPanels(initial);
+    formPanelsRef.current = initial;
+    if (initial.length > 0) setFormPanels(initial);
+    if (fromWorkspace.length > 0) {
+      saveLayout.mutate({
+        panels: d.panels,
+        density: d.density,
+        panelCount: d.panelCount,
+        markCustomized: false,
+        dockviewLayout: JSON.stringify(serializeDockviewLayout(null, "", initial)),
+        workspaceState: { windows: [], maximizedWindowId: "" },
+      });
+    }
+    // saveLayout is a stable mutation object; the guard makes this
+    // run once per load.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dash.data]);
+
+  // Reconciliation: the saved lists are the source of truth for
+  // WHICH panels exist — the dashboard panel list (content +
+  // visibility) and the form-panel list (0.8.0) — and the engine
+  // owns their arrangement. When the visible set, the form set, or
+  // the layout mode changes, the engine is brought back in line —
+  // missing panels are added, closed panels are removed, and a mode
+  // switch rebuilds the arrangement for the new mode. Runs under
+  // the syncing guard so the engine's own events don't echo back
+  // as user actions.
+  useEffect(() => {
+    const api = dockApiRef.current;
+    const d = dash.data;
+    if (!api || !d) return;
+    const mode = layoutModeOf(d.layoutMode);
+    const visible = d.panels.filter((pn) => pn.visible);
+    const forms = formPanels;
+    const combinedIds = [...visible.map((pn) => pn.id), ...forms.map((f) => f.id)];
+    const sig = `${mode}|${combinedIds.join(",")}`;
+    if (dockSigRef.current === sig) return;
+    const prevMode = dockSigRef.current.split("|")[0];
+    dockSigRef.current = sig;
+    dockSyncingRef.current = true;
+    try {
+      if (prevMode !== "" && prevMode !== mode) {
+        api.clear();
+        buildDockLayoutInto(api, d.panels, mode);
+        forms.forEach((fp, i) => addFormPanelInto(api, fp, visible.length + i, combinedIds, mode));
+      } else {
+        for (const p of [...api.panels]) {
+          if (!combinedIds.includes(p.id)) {
+            try {
+              api.removePanel(p);
+            } catch {
+              // already gone — reconciliation is best-effort per panel
+            }
+          }
+        }
+        visible.forEach((pn, i) => {
+          if (!api.getPanel(pn.id)) addDockPanelInto(api, pn, i, visible, mode);
+        });
+        forms.forEach((fp, i) => {
+          if (!api.getPanel(fp.id)) addFormPanelInto(api, fp, visible.length + i, combinedIds, mode);
+        });
+        if (mode === "overlap") {
+          visible.forEach((pn, i) => {
+            const p = api.getPanel(pn.id);
+            if (p && p.api.location.type !== "floating") {
+              const g = overlapPanelGeometry(pn, i, DASHBOARD_BEHAVIOR.overlap);
+              api.addFloatingGroup(p, { x: g.x, y: g.y, width: g.w, height: g.h });
+            }
+          });
+        }
+      }
+    } finally {
+      dockSyncingRef.current = false;
+    }
+  }, [dash.data, dockReadyTick, formPanels]);
 
   if (dash.isPending) {
     return (
@@ -1162,7 +1584,6 @@ export function App() {
     saveLayout.mutate({ panels, density: data.density, panelCount: data.panelCount, markCustomized: false, maximizedPanelId: id ?? "" });
   };
   const editingPanel = editPanelId ? panels.find((pn) => pn.id === editPanelId) ?? null : null;
-  const maximizedPanel = maximizedId ? panels.find((pn) => pn.id === maximizedId) ?? null : null;
   const scheme = COLOR_SCHEMES.find((s) => s.key === data.colorScheme) ?? COLOR_SCHEMES[0]!;
 
   // Login copies gate the dashboard behind the copy's sign-in; demo
@@ -1241,139 +1662,122 @@ export function App() {
   const persistTreeState = (state: DataTreeState) =>
     saveLayout.mutate({ panels, density: data.density, panelCount: data.panelCount, markCustomized: false, dataTreeState: state });
 
-  // ---------------------------------------------------------- workspace
-  // The MDI workspace: multiple windows, each its own layout of screens
-  // (MVC controller views rendered live in the page — never iframes).
-  // Windows get the same management as panels: open/closed, movable
-  // (array order), minimizable, maximizable, a summary presentation —
-  // and all of it is saved with the layout.
-  const ws = data.workspaceState;
-  const persistWorkspace = (next: WorkspaceState) =>
-    saveLayout.mutate({ panels, density: data.density, panelCount: data.panelCount, markCustomized: false, workspaceState: next });
-  const updateWindow = (id: string, fn: (w: WorkspaceWindowState) => WorkspaceWindowState) =>
-    persistWorkspace({ ...ws, windows: ws.windows.map((w) => (w.id === id ? fn(w) : w)) });
-  const maxZ = () => ws.windows.reduce((m, w) => Math.max(m, w.z ?? 1), 0);
-  const makeWindow = (): WorkspaceWindowState => {
-    const n = ws.windows.length;
-    const cascade = (n % 6) * 36;
-    return {
-      id: `w-${Date.now().toString(36)}-${n + 1}`,
-      // A window starts out titled after the layout it was opened from;
-      // its first screen retitles it (see openScreenIn), and that title is
-      // what its taskbar chip, header, and Settings row all show.
-      title: data.activeTemplateName.slice(0, 60) || `Window ${n + 1}`,
-      open: true,
-      minimized: false,
-      summary: false,
-      screens: [],
-      activeKey: "",
-      history: [],
-      arrangement: "tabbed",
-      zoom: 1,
-      // Overlap geometry: cascade each new window so stacked windows
-      // are visibly offset, and put the new window on top.
-      x: 20 + cascade,
-      y: 20 + cascade,
-      width: 640,
-      height: 520,
-      z: maxZ() + 1,
-    };
-  };
-  const addWindow = () => {
-    const w = makeWindow();
-    persistWorkspace({ ...ws, windows: [...ws.windows, w] });
-    return w;
-  };
+  // ------------------------------------------------------- form panels
+  // Forms are Dockview panels (0.8.0): the MDI workspace-window
+  // layer is retired. A record, a declared form, Settings-as-a-
+  // panel, or a Query view opens as ONE form panel in the same
+  // Dockview engine as the dashboard panels — one title bar (the
+  // engine's tab), the framework's header controls, maximize /
+  // restore and close from the engine, and persistence in the v3
+  // layout envelope (the formPanels list, saved with the engine's
+  // arrangement by saveDockArrangement). Panel identity is the
+  // facade's deterministic id, so every open path — tree, list,
+  // breadcrumb, Ask, the open-forms list — focuses the existing
+  // panel instead of duplicating it.
   const recordTitle = (kind: RecordKind, id: number): string => {
     if (kind === "master") return data.masterRecords.find((m) => m.id === id)?.name ?? "Master record";
     if (kind === "linked") return data.masterRecords.flatMap((m) => m.linked).find((l) => l.id === id)?.label ?? "Linked record";
     if (kind === "transaction") return data.transactions.find((t) => t.id === id)?.label ?? "Transaction";
     return data.activity.find((a) => a.id === id)?.text ?? "Activity entry";
   };
-  const makeRecordScreen = (kind: RecordKind, id: number): WorkspaceScreen => ({
-    key: `record-${kind}-${id}`,
-    kind: "record",
-    recordKind: kind,
-    recordId: id,
-    title: recordTitle(kind, id),
-  });
-  const openScreenIn = (windowId: string, screen: WorkspaceScreen) =>
-    updateWindow(windowId, (w) => {
-      const prev = w.screens.find((s) => s.key === w.activeKey);
-      return {
-        ...w,
-        open: true,
-        minimized: false,
-        // The first screen opened into a window gives the layout its title.
-        title: w.screens.length === 0 ? screen.title.slice(0, 60) : w.title,
-        screens: w.screens.some((s) => s.key === screen.key) ? w.screens : [...w.screens, screen].slice(-12),
-        history: prev && prev.key !== screen.key ? [...(w.history ?? []), prev].slice(-25) : (w.history ?? []),
-        activeKey: screen.key,
-      };
-    });
-  const closeScreenIn = (windowId: string, key: string) =>
-    updateWindow(windowId, (w) => {
-      const screens = w.screens.filter((s) => s.key !== key);
-      return {
-        ...w,
-        screens,
-        history: (w.history ?? []).filter((s) => s.key !== key),
-        activeKey: w.activeKey === key ? (screens[screens.length - 1]?.key ?? "") : w.activeKey,
-      };
-    });
-  // The existing MVC flow inside a panel/window: navigating from the
-  // current view to another view REPLACES the current view (the
-  // current view closes) instead of stacking a new tab — the same
-  // view the host app's menu navigation produces in the browser
-  // window. The closed view is kept on the window's history stack.
-  const navigateScreenIn = (windowId: string, fromKey: string, screen: WorkspaceScreen) =>
-    updateWindow(windowId, (w) => {
-      const from = w.screens.find((s) => s.key === fromKey);
-      const rest = w.screens.filter((s) => s.key !== fromKey);
-      const screens = rest.some((s) => s.key === screen.key) ? rest : [...rest, screen].slice(-12);
-      return {
-        ...w,
-        open: true,
-        minimized: false,
-        screens,
-        history: from && from.key !== screen.key ? [...(w.history ?? []), from].slice(-25) : (w.history ?? []),
-        activeKey: screen.key,
-      };
-    });
-  // Back navigates WITHIN the same panel: pop the most recent closed
-  // view off this window's history and reopen it here; with no history
-  // left, return to the window's first (home) view. Back never closes
-  // or leaves the panel.
-  const goBackIn = (windowId: string) =>
-    updateWindow(windowId, (w) => {
-      const stack = [...(w.history ?? [])];
-      while (stack.length > 0) {
-        const prev = stack.pop()!;
-        if (prev.key === w.activeKey) continue;
-        const screens = w.screens.some((s) => s.key === prev.key) ? w.screens : [...w.screens, prev].slice(-12);
-        return { ...w, screens, history: stack, activeKey: prev.key };
+  const persistFormPanels = (next: FormPanelDescriptor[]) => {
+    const clean = dedupeFormPanels(next);
+    formPanelsRef.current = clean;
+    setFormPanels(clean);
+    // The descriptors persist in the v3 envelope, alongside the
+    // engine arrangement (saveDockArrangement includes them).
+    saveDockArrangement();
+  };
+  const focusFormPanel = (panelId: string) => {
+    const api = dockApiRef.current;
+    const p = api?.getPanel(panelId);
+    if (p) p.api.setActive();
+    else if (formPanelsRef.current.some((f) => f.id === panelId)) {
+      // Not in the engine yet (just added): reconciliation adds it;
+      // activate it once it lands.
+      requestAnimationFrame(() => dockApiRef.current?.getPanel(panelId)?.api.setActive());
+    }
+  };
+  const openFormPanel = (desc: FormPanelDescriptor): "added" | "focused" => {
+    const decision = formPanelAction(
+      [...panels.filter((pn) => pn.visible).map((pn) => pn.id), ...formPanelsRef.current.map((f) => f.id)],
+      desc,
+    );
+    if (decision.action === "focus") {
+      // Already open: focus + refresh the existing panel — never a
+      // duplicate, from any path.
+      focusFormPanel(desc.id);
+      invalidate();
+      return "focused";
+    }
+    const activeNow = dockApiRef.current?.activePanel?.id ?? data.activePanelId;
+    if (activeNow && activeNow !== desc.id) setFormNavStack((s) => [...s.filter((x) => x !== activeNow), activeNow].slice(-25));
+    persistFormPanels([...formPanelsRef.current, desc]);
+    requestAnimationFrame(() => focusFormPanel(desc.id));
+    return "added";
+  };
+  const closeFormPanel = (panelId: string) => {
+    const fp = formPanelsRef.current.find((f) => f.id === panelId);
+    if (fp) pushActivity(`Closed panel “${fp.title}”`);
+    // Closing a master record's panel cascades: panels opened from
+    // its linked records close with it.
+    let closing = [panelId];
+    if (fp?.kind === "record" && fp.recordKind === "master" && fp.recordId != null) {
+      const linkedIds = new Set((data.masterRecords.find((m) => m.id === fp.recordId)?.linked ?? []).map((l) => l.id));
+      closing = [
+        ...closing,
+        ...formPanelsRef.current
+          .filter((f) => f.kind === "record" && f.recordKind === "linked" && f.recordId != null && linkedIds.has(f.recordId))
+          .map((f) => f.id),
+      ];
+    }
+    const api = dockApiRef.current;
+    for (const id of closing) {
+      const p = api?.getPanel(id);
+      if (p) {
+        try {
+          p.api.close();
+        } catch {
+          // already closing — the state update below is authoritative
+        }
       }
-      return { ...w, history: stack, activeKey: w.screens[0]?.key ?? w.activeKey };
-    });
-  const moveWindow = (id: string, dir: -1 | 1) => {
-    const idx = ws.windows.findIndex((w) => w.id === id);
-    const swap = idx + dir;
-    if (idx < 0 || swap < 0 || swap >= ws.windows.length) return;
-    const next = [...ws.windows];
-    const [moved] = next.splice(idx, 1);
-    if (moved) next.splice(swap, 0, moved);
-    persistWorkspace({ ...ws, windows: next });
+    }
+    persistFormPanels(formPanelsRef.current.filter((f) => !closing.includes(f.id)));
+    setFormNavStack((s) => s.filter((x) => !closing.includes(x)));
   };
-  const dockWindow = (draggedId: string, targetId: string) => {
-    if (draggedId === targetId) return;
-    const from = ws.windows.findIndex((w) => w.id === draggedId);
-    const to = ws.windows.findIndex((w) => w.id === targetId);
-    if (from < 0 || to < 0) return;
-    const next = [...ws.windows];
-    const [moved] = next.splice(from, 1);
-    if (moved) next.splice(to, 0, moved);
-    persistWorkspace({ ...ws, windows: next });
+  const closeAllFormPanels = () => {
+    for (const f of [...formPanelsRef.current]) {
+      try {
+        dockApiRef.current?.getPanel(f.id)?.api.close();
+      } catch {
+        // best-effort per panel; the state update is authoritative
+      }
+    }
+    persistFormPanels([]);
+    setFormNavStack([]);
   };
+  // Back for a form panel: focus the most recent panel visited
+  // before it that is still open — Back never leaves the desktop.
+  const goBackFormPanel = (panelId: string) => {
+    const openIds = new Set([...panels.filter((pn) => pn.visible).map((pn) => pn.id), ...formPanelsRef.current.map((f) => f.id)]);
+    const stack = [...formNavStack];
+    while (stack.length > 0) {
+      const prev = stack.pop()!;
+      if (prev === panelId || !openIds.has(prev)) continue;
+      setFormNavStack(stack);
+      focusFormPanel(prev);
+      const t = panels.find((pn) => pn.id === prev)?.title ?? formPanelsRef.current.find((f) => f.id === prev)?.title;
+      if (t) pushActivity(`Went back to panel “${t}”`);
+      return;
+    }
+  };
+  // Cascade the form panels' floating groups (Overlap): the same
+  // facade routine the dashboard panels use — staggered positions,
+  // restored sizes untouched.
+  const cascadeFormPanels = () => {
+    cascadePanels();
+  };
+
   // The one Settings menu, rendered two ways from the same props: as
   // the Settings sheet, or embedded — Settings as its own separate
   // panel (a screen in a workspace window). `closeSettings` closes
@@ -1381,6 +1785,7 @@ export function App() {
   const renderSettings = (embedded: boolean, closeSettings: () => void) => (
     <SettingsSheet
       data={data}
+      formWindows={formPanels.map((f) => ({ id: f.id, title: f.title, detail: f.kind === "record" && f.recordKind ? `${f.recordKind} record${f.recordId != null ? ` #${f.recordId}` : ""}` : f.kind }))}
       embedded={embedded}
       onOpenAsPanel={embedded ? undefined : () => openSettingsPanel()}
       onClose={closeSettings}
@@ -1397,22 +1802,19 @@ export function App() {
       onServiceBase={(base) => saveLayout.mutate({ panels, density: data.density, panelCount: data.panelCount, markCustomized: false, serviceBase: base })}
       onReset={() => resetLayout.mutate()}
       onWindowToggle={(id, open) => {
-        // Opening a window from Settings shows it as a panel: the
-        // window reopens on the layout (on the overlap desktop in
-        // Overlap mode), comes to the front, Settings closes, and
-        // the view scrolls to it — it never just flips a flag
-        // behind the sheet.
-        persistWorkspace({
-          ...ws,
-          windows: ws.windows.map((w) => (w.id === id ? { ...w, open, minimized: open ? false : w.minimized, z: open ? maxZ() + 1 : w.z } : w)),
-        });
+        // Form panels from Settings: "Switch to" focuses the panel
+        // in the engine (Settings closes, the desktop scrolls to
+        // it); Close removes the panel — it never just flips a
+        // flag behind the sheet.
         if (open) {
+          focusFormPanel(id);
           closeSettings();
-          setWorkspaceShown(true);
-          requestAnimationFrame(() => document.getElementById(`window-${id}`)?.scrollIntoView({ behavior: "smooth", block: "center" }));
+          requestAnimationFrame(() => document.getElementById("desktop")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+        } else {
+          closeFormPanel(id);
         }
       }}
-      onCloseAllWindows={() => persistWorkspace({ ...ws, windows: ws.windows.map((w) => ({ ...w, open: false })) })}
+      onCloseAllWindows={() => closeAllFormPanels()}
       onEntityGroups={(groups) => saveLayout.mutate({ panels, density: data.density, panelCount: data.panelCount, markCustomized: false, entityGroups: groups })}
       onEntityFormUrls={(urls) => saveLayout.mutate({ panels, density: data.density, panelCount: data.panelCount, markCustomized: false, entityFormUrls: urls })}
       onRelationships={(relationships) => saveLayout.mutate({ panels, density: data.density, panelCount: data.panelCount, markCustomized: false, relationships })}
@@ -1435,336 +1837,85 @@ export function App() {
       }}
       onAddPanelOfType={(type) => persist([...panels, makePanel(type)])}
       onNewWindow={() => {
-        addWindow();
-        setWorkspaceShown(true);
+        // No empty windows: the Settings "new window" entry opens
+        // the Example form as a form panel — a window always holds
+        // a view from the moment it exists.
         closeSettings();
-        requestAnimationFrame(() => document.getElementById("desktop")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+        openExampleForm();
       }}
-      onCascadeWindows={() => workspaceActions.cascadeWindows()}
-      onTileWindows={() => workspaceActions.tileWindows()}
+      onCascadeWindows={() => cascadeFormPanels()}
+      onTileWindows={() => cascadeFormPanels()}
       onApplyRoleTemplate={(role) => applyRoleTemplate.mutate({ role })}
       onImportProfile={(profile) => importProfile.mutate({ profile })}
     />
   );
 
-  const workspaceActions: WorkspaceActions = {
-    openScreen: openScreenIn,
-    closeScreen: closeScreenIn,
-    navigateScreen: navigateScreenIn,
-    goBack: goBackIn,
-    makeRecordScreen,
-    renderSettingsPanel: (onClosePanel) => renderSettings(true, onClosePanel),
-    saveSavedViews: (views) => saveLayout.mutate({ panels, density: data.density, panelCount: data.panelCount, markCustomized: false, savedViews: views }),
-    promoteSavedView: (view) => {
-      // Promotion: the saved view becomes a permanent panel — a
-      // query panel carrying the view's spec (plus its related
-      // entity and the view's name). The view itself stays in the
-      // configuration data; the panel is a copy that lives in the
-      // layout. Promoting the same view again reopens its panel.
-      const existing = panels.find((pn) => pn.type === "query" && pn.querySpec?.savedView === view.name);
-      if (existing) {
-        const topZ = Math.max(1, ...panels.map((p) => p.z));
-        persist(panels.map((p) => (p.id === existing.id ? { ...p, visible: true, z: topZ + 1 } : p)), false);
-        return;
-      }
-      let base = panels;
-      if (base.length >= 12) {
-        const oldestQuery = base.find((p) => p.type === "query" && !p.querySpec?.savedView);
-        if (!oldestQuery) return;
-        base = base.filter((p) => p.id !== oldestQuery.id);
-      }
-      const panel: Panel = {
-        ...makePanel("query"),
-        title: view.name.slice(0, 80),
-        querySpec: { entity: view.entity, text: view.text, field: view.field, createdDaysAgo: view.createdDaysAgo, view: "list", group: "", sqlView: view.sqlView, related: view.related, savedView: view.name, conditions: (view.conditions ?? []).map((c) => ({ ...c })) },
-      };
-      persist([...base, panel], false);
-    },
-    openRelatedPanel: (kind) => openRelatedPanel(kind),
-    openAsPanel: (kind) => openEntityAsPanel(kind),
-    openRecordWindow: (kind, id) => {
-      // "Open views in panels" off: the record opens full-page, like
-      // a browser window, and the panel layout stays as it was.
-      if (!data.openViewsInPanels) {
-        openRecordPage(kind, id);
-        return;
-      }
-      // A separate window of its own for the record — the same window
-      // a data-tree click opens: if that record's window already
-      // exists it comes to the front, otherwise a new window is
-      // created for it (cascaded on the overlap desktop; a new
-      // workspace window in docked / stacked, where it docks and
-      // stacks like any other window).
-      const screen = makeRecordScreen(kind, id);
-      const host = ws.windows.find((w) => w.screens.some((s) => s.key === screen.key));
-      if (host) {
-        persistWorkspace({
-          ...ws,
-          windows: ws.windows.map((w) => (w.id === host.id ? { ...w, open: true, minimized: false, activeKey: screen.key, z: maxZ() + 1 } : w)),
-        });
-        return;
-      }
-      const w = makeWindow();
-      const step = (ws.windows.length % 5) * 34;
-      persistWorkspace({
-        ...ws,
-        windows: [
-          ...ws.windows,
-          {
-            ...w,
-            title: screen.title.slice(0, 60),
-            screens: [screen],
-            activeKey: screen.key,
-            x: 24 + step,
-            y: 24 + step,
-          },
-        ],
-      });
-    },
-    updateWindow,
-    closeWindow: (id) => {
-      // Closing a master record's panel cascades: panels opened from
-      // its linked records close with it, so no orphaned linked
-      // panels are left behind on the desktop.
-      const win = ws.windows.find((w) => w.id === id);
-      const masterIds = new Set(
-        (win?.screens ?? [])
-          .filter((s) => s.kind === "record" && s.recordKind === "master" && s.recordId != null)
-          .map((s) => s.recordId as number),
-      );
-      const linkedIds = new Set(data.masterRecords.filter((m) => masterIds.has(m.id)).flatMap((m) => m.linked.map((l) => l.id)));
-      if (win) {
-        const cascaded = ws.windows.filter(
-          (w) => w.id !== id && w.open && linkedIds.size > 0 && w.screens.some((s) => s.kind === "record" && s.recordKind === "linked" && s.recordId != null && linkedIds.has(s.recordId)),
-        ).length;
-        pushActivity(`Closed window “${win.title}”${cascaded > 0 ? ` — and ${cascaded} linked record panel${cascaded === 1 ? "" : "s"} with it` : ""}`);
-      }
-      persistWorkspace({
-        ...ws,
-        maximizedWindowId: ws.maximizedWindowId === id ? "" : ws.maximizedWindowId,
-        windows: ws.windows.map((w) => {
-          if (w.id === id) return { ...w, open: false };
-          if (linkedIds.size > 0 && w.screens.some((s) => s.kind === "record" && s.recordKind === "linked" && s.recordId != null && linkedIds.has(s.recordId))) {
-            return { ...w, open: false };
-          }
-          return w;
-        }),
-      });
-    },
-    toggleMaximizeWindow: (id) => {
-      const target = ws.windows.find((w) => w.id === id);
-      if (target) pushActivity(ws.maximizedWindowId === id ? `Restored window “${target.title}”` : `Maximized window “${target.title}”`);
-      persistWorkspace({
-        ...ws,
-        maximizedWindowId: ws.maximizedWindowId === id ? "" : id,
-        // Maximizing also brings the window to the front of the stack.
-        windows: ws.windows.map((w) => (w.id === id ? { ...w, minimized: false, z: maxZ() + 1 } : w)),
-      });
-    },
-    moveWindow,
-    dockWindow,
-    toggleSummary: (id) => updateWindow(id, (w) => ({ ...w, summary: !w.summary })),
-    toggleMinimize: (id) => {
-      const target = ws.windows.find((x) => x.id === id);
-      const nextMinimized = !(target?.minimized ?? false);
-      persistWorkspace({
-        ...ws,
-        // Minimizing the maximized window also un-maximizes it.
-        maximizedWindowId: ws.maximizedWindowId === id && nextMinimized ? "" : ws.maximizedWindowId,
-        windows: ws.windows.map((x) => (x.id === id ? { ...x, minimized: nextMinimized } : x)),
-      });
-    },
-    toggleTask: (panelId, idx) =>
-      replacePanel(panelId, (pn) => ({ ...pn, items: pn.items.map((it, i) => (i === idx ? { ...it, done: !it.done } : it)) }), false),
-    setPanel: (panel) => replacePanel(panel.id, () => panel, false),
-    persistTreeState,
-    clickTargetForm: clickTarget === "form",
-    bringToFront: (id) => {
-      const target = ws.windows.find((w) => w.id === id);
-      if (!target) return;
-      const top = maxZ();
-      if ((target.z ?? 1) >= top) return;
-      persistWorkspace({ ...ws, windows: ws.windows.map((w) => (w.id === id ? { ...w, z: top + 1 } : w)) });
-    },
-    setWindowGeometry: (id, geom) =>
-      persistWorkspace({
-        ...ws,
-        windows: ws.windows.map((w) =>
-          w.id === id
-            ? {
-                ...w,
-                x: geom.x !== undefined ? Math.round(Math.max(0, Math.min(2400, geom.x))) : (w.x ?? 24),
-                y: geom.y !== undefined ? Math.round(Math.max(0, Math.min(2400, geom.y))) : (w.y ?? 24),
-                width: geom.width !== undefined ? Math.round(Math.max(300, Math.min(1600, geom.width))) : (w.width ?? 640),
-                height: geom.height !== undefined ? Math.round(Math.max(240, Math.min(1400, geom.height))) : (w.height ?? 520),
-              }
-            : w,
-        ),
-      }),
-    cascadeWindows: () =>
-      persistWorkspace({
-        ...ws,
-        windows: ws.windows.map((w, i) => ({ ...w, x: 20 + (i % 6) * 36, y: 20 + (i % 6) * 36, width: w.width ?? 640, height: w.height ?? 520, z: i + 1 })),
-      }),
-    tileWindows: () =>
-      persistWorkspace({
-        ...ws,
-        windows: ws.windows.map((w, i) => ({ ...w, x: 16 + (i % 2) * 500, y: 16 + Math.floor(i / 2) * 280, width: 480, height: 260, z: i + 1 })),
-      }),
+  // Saved views (configuration data): persist the views list, and
+  // promote one view to a permanent panel on the dashboard — the
+  // Query view's callbacks, now plain App functions (they were
+  // workspace-window actions while forms lived in windows).
+  const saveSavedViewsList = (views: SavedView[]) =>
+    saveLayout.mutate({ panels, density: data.density, panelCount: data.panelCount, markCustomized: false, savedViews: views });
+  const promoteSavedViewToPanel = (view: SavedView) => {
+    const existing = panels.find((pn) => pn.type === "query" && pn.querySpec?.savedView === view.name);
+    if (existing) {
+      const topZ = Math.max(1, ...panels.map((x) => x.z));
+      persist(panels.map((x) => (x.id === existing.id ? { ...x, visible: true, z: topZ + 1 } : x)), false);
+      return;
+    }
+    let base = panels;
+    if (base.length >= 12) {
+      const oldestQuery = base.find((x) => x.type === "query" && !x.querySpec?.savedView);
+      if (!oldestQuery) return;
+      base = base.filter((x) => x.id !== oldestQuery.id);
+    }
+    const panel: Panel = {
+      ...makePanel("query"),
+      title: view.name.slice(0, 80),
+      querySpec: { entity: view.entity, text: view.text, field: view.field, createdDaysAgo: view.createdDaysAgo, view: "list", group: "", sqlView: view.sqlView, related: view.related, savedView: view.name, conditions: (view.conditions ?? []).map((c) => ({ ...c })) },
+    };
+    persist([...base, panel], false);
   };
-  const queryPanelOpen = panels.some((pn) => pn.type === "query" && pn.visible);
-  const openWindows = ws.windows.filter((w) => w.open);
-  const maximizedWindow = ws.maximizedWindowId ? openWindows.find((w) => w.id === ws.maximizedWindowId) ?? null : null;
 
-  // ---- Overlap layout: panels and windows float on the desktop at
-  // their saved geometry, beside the Data Tree dock (which never
-  // moves). The behavior rules (cascade origin/step, restore returns
-  // to the saved geometry) come from the library's internal config —
+  const queryPanelOpen = panels.some((pn) => pn.type === "query" && pn.visible);
+
+  // ---- Overlap layout: every panel — dashboard panels and form
+  // panels alike — floats in the Dockview engine at cascade
+  // geometry, beside the Data Tree dock (which never moves). The
+  // behavior rules (cascade origin/step, restore returns to the
+  // saved geometry) come from the library's internal config —
   // DASHBOARD_BEHAVIOR — not from Settings.
   const activeLayoutMode = layoutModeOf(data.layoutMode);
   const isOverlap = activeLayoutMode === "overlap";
-  const overlapGeomOf = (panel: Panel, index: number): { x: number; y: number; w: number; h: number } => {
-    const b = DASHBOARD_BEHAVIOR.overlap;
-    const unplaced = panel.posX === b.originPx && panel.posY === b.originPx && panel.z === 1;
-    if (!unplaced) return { x: panel.posX, y: panel.posY, w: panel.winWidth, h: panel.winHeight };
-    const step = (index % 8) * b.cascadeStepPx;
-    return { x: b.originPx + step, y: b.originPx + step, w: panel.winWidth || b.defaultPanelWidthPx, h: panel.winHeight || b.defaultPanelHeightPx };
-  };
-  const panelTopZ = () => Math.max(1, ...panels.map((pn) => pn.z), ...ws.windows.map((w) => w.z ?? 1));
-  const bringPanelToFront = (panel: Panel) => {
-    const top = panelTopZ();
-    if (panel.z < top) replacePanel(panel.id, (pn) => ({ ...pn, z: top + 1 }), false);
-  };
+  const overlapGeomOf = (panel: Panel, index: number): { x: number; y: number; w: number; h: number } =>
+    overlapPanelGeometry(panel, index, DASHBOARD_BEHAVIOR.overlap);
   const overlapHeight =
     Math.max(
-      560,
+      640,
       ...shownPanels.map((pn, i) => { const g = overlapGeomOf(pn, i); return g.y + g.h; }),
-      ...openWindows.filter((w) => !w.minimized).map((w) => (w.y ?? 24) + (w.height ?? 520)),
+      // Form panels float in the same engine: allow room for their
+      // cascade below the dashboard panels' slots.
+      formPanels.length > 0 ? 640 + formPanels.length * DASHBOARD_BEHAVIOR.overlap.cascadeStepPx : 0,
     ) + 32;
 
-  const renderPanelCard = (panel: Panel, index: number) => (
-              <PanelCard
-                key={panel.id}
-                panel={panel}
-                data={data}
-                customizing={customizing}
-                isDropTarget={dropId === panel.id && dragId !== panel.id}
-                onOpenRecord={openRecord}
-                onClose={() => {
-                  pushActivity(`Closed panel “${panel.title}”`, {
-                    label: `closing panel “${panel.title}”`,
-                    run: () => replacePanel(panel.id, (pn) => ({ ...pn, visible: true })),
-                  });
-                  replacePanel(panel.id, (pn) => ({ ...pn, visible: false }));
-                }}
-                onMaximize={() => setMaximizedId(panel.id)}
-                onEdit={() => setEditPanelId(panel.id)}
-                onMove={(dir) => movePanel(panel.id, dir)}
-                onToggleWidth={() => replacePanel(panel.id, (pn) => ({ ...pn, span: pn.span === 2 ? 1 : 2 }))}
-                onToggleHeight={() => replacePanel(panel.id, (pn) => ({ ...pn, height: pn.height === "tall" ? "normal" : "tall" }))}
-                onDuplicate={() => {
-                  const idx = panels.findIndex((pn) => pn.id === panel.id);
-                  const copy: Panel = { ...panel, id: uid(), title: `${panel.title} copy` };
-                  const next = [...panels];
-                  next.splice(idx + 1, 0, copy);
-                  persist(next);
-                }}
-                onDelete={() => {
-                  const before = panels;
-                  pushActivity(`Deleted panel “${panel.title}”`, { label: `deleting panel “${panel.title}”`, run: () => persist(before) });
-                  persist(panels.filter((pn) => pn.id !== panel.id));
-                }}
-                onToggleTask={(itemIdx) =>
-                  replacePanel(
-                    panel.id,
-                    (pn) => ({ ...pn, items: pn.items.map((it, i) => (i === itemIdx ? { ...it, done: !it.done } : it)) }),
-                    false,
-                  )
-                }
-                onPanelChange={(pn) => {
-                  if (pn.mode !== panel.mode) pushActivity(`Panel “${panel.title}” switched to ${panelModeLabel(pn)} mode`);
-                  replacePanel(pn.id, () => pn, false);
-                }}
-                onOpenRelatedPanel={(kind) => openRelatedPanel(kind)}
-                onOpenAsPanel={(kind) => openEntityAsPanel(kind)}
-                onEditQuery={
-                  panel.type === "query" || panel.type === "chart" || panel.type === "pie" ? () => setQueryEditPanelId(panel.id) : undefined
-                }
-                active={data.activePanelId === panel.id}
-                onActivate={() => setActivePanel(panel.id)}
-                onRefresh={() => invalidate()}
-                onDragStart={() => setDragId(panel.id)}
-                onDragEnter={() => setDropId(panel.id)}
-                onDrop={(side) => {
-                  if (dragId) dockPanel(dragId, panel.id, side);
-                  setDragId(null);
-                  setDropId(null);
-                }}
-                onDragEnd={() => {
-                  setDragId(null);
-                  setDropId(null);
-                }}
-                overlap={isOverlap}
-                overlapGeom={overlapGeomOf(panel, index)}
-                onGeometryChange={(patch) => replacePanel(panel.id, (pn) => ({ ...pn, ...patch }), false)}
-                onBringToFront={() => bringPanelToFront(panel)}
-              />
-  );
-
   // Opening a record — the one path every click takes (data tree,
-  // panels, Lookup, Query, Ask). In Docked / Stacked it opens the
-  // record's page as before. In Overlap the dashboard is an MDI
-  // desktop, so the click opens the record's form as a NEW window
-  // panel on the desktop instead of navigating away from it: if that
-  // record's window is already on the desktop it comes to the front,
-  // otherwise a new overlapping window is created for it, offset to
-  // the right of the treeview preview panel so both stay usable. The
-  // window's record view honors the same entity-click setting (layout
-  // for the form, or straight to the form).
-  const openRecordOnDesktop = (kind: RecordKind, id: number) => {
-    const screen = makeRecordScreen(kind, id);
-    const host = ws.windows.find((w) => w.screens.some((s) => s.key === screen.key));
-    if (host) {
-      persistWorkspace({
-        ...ws,
-        windows: ws.windows.map((w) =>
-          w.id === host.id ? { ...w, open: true, minimized: false, activeKey: screen.key, z: maxZ() + 1 } : w,
-        ),
-      });
-    } else {
-      const w = makeWindow();
-      const step = (ws.windows.length % 5) * 34;
-      persistWorkspace({
-        ...ws,
-        windows: [
-          ...ws.windows,
-          {
-            ...w,
-            title: screen.title.slice(0, 60),
-            screens: [screen],
-            activeKey: screen.key,
-            x: (data.dataTreeOpen ? 316 : 24) + step,
-            y: 24 + step,
-          },
-        ],
-      });
-    }
-    setWorkspaceShown(true);
-    requestAnimationFrame(() => document.getElementById("desktop")?.scrollIntoView({ behavior: "smooth", block: "start" }));
-  };
+  // panels, Lookup, Query, Ask, the hierarchy breadcrumb). The
+  // record opens as ONE form panel in the Dockview engine — just
+  // that record's form, one title bar, no sub-tabs and no nested
+  // window. If that record's panel is already open it is focused +
+  // refreshed, never duplicated. The Data Tree dock on the left
+  // stays open while the form loads. "Open views in panels" off:
+  // the view opens full-page instead, and its Close button returns
+  // to the dashboard.
   const openRecord = (kind: RecordKind, id: number) => {
     pushActivity(`Opened ${recordTitle(kind, id)}`);
-    // The record opens as ONE panel docked on the desktop on the
-    // right — just that record's panel, no sub-tabs inside it. The
-    // Data Tree dock on the left stays open while the form loads.
-    // "Open views in panels" off: the view opens full-page instead,
-    // and its Close button returns to the dashboard.
     if (!data.openViewsInPanels) {
       openRecordPage(kind, id);
       return;
     }
     setLastOpened.mutate(`${kind}-${id}`);
-    openRecordOnDesktop(kind, id);
+    openFormPanel(formPanelForRecord(kind, id, recordTitle(kind, id)));
+    requestAnimationFrame(() => document.getElementById("desktop")?.scrollIntoView({ behavior: "smooth", block: "start" }));
   };
 
   // The Query View is a panel of its own on the desktop — not a tab
@@ -1797,31 +1948,416 @@ export function App() {
     toggleQuery: () => toggleQueryPanel(),
     toggleAsk: () => setAskOpen((open) => !open),
     closeAsk: () => setAskOpen(false),
+    closeActivePanel: () => {
+      // Escape closes the engine's ACTIVE panel (facade rule:
+      // escapeClosesPanel — the caller has already established that
+      // Ask is closed and the user isn't typing).
+      const api = dockApiRef.current;
+      const activeId = api?.activePanel?.id ?? data.activePanelId;
+      if (!escapeClosesPanel({ typing: false, askOpen: false, activePanelId: activeId || null })) return;
+      const target = panels.find((pn) => pn.id === activeId);
+      const formTarget = formPanelsRef.current.find((f) => f.id === activeId);
+      if (target) pushActivity(`Closed panel “${target.title}”`);
+      if (api?.activePanel) api.activePanel.api.close();
+      else if (target) replacePanel(target.id, (pn) => ({ ...pn, visible: false }));
+      else if (formTarget) closeFormPanel(formTarget.id);
+    },
   };
 
-  // Settings as its own separate panel: the Settings screen opens in
-  // a window of its own on the desktop, where it stays open alongside
-  // the other panels instead of covering the page as a sheet. Opening
-  // it again brings its window forward.
-  const openSettingsPanel = () => {
-    const screen: WorkspaceScreen = { key: "settings", kind: "settings", title: "Settings" };
-    const host = ws.windows.find((w) => w.screens.some((s) => s.key === screen.key));
-    if (host) {
-      persistWorkspace({
-        ...ws,
-        windows: ws.windows.map((w) => (w.id === host.id ? { ...w, open: true, minimized: false, activeKey: screen.key, z: maxZ() + 1 } : w)),
+  // ------------------------------------------------ Dockview wiring
+  // The engine's handlers + the render bridge, refreshed with this
+  // render's state (the listeners and framework-rendered components
+  // call through the refs, so they always act on the latest layout).
+  const saveDockArrangement = () => {
+    const api = dockApiRef.current;
+    if (!api) return;
+    if (dockSaveTimer.current) window.clearTimeout(dockSaveTimer.current);
+    dockSaveTimer.current = window.setTimeout(() => {
+      // Serialize behind any in-flight layout save. This save
+      // carries a panels snapshot like every saveLayout call, and
+      // firing while a panel-changing save (a close, an open) is
+      // still in flight would write the older snapshot over it —
+      // the next reconcile then resurrects the just-closed panel
+      // from the stale list. Wait for the in-flight save to settle,
+      // then snapshot the freshest server-confirmed state from the
+      // query cache instead of this render's closure.
+      if (saveLayout.isPending) {
+        saveDockArrangement();
+        return;
+      }
+      const live = dockApiRef.current;
+      if (!live) return;
+      try {
+        const fresh = queryClient.getQueryData<DashboardData>(["dashboard"]);
+        const envelope = serializeDockviewLayout(live.toJSON(), live.activePanel?.id ?? "", formPanelsRef.current);
+        saveLayout.mutate({
+          panels: fresh?.panels ?? panels,
+          density: fresh?.density ?? data.density,
+          panelCount: fresh?.panelCount ?? data.panelCount,
+          markCustomized: false,
+          dockviewLayout: JSON.stringify(envelope),
+        });
+      } catch {
+        // A mid-teardown serialization is skipped — the next layout
+        // change saves again.
+      }
+    }, 500);
+  };
+  dockHandlersRef.current = {
+    onActivePanel: (panelId) => {
+      // The framework's active-panel event drives the active panel:
+      // it is what highlights the panel and what Ask acts on.
+      setActivePanel(panelId);
+    },
+    onRemovePanel: (panelId) => {
+      if (dockSyncingRef.current) return;
+      const formTarget = formPanelsRef.current.find((f) => f.id === panelId);
+      if (formTarget) {
+        // A form panel closed in the engine: its descriptor leaves
+        // the saved list (the v3 envelope is rewritten without it).
+        pushActivity(`Closed panel “${formTarget.title}”`);
+        const next = formPanelsRef.current.filter((f) => f.id !== panelId);
+        formPanelsRef.current = next;
+        setFormPanels(next);
+        saveDockArrangement();
+        return;
+      }
+      const target = panels.find((pn) => pn.id === panelId);
+      if (!target || !target.visible) return;
+      pushActivity(`Closed panel “${target.title}”`, {
+        label: `closing panel “${target.title}”`,
+        run: () => replacePanel(panelId, (pn) => ({ ...pn, visible: true })),
       });
-    } else {
-      const existing = openWindows[0];
-      if (existing) {
-        openScreenIn(existing.id, screen);
-      } else {
-        const w = makeWindow();
-        persistWorkspace({ ...ws, windows: [...ws.windows, { ...w, title: screen.title, screens: [screen], activeKey: screen.key }] });
+      replacePanel(panelId, (pn) => ({ ...pn, visible: false }));
+    },
+    onLayoutChange: () => {
+      if (dockSyncingRef.current) return;
+      saveDockArrangement();
+    },
+    onMaximizedChange: (panelId) => {
+      if (dockSyncingRef.current) return;
+      if ((panelId ?? "") !== (maximizedId ?? "")) setMaximizedId(panelId);
+    },
+  };
+  dockBridge.current = {
+    panelById: (id) => panels.find((pn) => pn.id === id),
+    canBack: (panelId) => (panelBackStacks[panelId]?.length ?? 0) > 0 || (formPanelsRef.current.some((f) => f.id === panelId) && formNavStack.length > 0),
+    isMaximized: (panelId) => {
+      if (!panelId) return false;
+      // Live engine state first (see the maximize case in
+      // headerAction): the saved id can lag the framework by a
+      // render; the panel api cannot.
+      const live = dockApiRef.current?.getPanel(panelId);
+      return live ? live.api.isMaximized() : maximizedId === panelId;
+    },
+    askFlash: (panelId) => askFlashId === panelId,
+    entityCrumb: (panel) => {
+      if (panel.entity === "none") return null;
+      const kind = (panel.entity === "transactions" ? "transaction" : panel.entity) as RecordKind;
+      const model = SERVICE_MODEL.find((m) => m.kind === kind);
+      return model ? { label: model.label, kind } : null;
+    },
+    onCrumbEntity: (kind) => openEntityAsPanel(kind),
+    formPanelById: (id) => formPanelsRef.current.find((f) => f.id === id),
+    anyTitle: (id) => panels.find((pn) => pn.id === id)?.title ?? formPanelsRef.current.find((f) => f.id === id)?.title,
+    formCrumb: (fp) => {
+      const kind = fp.kind === "record" ? (fp.recordKind as RecordKind | undefined) : fp.kind === "form" && fp.form && fp.form.entity !== "example" ? (fp.form.entity as RecordKind) : undefined;
+      if (!kind) return null;
+      const model = SERVICE_MODEL.find((m) => m.kind === kind);
+      return model ? { label: model.label, kind } : null;
+    },
+    renderFormBody: (fp) => {
+      if (fp.kind === "record" && fp.recordKind && fp.recordId != null) {
+        return (
+          <RecordPage
+            key={fp.id}
+            embedded
+            data={data}
+            selected={{ kind: fp.recordKind as RecordKind, id: fp.recordId }}
+            focusForm={clickTarget === "form"}
+            onBack={() => goBackFormPanel(fp.id)}
+            onClose={() => closeFormPanel(fp.id)}
+            onOpen={openRecord}
+          />
+        );
+      }
+      if (fp.kind === "form" && fp.form) {
+        return <DemoFormScreen key={fp.id} data={data} form={{ action: fp.form.action, entity: fp.form.entity as FormEntity }} />;
+      }
+      if (fp.kind === "settings") {
+        return renderSettings(true, () => closeFormPanel(fp.id));
+      }
+      if (fp.kind === "query") {
+        return (
+          <QueryWindow
+            key={fp.id}
+            embedded
+            data={data}
+            initialEntity={fp.query?.entity as RecordKind | undefined}
+            initialQuery={fp.query?.text}
+            initialField={fp.query?.field}
+            onClose={() => closeFormPanel(fp.id)}
+            onOpen={openRecord}
+            onSavedViewsChange={saveSavedViewsList}
+            onPromoteView={promoteSavedViewToPanel}
+          />
+        );
+      }
+      if (fp.kind === "tree") {
+        return <DashboardTree data={data} stacked onOpen={openRecord} onClose={() => closeFormPanel(fp.id)} onStateChange={persistTreeState} />;
+      }
+      if (fp.kind === "panel" && fp.panelId) {
+        const panel = panels.find((pn) => pn.id === fp.panelId);
+        if (!panel) return <p className="text-sm text-[var(--dim)]">That panel is no longer in this layout. Close this panel, or reopen the panel in Settings.</p>;
+        return (
+          <PanelBody
+            panel={panel}
+            data={data}
+            customizing={customizing}
+            onOpenRecord={openRecord}
+            onToggleTask={(itemIdx) => replacePanel(panel.id, (pn) => ({ ...pn, items: pn.items.map((it, i) => (i === itemIdx ? { ...it, done: !it.done } : it)) }), false)}
+            onPanelChange={(pn) => replacePanel(pn.id, () => pn, false)}
+            onOpenRelatedPanel={(kind) => openRelatedPanel(kind)}
+            onOpenAsPanel={(kind) => openEntityAsPanel(kind)}
+          />
+        );
+      }
+      return <p className="text-sm text-[var(--dim)]">This panel's view is no longer available.</p>;
+    },
+    renderBody: (panel) => (
+      <>
+        <SupervisorMetaStrip panel={panel} />
+        <PanelBody
+          panel={panel}
+          data={data}
+          customizing={customizing}
+          onOpenRecord={openRecord}
+          onToggleTask={(itemIdx) =>
+            replacePanel(panel.id, (pn) => ({ ...pn, items: pn.items.map((it, i) => (i === itemIdx ? { ...it, done: !it.done } : it)) }), false)
+          }
+          onPanelChange={(pn) => {
+            if (pn.mode !== panel.mode || pn.querySpec !== panel.querySpec) pushPanelHistory(panel);
+            if (pn.mode !== panel.mode) pushActivity(`Panel “${panel.title}” switched to ${panelModeLabel(pn)} mode`);
+            replacePanel(pn.id, () => pn, false);
+          }}
+          onOpenRelatedPanel={(kind) => openRelatedPanel(kind)}
+          onOpenAsPanel={(kind) => openEntityAsPanel(kind)}
+        />
+        {customizing && (
+          <div className="mt-4 flex flex-wrap items-center gap-1.5 border-t border-[var(--border)] px-1 pt-2.5">
+            <ToolBtn label={`Move ${panel.title} earlier`} onClick={() => movePanel(panel.id, -1)}>
+              <ArrowUp size={15} aria-hidden />
+            </ToolBtn>
+            <ToolBtn label={`Move ${panel.title} later`} onClick={() => movePanel(panel.id, 1)}>
+              <ArrowDown size={15} aria-hidden />
+            </ToolBtn>
+            <ToolBtn label={`Edit ${panel.title}`} onClick={() => setEditPanelId(panel.id)}>
+              <Pencil size={15} aria-hidden />
+            </ToolBtn>
+            <ToolBtn label={`Duplicate ${panel.title}`} onClick={() => {
+              const idx = panels.findIndex((pn) => pn.id === panel.id);
+              const copy: Panel = { ...panel, id: uid(), title: `${panel.title} copy` };
+              const next = [...panels];
+              next.splice(idx + 1, 0, copy);
+              persist(next);
+            }}>
+              <Copy size={15} aria-hidden />
+            </ToolBtn>
+            <ToolBtn label={`Delete ${panel.title}`} onClick={() => {
+              const before = panels;
+              pushActivity(`Deleted panel “${panel.title}”`, { label: `deleting panel “${panel.title}”`, run: () => persist(before) });
+              persist(panels.filter((pn) => pn.id !== panel.id));
+            }}>
+              <Trash2 size={15} aria-hidden />
+            </ToolBtn>
+          </div>
+        )}
+      </>
+    ),
+    headerAction: (action, panelId) => {
+      const api = dockApiRef.current;
+      const panel = panelId ? panels.find((pn) => pn.id === panelId) : undefined;
+      const dockPanelObj = panelId ? api?.getPanel(panelId) : undefined;
+      switch (action) {
+        case "back":
+          if (panelId) {
+            if (formPanelsRef.current.some((f) => f.id === panelId)) goBackFormPanel(panelId);
+            else panelGoBack(panelId);
+          }
+          break;
+        case "dockLeft":
+        case "dockRight": {
+          if (!panel) break;
+          const idx = shownPanels.findIndex((pn) => pn.id === panel.id);
+          const neighbor = shownPanels[action === "dockLeft" ? idx - 1 : idx + 1];
+          if (!neighbor) break;
+          dockPanel(panel.id, neighbor.id, action === "dockLeft" ? "left" : "right");
+          const neighborObj = api?.getPanel(neighbor.id);
+          if (dockPanelObj && neighborObj) {
+            try {
+              dockPanelObj.api.moveTo({ group: neighborObj.group, position: action === "dockLeft" ? "left" : "right" });
+            } catch {
+              // The facade order still changed; the engine position
+              // follows on the next rebuild.
+            }
+          }
+          break;
+        }
+        case "undock": {
+          // Undock floats the panel as its own window on the desktop
+          // (a Dockview floating group) at a cascaded offset — it
+          // stays a top-level panel, never a panel-in-panel.
+          if (!dockPanelObj) break;
+          const idx = shownPanels.findIndex((pn) => pn.id === panelId);
+          const g = overlapPanelGeometry(panel ?? shownPanels[Math.max(0, idx)]!, Math.max(0, idx), DASHBOARD_BEHAVIOR.overlap);
+          api?.addFloatingGroup(dockPanelObj, { x: g.x + 24, y: g.y + 24, width: g.w, height: g.h });
+          if (panel) pushActivity(`Undocked panel “${panel.title}” into its own window`);
+          break;
+        }
+        case "maximize": {
+          if (!dockPanelObj) break;
+          // Decide from the ENGINE's live state, not the saved
+          // maximized id: the saved id is React state that can lag
+          // a beat behind the framework (its save is async), and a
+          // toggle decided from it calls maximize() on an already
+          // maximized panel — a silent no-op that reads as a dead
+          // button. The panel api knows its own state.
+          if (dockPanelObj.api.isMaximized()) dockPanelObj.api.exitMaximized();
+          else dockPanelObj.api.maximize();
+          break;
+        }
+        case "editQuery":
+          if (panel && (panel.type === "query" || panel.entity !== "none")) setQueryEditPanelId(panel.id);
+          break;
+        case "refresh":
+          invalidate();
+          break;
+        case "export":
+          if (panel) exportPanel(panel, data);
+          break;
+        case "close":
+          if (panelId && formPanelsRef.current.some((f) => f.id === panelId)) closeFormPanel(panelId);
+          else if (dockPanelObj) dockPanelObj.api.close();
+          else if (panel) replacePanel(panel.id, (pn) => ({ ...pn, visible: false }));
+          break;
+      }
+    },
+  };
+
+  // Cascade the panels' floating groups (the View menu's Cascade
+  // panels item): the facade routine staggers positions at restored
+  // sizes, the result persists into each panel's saved geometry, and
+  // the engine arrangement is rebuilt so floating groups land exactly
+  // there. Sizes are never touched by cascading.
+  const cascadePanels = () => {
+    const visible = panels.filter((pn) => pn.visible);
+    const geoms = visible.map((pn, i) => {
+      const g = overlapPanelGeometry(pn, i, DASHBOARD_BEHAVIOR.overlap);
+      return { id: pn.id, x: g.x, y: g.y, width: g.w, height: g.h };
+    });
+    const cascaded = cascadeFloatingGroups(geoms, { originPx: DASHBOARD_BEHAVIOR.overlap.originPx, stepPx: DASHBOARD_BEHAVIOR.overlap.cascadeStepPx, wrapAfter: 6 });
+    const byId = new Map(cascaded.map((g) => [g.id, g]));
+    persist(
+      panels.map((pn) => {
+        const g = byId.get(pn.id);
+        return g ? { ...pn, posX: g.x, posY: g.y, winWidth: g.width, winHeight: g.height } : pn;
+      }),
+      false,
+    );
+    const api = dockApiRef.current;
+    if (api && activeLayoutMode === "overlap") {
+      dockSyncingRef.current = true;
+      try {
+        api.clear();
+        buildDockLayoutInto(api, panels, "overlap");
+        const combinedIds = [...visible.map((pn) => pn.id), ...formPanelsRef.current.map((f) => f.id)];
+        formPanelsRef.current.forEach((fp, i) => addFormPanelInto(api, fp, visible.length + i, combinedIds, "overlap"));
+        dockSigRef.current = `${activeLayoutMode}|${combinedIds.join(",")}`;
+      } finally {
+        dockSyncingRef.current = false;
       }
     }
+    pushActivity("Cascaded the panels on the desktop");
+  };
+
+  // The engine's ready event: restore the saved arrangement when one
+  // exists (a v2 envelope whose panels all still exist), otherwise
+  // build the arrangement from the panels and the layout mode — the
+  // migration path for pre-Dockview layouts, which arrive with no
+  // saved arrangement at all. Then wire the framework's events: the
+  // active-panel event drives the active panel (and Ask's target),
+  // panel removal is a close (hide, never delete), layout changes
+  // persist the arrangement, and maximize changes persist the
+  // maximized panel — all through the handlers ref, under the
+  // syncing guard while the restore itself runs.
+  const onDockReady = (event: DockviewReadyEvent) => {
+    const api = event.api;
+    dockApiRef.current = api;
+    dockSyncingRef.current = true;
+    try {
+      const saved = parseDockviewLayout(data.dockviewLayout);
+      let restored = false;
+      if (!saved.migrated && !saved.reset && saved.envelope.dockview) {
+        try {
+          api.fromJSON(saved.envelope.dockview as SerializedDockview);
+          // The restored arrangement is only trusted when every
+          // panel it names still exists in the layout.
+          restored = api.panels.every((p) => panels.some((pn) => pn.id === p.id) || formPanelsRef.current.some((f) => f.id === p.id));
+          if (!restored) api.clear();
+        } catch {
+          restored = false;
+          try {
+            api.clear();
+          } catch {
+            // an empty engine is already the reset state
+          }
+        }
+      }
+      if (!restored) buildDockLayoutInto(api, panels, activeLayoutMode);
+      // Reconcile: add any visible panel the arrangement lacks —
+      // dashboard panels and form panels alike (the form panels may
+      // have just migrated in from the legacy workspace state).
+      const visibleNow = panels.filter((pn) => pn.visible);
+      visibleNow.forEach((pn, i) => {
+        if (!api.getPanel(pn.id)) addDockPanelInto(api, pn, i, visibleNow, activeLayoutMode);
+      });
+      const combinedNow = [...visibleNow.map((pn) => pn.id), ...formPanelsRef.current.map((f) => f.id)];
+      formPanelsRef.current.forEach((fp, i) => {
+        if (!api.getPanel(fp.id)) addFormPanelInto(api, fp, visibleNow.length + i, combinedNow, activeLayoutMode);
+      });
+      if (maximizedId) {
+        const p = api.getPanel(maximizedId);
+        if (p) {
+          try {
+            api.maximizeGroup(p);
+          } catch {
+            // maximize is best-effort on restore
+          }
+        }
+      }
+      if (data.activePanelId) api.getPanel(data.activePanelId)?.api.setActive();
+    } finally {
+      dockSyncingRef.current = false;
+    }
+    dockSigRef.current = `${activeLayoutMode}|${[...panels.filter((pn) => pn.visible).map((pn) => pn.id), ...formPanelsRef.current.map((f) => f.id)].join(",")}`;
+    api.onDidActivePanelChange((e) => {
+      if (e.panel) dockHandlersRef.current?.onActivePanel(e.panel.id);
+    });
+    api.onDidRemovePanel((e) => dockHandlersRef.current?.onRemovePanel(e.id));
+    api.onDidLayoutChange(() => dockHandlersRef.current?.onLayoutChange());
+    api.onDidMaximizedGroupChange((e) => {
+      dockHandlersRef.current?.onMaximizedChange(e.isMaximized ? (e.group.activePanel?.id ?? null) : null);
+    });
+    setDockReadyTick((t) => t + 1);
+  };
+
+  // Settings as its own separate panel: Settings opens as a form
+  // panel in the Dockview engine, where it stays open alongside the
+  // other panels instead of covering the page as a sheet. Opening
+  // it again focuses its panel (the reuse rule).
+  const openSettingsPanel = () => {
+    openFormPanel(formPanelForSettings("Settings"));
     setSettingsOpen(false);
-    setWorkspaceShown(true);
     requestAnimationFrame(() => document.getElementById("desktop")?.scrollIntoView({ behavior: "smooth", block: "start" }));
   };
 
@@ -1832,24 +2368,48 @@ export function App() {
     saveLayout.mutate({ panels, density: data.density, panelCount: data.panelCount, markCustomized: false, activePanelId: id });
   };
 
-  // The example form: a standalone form screen (declared as ExampleForm
-  // in SCREEN_FORMS) opened in a workspace window so the form interface
-  // can be tried out — every field type, sections, and the form builder.
+  // Panel Back stacks (session state, not layout): before a panel's
+  // view changes — a mode switch or a query edit — the panel as it
+  // was is pushed onto its stack, and the Back link in its header
+  // pops the snapshot back. Back never leaves the panel.
+  const pushPanelHistory = (panel: Panel) => setPanelBackStacks((s) => pushPanelSnapshot(s, panel));
+  const panelGoBack = (id: string) => {
+    const { panel: prev, stacks } = popPanelSnapshot(panelBackStacks, id);
+    if (!prev) return;
+    setPanelBackStacks(stacks);
+    replacePanel(id, () => prev, false);
+    pushActivity(`Went back in panel “${prev.title}”`);
+  };
+
+  // Ask highlight: while Ask acts on a panel, that panel is flashed —
+  // a strong accent ring plus an "Ask" marker in its header — and
+  // scrolled into view, so the user sees exactly what Ask is
+  // touching. The flash clears itself after a few seconds.
+  const flashPanel = (id: string) => {
+    setAskFlashId(id);
+    // Ask highlights the panel it acts on: the engine makes it the
+    // active panel (its active-panel event fires, the tab highlights)
+    // and the flash marker renders in its content until it clears.
+    dockApiRef.current?.getPanel(id)?.api.setActive();
+    if (askFlashTimer.current) window.clearTimeout(askFlashTimer.current);
+    askFlashTimer.current = window.setTimeout(() => setAskFlashId(null), 3200);
+    requestAnimationFrame(() => document.getElementById("desktop")?.scrollIntoView({ behavior: "smooth", block: "center" }));
+  };
+
+  // Query builder maximize (item: the builder takes the workspace):
+  // while the per-panel query builder is maximized, every other
+  // panel is HIDDEN (not rendered) — the desktop shows only a note —
+  // and restoring the builder renders them again exactly as they
+  // were, because maximizing never writes layout state.
+  const queryBuilderSolo = queryEditPanelId != null && queryBuilderFull;
+
+  // The example form: a standalone form (declared as ExampleForm
+  // in SCREEN_FORMS) opened as a form panel in the engine so the
+  // form interface can be tried out — every field type, sections,
+  // and the form builder. One Example form, one panel: reopening
+  // focuses it.
   const openExampleForm = () => {
-    const screen: WorkspaceScreen = {
-      key: "form-example",
-      kind: "form",
-      title: "Example form — try the interface",
-      form: { action: "create", entity: "example" },
-    };
-    const existing = openWindows[0];
-    if (existing) {
-      openScreenIn(existing.id, screen);
-    } else {
-      const w = makeWindow();
-      persistWorkspace({ ...ws, windows: [...ws.windows, { ...w, title: screen.title.slice(0, 60), screens: [screen], activeKey: screen.key }] });
-    }
-    setWorkspaceShown(true);
+    openFormPanel(formPanelForForm("example", "create", "Example form — try the interface"));
     requestAnimationFrame(() => document.getElementById("desktop")?.scrollIntoView({ behavior: "smooth", block: "start" }));
   };
 
@@ -1858,15 +2418,9 @@ export function App() {
   // and mutations the UI itself uses.
   const askAgentActions: AskAgentActions = {
     openInWorkspace: (kind, id) => {
-      const screen = makeRecordScreen(kind, id);
-      const existing = openWindows[0];
-      if (existing) {
-        openScreenIn(existing.id, screen);
-      } else {
-        const w = makeWindow();
-        persistWorkspace({ ...ws, windows: [...ws.windows, { ...w, title: screen.title.slice(0, 60), screens: [screen], activeKey: screen.key }] });
-      }
-      setWorkspaceShown(true);
+      // One record, one panel: the record's form panel is focused
+      // if it is already open — a second copy is never opened.
+      openFormPanel(formPanelForRecord(kind, id, recordTitle(kind, id)));
     },
     openQueryInWorkspace: () => {
       // The Query View is a panel of its own on the desktop — Ask
@@ -1923,6 +2477,7 @@ export function App() {
       if (existing) {
         const topZ = Math.max(1, ...panels.map((p) => p.z));
         persist(panels.map((p) => (p.id === existing.id ? { ...p, visible: true, z: topZ + 1 } : p)), false);
+        flashPanel(existing.id);
         return true;
       }
       let base = panels;
@@ -1939,6 +2494,7 @@ export function App() {
         querySpec: { entity: kind, text, field, createdDaysAgo, view: "list", group: "", sqlView: "", related: "", savedView: "", conditions: [] },
       };
       persist([...base, panel], false);
+      flashPanel(panel.id);
       return true;
     },
     openSettingsPanel: () => openSettingsPanel(),
@@ -1952,12 +2508,14 @@ export function App() {
       saveLayout.mutate({ panels, density: data.density, panelCount: data.panelCount, markCustomized: false, layoutMode: mode });
       setWorkspaceShown(true);
     },
-    cascadeWindows: () => workspaceActions.cascadeWindows(),
-    tileWindows: () => workspaceActions.tileWindows(),
+    cascadeWindows: () => cascadeFormPanels(),
+    tileWindows: () => cascadeFormPanels(),
     addPanelOfType: (type) => persist([...panels, makePanel(type)]),
     setPanelMode: (titleFragment, mode) => {
       const target = panels.find((pn) => pn.title.toLowerCase().includes(titleFragment.trim().toLowerCase()));
       if (!target) return false;
+      pushPanelHistory(target);
+      flashPanel(target.id);
       persist(panels.map((pn) => (pn.id === target.id ? { ...pn, mode } : pn)), false);
       return true;
     },
@@ -1995,86 +2553,48 @@ export function App() {
     // term becomes the layout filter on the existing layout.
     openListWithSearch: ({ kind, term, field }) => {
       saveLayout.mutate({ panels, density: data.density, panelCount: data.panelCount, markCustomized: false, layoutFilter: term });
-      const queryScreen: WorkspaceScreen = {
-        key: `query-${kind}-${field}-${term}`.slice(0, 80),
+      // The search opens as a Query form panel in the engine with
+      // the search already run; the entity's dashboard panel (when
+      // the layout has one) is flashed so the list is in view too.
+      openFormPanel({
+        id: `form-query-${kind}-${field}-${term}`.slice(0, 80),
         kind: "query",
         title: `Search: ${term}`,
         query: { entity: kind, text: term, field },
-      };
+      });
       const panel =
-        panels.find((p) =>
+        panels.find((x) =>
           kind === "master"
-            ? p.type === "master" || p.entity === "master"
+            ? x.type === "master" || x.entity === "master"
             : kind === "transaction"
-              ? p.type === "transactions" || p.entity === "transactions"
+              ? x.type === "transactions" || x.entity === "transactions"
               : kind === "activity"
-                ? p.type === "activity" || p.entity === "activity"
-                : p.entity === "linked",
-        ) ?? (kind === "linked" ? panels.find((p) => p.type === "master") : undefined);
-      const panelScreen: WorkspaceScreen | null = panel
-        ? { key: `panel-${panel.id}`, kind: "panel", panelId: panel.id, title: panel.title }
-        : null;
-      const screens = [...(panelScreen ? [panelScreen] : []), queryScreen];
-      const existing = openWindows[0];
-      if (existing) {
-        updateWindow(existing.id, (w) => ({
-          ...w,
-          open: true,
-          minimized: false,
-          screens: [...w.screens.filter((s) => !screens.some((n) => n.key === s.key)), ...screens].slice(-12),
-          activeKey: queryScreen.key,
-        }));
-      } else {
-        const w = makeWindow();
-        persistWorkspace({
-          ...ws,
-          windows: [...ws.windows, { ...w, title: queryScreen.title.slice(0, 60), screens, activeKey: queryScreen.key }],
-        });
-      }
-      setWorkspaceShown(true);
+                ? x.type === "activity" || x.entity === "activity"
+                : x.entity === "linked",
+        ) ?? (kind === "linked" ? panels.find((x) => x.type === "master") : undefined);
+      if (panel && panel.visible) flashPanel(panel.id);
     },
-    // Spawn a whole layout in one command: a new window holding the
-    // record's own view plus its related data views (linked records,
-    // the related transactions panel) — no clicking through windows
-    // one by one.
+    // Spawn a whole layout in one command: the record's own form
+    // panel plus its related records' form panels — each its own
+    // Dockview panel (tabs/groups in the one engine), no clicking
+    // through windows one by one.
     spawnRelatedLayout: (kind, id) => {
-      const screens: WorkspaceScreen[] = [makeRecordScreen(kind, id)];
+      const descs: FormPanelDescriptor[] = [formPanelForRecord(kind, id, recordTitle(kind, id))];
       if (kind === "master") {
         const master = data.masterRecords.find((x) => x.id === id);
-        for (const l of master?.linked.slice(0, 4) ?? []) screens.push(makeRecordScreen("linked", l.id));
-        const panel = panels.find((p) => p.type === "transactions");
-        if (panel) screens.push({ key: `panel-${panel.id}`, kind: "panel", panelId: panel.id, title: panel.title });
+        for (const l of master?.linked.slice(0, 4) ?? []) descs.push(formPanelForRecord("linked", l.id, recordTitle("linked", l.id)));
       }
       if (kind === "linked") {
         const owner = data.masterRecords.find((x) => x.linked.some((l) => l.id === id));
-        if (owner) screens.push(makeRecordScreen("master", owner.id));
+        if (owner) descs.push(formPanelForRecord("master", owner.id, recordTitle("master", owner.id)));
       }
-      const title = screens[0]?.title ?? "Layout";
-      const w = makeWindow();
-      persistWorkspace({
-        ...ws,
-        windows: [...ws.windows, { ...w, title: `${title} · related`.slice(0, 60), screens: screens.slice(0, 12), activeKey: screens[0]?.key ?? "" }],
-      });
-      setWorkspaceShown(true);
-      return screens.length;
+      for (const d of descs) openFormPanel(d);
+      return descs.length;
     },
-    // The demo MVC form pages live in the layout like everything else:
-    // the agent opens them as screens in a workspace window.
+    // The demo MVC form pages live in the layout like everything
+    // else: the agent opens them as form panels in the engine.
     openDemoForm: (action, entity) => {
-      const screen: WorkspaceScreen = {
-        key: `form-${action}-${entity}`,
-        kind: "form",
-        title: action === "create" ? `Add ${entity} — form` : `Modify ${entity} — form`,
-        form: { action, entity },
-      };
-      const existing = openWindows[0];
-      if (existing) {
-        openScreenIn(existing.id, screen);
-      } else {
-        const w = makeWindow();
-        persistWorkspace({ ...ws, windows: [...ws.windows, { ...w, title: screen.title.slice(0, 60), screens: [screen], activeKey: screen.key }] });
-      }
-      setWorkspaceShown(true);
+      openFormPanel(formPanelForForm(entity, action, action === "create" ? `Add ${entity} — form` : `Modify ${entity} — form`));
     },
     // Layout-side actions on the hosted view: scroll the page, and
     // select (focus) a field identified through the declared form
@@ -2213,14 +2733,13 @@ export function App() {
             replacePanel(id, (x) => ({ ...x, visible }));
           }}
           onLookupOpen={(kind, id) => openRecord(kind, id)}
-          windows={ws.windows}
-          onCascadeWindows={() => workspaceActions.cascadeWindows()}
-          onTileWindows={() => workspaceActions.tileWindows()}
+          windows={formPanels.map((f) => ({ id: f.id, title: f.title }))}
+          onCascadeWindows={() => cascadeFormPanels()}
+          onCascadePanels={() => cascadePanels()}
+          onTileWindows={() => cascadeFormPanels()}
           onFocusWindow={(id) => {
-            updateWindow(id, (w) => ({ ...w, open: true, minimized: false }));
-            workspaceActions.bringToFront(id);
-            setWorkspaceShown(true);
-            requestAnimationFrame(() => document.getElementById(`window-${id}`)?.scrollIntoView({ behavior: "smooth", block: "center" }));
+            focusFormPanel(id);
+            requestAnimationFrame(() => document.getElementById("desktop")?.scrollIntoView({ behavior: "smooth", block: "center" }));
           }}
           onOpenExampleForm={openExampleForm}
           onShowWorkspace={() => {
@@ -2234,7 +2753,6 @@ export function App() {
             Settings menu; the top stays clean. */}
         <div className="mx-auto flex max-w-[1560px] items-center gap-2 px-4 py-1.5 sm:px-6">
           <p className="min-w-0 flex-1 truncate text-sm">
-            <span className="ui-label whitespace-nowrap">Active template · </span>
             <span className="font-display font-semibold">{data.activeTemplateName}</span>
           </p>
           {data.deploymentMode === "login" && (
@@ -2303,6 +2821,11 @@ export function App() {
                   queueAskText(text);
                   setAskOpen(true);
                 }}
+                openForms={openFormEntriesFromFormPanels(formPanels, data.activePanelId ?? "")}
+                onFocusForm={(entry) => {
+                  focusFormPanel(entry.panelId);
+                  requestAnimationFrame(() => document.getElementById("desktop")?.scrollIntoView({ behavior: "smooth", block: "center" }));
+                }}
               />
               // When the Data Tree is hidden it is hidden ENTIRELY —
               // no rail or leftover strip. The View menu's Data Tree
@@ -2314,187 +2837,40 @@ export function App() {
                   row — the Desktop just shows the panels and windows
                   themselves. A panel is open or closed; closed
                   panels reopen from the View menu / Settings. */}
-              {maximizedWindow && !maximizedWindow.minimized && data.dataTreeOpen ? (
-                <div role="dialog" aria-label={`${maximizedWindow.title} maximized — docked on the right, beside the Data Tree`}>
-                  <div className="mb-3 ui-toolbar">
-                    <span className="font-display text-sm font-semibold">{maximizedWindow.title} — maximized</span>
-                    <span className="text-sm text-[var(--dim)]">Docked on the right — the Data Tree stays visible on the left.</span>
-                    <span className="ml-auto flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        aria-label={`Restore ${maximizedWindow.title}`}
-                        onClick={() => workspaceActions.toggleMaximizeWindow(maximizedWindow.id)}
-                        className="ui-btn-primary gap-2"
-                      >
-                        <Minimize size={15} aria-hidden /> Restore window
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Close ${maximizedWindow.title}`}
-                        title="Close — back to the dashboard"
-                        onClick={() => workspaceActions.closeWindow(maximizedWindow.id)}
-                        className="ui-btn-ghost ui-btn-sm gap-1.5"
-                      >
-                        <X size={14} aria-hidden /> Close
-                      </button>
-                    </span>
-                  </div>
-                  <WorkspaceWindow win={maximizedWindow} data={data} actions={workspaceActions} maximized />
+              {queryBuilderSolo ? (
+                <div className="ui-section-card px-5 py-10 text-center" role="status">
+                  <p className="font-display text-lg font-semibold">Query builder — maximized</p>
+                  <p className="mx-auto mt-1 max-w-md text-sm text-[var(--dim)]">
+                    Every other panel is hidden while the query builder is maximized — hidden, not closed. Restore the builder (its green window dot) and every panel comes back exactly as it was: same positions, sizes, and open state.
+                  </p>
                 </div>
-              ) : maximizedPanel && data.dataTreeOpen ? (
-                <div role="dialog" aria-label={`${maximizedPanel.title} maximized — docked on the right, beside the Data Tree`}>
-                  <div
-                    className="mb-3 ui-toolbar"
-                    onDoubleClick={(e) => {
-                      if ((e.target as HTMLElement).closest("button")) return;
-                      setMaximizedId(null);
-                    }}
-                    title="Double-click to restore this panel to its place on the desktop"
-                  >
-                    <span aria-hidden className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: ACCENT_HEX[maximizedPanel.accent] }} />
-                    <span className="min-w-0">
-                      <span className="block truncate font-display text-sm leading-tight font-semibold">{maximizedPanel.title} — maximized</span>
-                      <span className="block text-xs text-[var(--dim)]">Docked on the right — the Data Tree stays visible on the left.</span>
-                    </span>
-                    {panelModeEntity(maximizedPanel) && (
-                      <span className="hidden items-center sm:flex">
-                        <PanelModeBar compact panel={maximizedPanel} onPanelChange={(pn) => replacePanel(pn.id, () => pn, false)} />
-                      </span>
-                    )}
-                    <span className="ml-auto flex shrink-0 flex-wrap gap-2">
-                      <button
-                        type="button"
-                        aria-label={`Export ${maximizedPanel.title}`}
-                        onClick={() => exportPanel(maximizedPanel, data)}
-                        className="ui-btn-icon"
-                      >
-                        <Download size={15} aria-hidden />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Restore ${maximizedPanel.title}`}
-                        onClick={() => setMaximizedId(null)}
-                        className="ui-btn-primary gap-2"
-                      >
-                        <Minimize size={15} aria-hidden /> Restore
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Close ${maximizedPanel.title} maximized view`}
-                        title="Close the maximized view"
-                        onClick={() => setMaximizedId(null)}
-                        className="ui-btn-icon"
-                      >
-                        <X size={15} aria-hidden />
-                      </button>
-                    </span>
-                  </div>
-                  <div className="ui-section-card p-5 sm:p-7">
-                    <SupervisorMetaStrip panel={maximizedPanel} />
-                    <PanelBody
-                      panel={maximizedPanel}
-                      data={data}
-                      customizing={false}
-                      onOpenRecord={(kind, id) => {
-                        setMaximizedId(null);
-                        openRecord(kind, id);
-                      }}
-                      onToggleTask={(itemIdx) =>
-                        replacePanel(
-                          maximizedPanel.id,
-                          (pn) => ({ ...pn, items: pn.items.map((it, i) => (i === itemIdx ? { ...it, done: !it.done } : it)) }),
-                          false,
-                        )
-                      }
-                      onPanelChange={(pn) => {
-                        if (pn.mode !== maximizedPanel.mode) pushActivity(`Panel “${maximizedPanel.title}” switched to ${panelModeLabel(pn)} mode`);
-                        replacePanel(pn.id, () => pn, false);
-                      }}
-                      onOpenRelatedPanel={(kind) => openRelatedPanel(kind)}
-                      onOpenAsPanel={(kind) => openEntityAsPanel(kind)}
-                    />
-                  </div>
-                </div>
-              ) : (
-              <>
-              {isOverlap ? (
-                <div className="relative" style={{ height: overlapHeight }} data-overlap-desktop="true">
-                  {shownPanels.map((panel, i) => renderPanelCard(panel, i))}
-                  {openWindows
-                    .filter((w) => !w.minimized && w.id !== maximizedWindow?.id)
-                    .map((w) => (
-                      <WorkspaceWindow key={w.id} win={w} data={data} actions={workspaceActions} overlap />
-                    ))}
-                </div>
-              ) : (
-                <div
-                  className={activeLayoutMode === "stacked" ? "grid grid-cols-1 gap-4" : "grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4"}
-                  onDragOver={(e) => {
-                    if (dragId) e.preventDefault();
-                  }}
-                  onDrop={(e) => {
-                    // Row-aware edge auto-dock: dropping a dragged
-                    // panel near the LEFT or RIGHT edge of a ROW
-                    // docks it at that end of that row (not just the
-                    // screen's outer edges). Rows are read from the
-                    // rendered panels' positions, so a second-row
-                    // drop docks within the second row.
-                    if (!dragId) return;
-                    e.preventDefault();
-                    const grid = e.currentTarget;
-                    const els = shownPanels
-                      .map((pn) => grid.querySelector<HTMLElement>(`#panel-${CSS.escape(pn.id)}`))
-                      .filter((el): el is HTMLElement => el != null);
-                    const rows = new Map<number, HTMLElement[]>();
-                    for (const el of els) {
-                      const key = Math.round(el.offsetTop / 10);
-                      rows.set(key, [...(rows.get(key) ?? []), el]);
-                    }
-                    const gridRect = grid.getBoundingClientRect();
-                    const y = e.clientY - gridRect.top + grid.scrollTop;
-                    let row: HTMLElement[] | undefined;
-                    for (const elsInRow of rows.values()) {
-                      const first = elsInRow[0]!;
-                      if (y >= first.offsetTop - 12 && y <= first.offsetTop + first.offsetHeight + 12) {
-                        row = elsInRow;
-                        break;
-                      }
-                    }
-                    if (!row || row.length === 0) row = els.length ? [els[els.length - 1]!] : undefined;
-                    if (row && row.length > 0) {
-                      const firstEl = row[0]!;
-                      const lastEl = row[row.length - 1]!;
-                      const x = e.clientX - gridRect.left;
-                      if (x <= firstEl.offsetLeft + 72) {
-                        const targetId = firstEl.id.replace(/^panel-/, "");
-                        dockPanel(dragId, targetId, "left");
-                      } else if (x >= lastEl.offsetLeft + lastEl.offsetWidth - 72) {
-                        const targetId = lastEl.id.replace(/^panel-/, "");
-                        dockPanel(dragId, targetId, "right");
-                      }
-                    }
-                    setDragId(null);
-                    setDropId(null);
-                  }}
-                >
-                  {shownPanels.map((panel, i) => renderPanelCard(panel, i))}
-                </div>
-              )}
-              {shownPanels.length === 0 && openWindows.filter((w) => !w.minimized).length === 0 && (
+              ) : (              <>
+              {/* The panels run on the Dockview engine: docking,
+                  floating groups (Overlap), drag / resize, z-order,
+                  and maximize are the framework's; the saved panel
+                  list stays the content source of truth and the
+                  engine's arrangement persists as the versioned
+                  dockviewLayout envelope. The renderer is "always" —
+                  hidden panels never unmount. */}
+              <div
+                className="dockview-desktop overflow-hidden rounded-xl border border-[var(--border)]"
+                style={{ height: isOverlap ? overlapHeight : 640 }}
+                data-engine="dockview"
+              >
+                <DockviewReact
+                  components={DOCK_COMPONENTS}
+                  rightHeaderActionsComponent={DockHeaderActions}
+                  onReady={onDockReady}
+                  defaultRenderer="always"
+                  className="dockview-theme-dashboard"
+                />
+              </div>
+              {shownPanels.length === 0 && formPanels.length === 0 && (
                 <div className="ui-section-card px-5 py-10 text-center">
                   <p className="font-display text-lg font-semibold">The desktop is empty</p>
                   <p className="mx-auto mt-1 max-w-md text-sm text-[var(--dim)]">
                     Pick a record in the Data Tree dock on the left and its form opens here as a panel. The Query View panel can be shown again from the View menu.
                   </p>
-                </div>
-              )}
-              {!isOverlap && openWindows.filter((w) => !w.minimized && w.id !== maximizedWindow?.id).length > 0 && (
-                <div className={openWindows.filter((w) => !w.minimized && w.id !== maximizedWindow?.id).length > 1 ? "mt-4 grid grid-cols-1 gap-4 xl:grid-cols-2" : "mt-4 grid grid-cols-1 gap-4"}>
-                  {openWindows
-                    .filter((w) => !w.minimized && w.id !== maximizedWindow?.id)
-                    .map((w) => (
-                      <WorkspaceWindow key={w.id} win={w} data={data} actions={workspaceActions} />
-                    ))}
                 </div>
               )}
               {customizing && (
@@ -2509,64 +2885,9 @@ export function App() {
             </section>
           </div>
 
-                    {openWindows.some((w) => w.minimized) && (
-            <div aria-label="Minimized windows taskbar" className="sticky bottom-2 z-30 mt-6 ui-toolbar shadow-lg">
-              <span className="ui-label">Minimized</span>
-              {openWindows
-                .filter((w) => w.minimized)
-                .map((w) => (
-                  <button
-                    key={w.id}
-                    type="button"
-                    aria-label={`Restore window ${w.title}`}
-                    title={`Restore ${w.title}`}
-                    onClick={() => {
-                      workspaceActions.toggleMinimize(w.id);
-                      requestAnimationFrame(() => document.getElementById(`window-${w.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" }));
-                    }}
-                    className="ui-btn-secondary gap-2 bg-[var(--surface-alt)]"
-                  >
-                    <AppWindow size={14} aria-hidden className="text-[var(--accent)]" />
-                    {w.title}
-                    <span className="font-mono text-[11px] text-[var(--dim)]">{w.screens.length} view{w.screens.length === 1 ? "" : "s"}</span>
-                  </button>
-                ))}
-            </div>
-          )}
         </>
         )}
       </main>
-
-      {maximizedWindow && !maximizedWindow.minimized && !data.dataTreeOpen && (
-        <div className="fixed inset-0 z-[80] overflow-y-auto bg-[var(--bg)] pt-safe" role="dialog" aria-modal="true" aria-label={`${maximizedWindow.title} maximized`}>
-          <div className="mx-auto max-w-[1560px] px-4 py-4 sm:px-6">
-            <div className="mb-3 ui-toolbar">
-              <span className="font-display text-sm font-semibold">{maximizedWindow.title} — maximized to full screen</span>
-              <span className="text-sm text-[var(--dim)]">This panel is maximized to full screen. Restore returns it to the desktop; Close closes it and takes you back to the dashboard.</span>
-              <span className="ml-auto flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  aria-label={`Restore ${maximizedWindow.title}`}
-                  onClick={() => workspaceActions.toggleMaximizeWindow(maximizedWindow.id)}
-                  className="ui-btn-primary gap-2"
-                >
-                  <Minimize size={15} aria-hidden /> Restore window
-                </button>
-                <button
-                  type="button"
-                  aria-label={`Close ${maximizedWindow.title}`}
-                  title="Close — back to the dashboard"
-                  onClick={() => workspaceActions.closeWindow(maximizedWindow.id)}
-                  className="ui-btn-ghost ui-btn-sm gap-1.5"
-                >
-                  <X size={14} aria-hidden /> Close
-                </button>
-              </span>
-            </div>
-            <WorkspaceWindow win={maximizedWindow} data={data} actions={workspaceActions} maximized />
-          </div>
-        </div>
-      )}
 
       {settingsOpen && renderSettings(false, () => setSettingsOpen(false))}
 
@@ -2591,88 +2912,6 @@ export function App() {
         </Sheet>
       )}
 
-      {maximizedPanel && !data.dataTreeOpen && (
-        <div className="fixed inset-0 z-50 bg-[var(--bg)]" role="dialog" aria-modal="true" aria-label={`${maximizedPanel.title} maximized`}>
-          {/* Floating title + controls: overlaid at the top, staying fixed
-              and visible while the maximized content scrolls underneath. */}
-          <div className="pointer-events-none absolute inset-x-0 top-0 z-20 pt-safe">
-            <div className="mx-auto flex w-full max-w-7xl items-start gap-2 px-4 py-3 sm:px-6">
-              <div
-                className="pointer-events-auto flex min-w-0 items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 shadow-md"
-                onDoubleClick={() => setMaximizedId(null)}
-                title="Double-click to restore this panel to its place on the desktop"
-              >
-                <span aria-hidden className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: ACCENT_HEX[maximizedPanel.accent] }} />
-                <div className="min-w-0">
-                  <h2 className="truncate font-display text-lg leading-tight font-semibold">{maximizedPanel.title}</h2>
-                  <p className="ui-label">{TYPE_LABEL[maximizedPanel.type]} · maximized{panelModeEntity(maximizedPanel) ? ` · Mode: ${panelModeLabel(maximizedPanel)}` : ""}</p>
-                </div>
-              </div>
-              {panelModeEntity(maximizedPanel) && (
-                <div className="pointer-events-auto hidden items-center rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 shadow-md sm:flex">
-                  <PanelModeBar compact panel={maximizedPanel} onPanelChange={(pn) => replacePanel(pn.id, () => pn, false)} />
-                </div>
-              )}
-              <div className="ml-auto flex shrink-0 gap-1.5">
-                <button
-                  type="button"
-                  aria-label={`Export ${maximizedPanel.title}`}
-                  onClick={() => exportPanel(maximizedPanel, data)}
-                  className="pointer-events-auto ui-btn-icon shadow-md"
-                >
-                  <Download size={16} aria-hidden />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMaximizedId(null)}
-                  className="pointer-events-auto ui-btn-primary gap-2 shadow-md"
-                >
-                  <Minimize size={15} aria-hidden /> Restore
-                </button>
-                <button
-                  type="button"
-                  aria-label={`Close ${maximizedPanel.title} maximized view`}
-                  title="Close the maximized view"
-                  onClick={() => setMaximizedId(null)}
-                  className="pointer-events-auto ui-btn-icon shadow-md"
-                >
-                  <X size={16} aria-hidden />
-                </button>
-              </div>
-            </div>
-          </div>
-          <div className="h-full overflow-y-auto px-4 pt-28 pb-8 sm:px-6">
-            <div className="mx-auto w-full max-w-7xl ui-section-card p-5 sm:p-7">
-              <div className="mx-auto max-w-4xl text-base">
-                <SupervisorMetaStrip panel={maximizedPanel} />
-                <PanelBody
-                  panel={maximizedPanel}
-                  data={data}
-                  customizing={false}
-                  onOpenRecord={(kind, id) => {
-                    setMaximizedId(null);
-                    openRecord(kind, id);
-                  }}
-                  onToggleTask={(itemIdx) =>
-                    replacePanel(
-                      maximizedPanel.id,
-                      (pn) => ({ ...pn, items: pn.items.map((it, i) => (i === itemIdx ? { ...it, done: !it.done } : it)) }),
-                      false,
-                    )
-                  }
-                  onPanelChange={(pn) => {
-                    if (pn.mode !== maximizedPanel.mode) pushActivity(`Panel “${maximizedPanel.title}” switched to ${panelModeLabel(pn)} mode`);
-                    replacePanel(pn.id, () => pn, false);
-                  }}
-                  onOpenRelatedPanel={(kind) => openRelatedPanel(kind)}
-                  onOpenAsPanel={(kind) => openEntityAsPanel(kind)}
-                />
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
       {editingPanel && (
         <EditPanelSheet
           panel={editingPanel}
@@ -2692,8 +2931,13 @@ export function App() {
             <PanelQueryDialog
               panel={qp}
               data={data}
-              onClose={() => setQueryEditPanelId(null)}
+              onClose={() => {
+                setQueryEditPanelId(null);
+                setQueryBuilderFull(false);
+              }}
+              onFullChange={setQueryBuilderFull}
               onSave={(spec) => {
+                pushPanelHistory(qp);
                 const prevSpec = qp.querySpec;
                 const prevEntity = qp.entity;
                 replacePanel(qp.id, (pn) => ({ ...pn, querySpec: spec, entity: spec.entity === "transaction" ? "transactions" : spec.entity }));
@@ -2702,6 +2946,7 @@ export function App() {
                   run: () => replacePanel(qp.id, (pn) => ({ ...pn, querySpec: prevSpec, entity: prevEntity })),
                 });
                 setQueryEditPanelId(null);
+                setQueryBuilderFull(false);
               }}
             />
           );
@@ -2722,8 +2967,14 @@ export function App() {
             applyTemplate.mutate({ builtinKey: null, customId: id });
           }}
           onUnload={() => unloadTemplate.mutate()}
-          onTogglePanel={(id, visible) => replacePanel(id, (pn) => ({ ...pn, visible }))}
-          onMaximizePanel={(id) => setMaximizedId(id)}
+          onTogglePanel={(id, visible) => {
+            if (visible) flashPanel(id);
+            replacePanel(id, (pn) => ({ ...pn, visible }));
+          }}
+          onMaximizePanel={(id) => {
+            flashPanel(id);
+            setMaximizedId(id);
+          }}
         />
       ) : (
         <button
@@ -2740,49 +2991,6 @@ export function App() {
 }
 
 // -------------------------------------------------------------- panel card
-
-interface PanelCardProps {
-  panel: Panel;
-  data: Data;
-  customizing: boolean;
-  isDropTarget: boolean;
-  onOpenRecord: (kind: RecordKind, id: number) => void;
-  onClose: () => void;
-  onMaximize: () => void;
-  onEdit: () => void;
-  onMove: (dir: -1 | 1) => void;
-  onToggleWidth: () => void;
-  onToggleHeight: () => void;
-  onDuplicate: () => void;
-  onDelete: () => void;
-  onToggleTask: (idx: number) => void;
-  onPanelChange?: (panel: Panel) => void;
-  onOpenRelatedPanel?: (kind: RecordKind) => void;
-  onOpenAsPanel?: (kind: RecordKind) => void;
-  /** Per-panel refresh: reload this panel's content (refetch + remount). */
-  onRefresh?: () => void;
-  /** Open the query builder for THIS panel's query: the panel is
-   * bound to the query built there, and updates from the edited
-   * query. Offered on query-bound panels (query / chart / pie). */
-  onEditQuery?: () => void;
-  /** The one active panel — recorded in the settings and restored as active on load. */
-  active?: boolean;
-  onActivate?: () => void;
-  onDragStart: () => void;
-  onDragEnter: () => void;
-  /** Drop on this panel: the side of the panel the pointer was
-   * over — the dragged panel docks on that side of this one. */
-  onDrop: (side: "left" | "right") => void;
-  onDragEnd: () => void;
-  /** Overlap layout: the panel floats on the desktop at this geometry
-   * (from its saved posX/posY/winWidth/winHeight, cascaded when not
-   * placed yet). Dragging the title chip moves it; the corner handle
-   * resizes it; both persist through onGeometryChange on release. */
-  overlap?: boolean;
-  overlapGeom?: { x: number; y: number; w: number; h: number };
-  onGeometryChange?: (patch: Partial<Panel>) => void;
-  onBringToFront?: () => void;
-}
 
 // Supervisor provenance: in supervisor mode (the library flag),
 // a panel shows the metadata behind its view — the underlying
@@ -2801,218 +3009,6 @@ function SupervisorMetaStrip({ panel }: { panel: Panel }) {
       {model.tableOnly ? "configured SQL — generic table endpoint" : `${model.controller} controller (Lookup)`}
       {model.showInMasterView === false ? " · Not shown in the master data view" : ""}
     </p>
-  );
-}
-
-function PanelCard(props: PanelCardProps) {
-  const { panel, data, customizing } = props;
-  const [refreshNonce, setRefreshNonce] = useState(0);
-  const [liveGeom, setLiveGeom] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
-  const geom = liveGeom ?? props.overlapGeom;
-  const startTitleDrag = (e: React.PointerEvent) => {
-    if (!props.overlap || !geom) return;
-    if ((e.target as HTMLElement).closest("button")) return;
-    e.preventDefault();
-    props.onBringToFront?.();
-    const startX = e.clientX;
-    const startY = e.clientY;
-    const orig = { ...geom };
-    let last = orig;
-    const move = (ev: PointerEvent) => {
-      last = { ...orig, x: Math.max(0, orig.x + ev.clientX - startX), y: Math.max(0, orig.y + ev.clientY - startY) };
-      setLiveGeom(last);
-    };
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      setLiveGeom(null);
-      props.onGeometryChange?.({ posX: Math.round(last.x), posY: Math.round(last.y) });
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-  };
-  const startPanelResize = (e: React.PointerEvent) => {
-    if (!props.overlap || !geom) return;
-    e.stopPropagation();
-    props.onBringToFront?.();
-    const startX = e.clientX;
-    const startY = e.clientY;
-    const orig = { ...geom };
-    let last = orig;
-    const move = (ev: PointerEvent) => {
-      last = { ...orig, w: Math.max(300, Math.min(2000, orig.w + ev.clientX - startX)), h: Math.max(220, Math.min(1600, orig.h + ev.clientY - startY)) };
-      setLiveGeom(last);
-    };
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      setLiveGeom(null);
-      props.onGeometryChange?.({ winWidth: Math.round(last.w), winHeight: Math.round(last.h) });
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-  };
-  const accent = ACCENT_HEX[panel.accent];
-  const bodyPad = data.density === "compact" ? "px-3.5 pb-3.5" : "px-5 pb-5";
-  const chipCls = "ui-btn-icon pointer-events-auto shadow-md";
-  return (
-    <article
-      id={`panel-${panel.id}`}
-      aria-label={panel.title}
-      onDragEnter={props.onDragEnter}
-      onDragOver={(e) => e.preventDefault()}
-      onDrop={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        // Dock on the side of this panel the pointer is over:
-        // left half docks the dragged panel before this one,
-        // right half after it.
-        const rect = e.currentTarget.getBoundingClientRect();
-        props.onDrop(e.clientX - rect.left < rect.width / 2 ? "left" : "right");
-      }}
-      onDragEnd={props.onDragEnd}
-      onPointerDownCapture={() => {
-        props.onActivate?.();
-        if (props.overlap) props.onBringToFront?.();
-      }}
-      style={props.overlap && geom ? { left: geom.x, top: geom.y, width: `min(${geom.w}px, calc(100% - 16px))`, height: geom.h, zIndex: panel.z } : undefined}
-      className={`bs-card relative flex flex-col overflow-hidden ${panel.span === 2 && !props.overlap ? "md:col-span-2" : ""} ${props.overlap ? "absolute shadow-2xl" : ""} ${props.isDropTarget ? "ring-2 ring-[var(--accent)]" : ""} ${props.active ? "ring-2 ring-[var(--accent)]" : ""} ${customizing ? "cursor-grab" : ""}`}
-    >
-      {/* Floating title + controls: overlaid on the panel, not in a header
-          strip. They stay fixed and visible while the panel's content
-          scrolls underneath them, so the close control never scrolls away. */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start gap-2 p-2.5">
-        <div
-          onPointerDown={props.overlap ? startTitleDrag : undefined}
-          onDoubleClick={() => props.onMaximize()}
-          draggable={!props.overlap}
-          onDragStart={
-            props.overlap
-              ? undefined
-              : (e) => {
-                  e.dataTransfer.effectAllowed = "move";
-                  try {
-                    e.dataTransfer.setData("text/plain", panel.id);
-                  } catch {
-                    // some browsers restrict setData — the drag
-                    // state below still carries the panel id.
-                  }
-                  props.onDragStart();
-                }
-          }
-          onDragEnd={props.onDragEnd}
-          title={props.overlap ? "Drag to move this panel on the desktop" : "Drag to move this panel — drop it on the left or right half of another panel to dock it there"}
-          aria-label={`Drag handle for panel ${panel.title}`}
-          className={`pointer-events-auto flex min-w-0 items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 shadow-md ${props.overlap ? "cursor-grab touch-none select-none" : "cursor-grab"}`}
-        >
-          <span aria-hidden className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: accent }} />
-          <div className="min-w-0">
-            <h2 className="truncate font-display text-base leading-tight font-semibold">{panel.title}</h2>
-            <p className="truncate ui-label">
-              {TYPE_LABEL[panel.type]} · {panel.span === 2 ? "wide" : "standard"} · {panel.height}
-              {panel.entity !== "none" && <> · source: {entityLabel(panel.entity)}</>}
-              {panelModeEntity(panel) && <> · Mode: {panelModeLabel(panel)}</>}
-            </p>
-          </div>
-        </div>
-        <div className="ml-auto flex shrink-0 gap-1.5">
-          <button
-            type="button"
-            aria-label={`Maximize ${panel.title}`}
-            title="Maximize this panel"
-            onClick={props.onMaximize}
-            className={chipCls}
-          >
-            <Expand size={15} aria-hidden />
-          </button>
-          {props.onEditQuery && (
-            <button
-              type="button"
-              aria-label={`Edit query for ${panel.title}`}
-              title="Edit query — open the query builder for this panel"
-              onClick={props.onEditQuery}
-              className={chipCls}
-            >
-              <Pencil size={15} aria-hidden />
-            </button>
-          )}
-          <button
-            type="button"
-            aria-label={`Refresh panel ${panel.title}`}
-            title="Refresh — reload this panel's content"
-            onClick={() => {
-              setRefreshNonce((n) => n + 1);
-              props.onRefresh?.();
-            }}
-            className={chipCls}
-          >
-            <RefreshCw size={15} aria-hidden />
-          </button>
-          <button
-            type="button"
-            aria-label={`Export ${panel.title}`}
-            title="Export this panel's data"
-            onClick={() => exportPanel(panel, data)}
-            className={chipCls}
-          >
-            <Download size={15} aria-hidden />
-          </button>
-          <button
-            type="button"
-            aria-label={`Close ${panel.title}`}
-            title="Close this panel — removes it from the view only; reopen it in Settings"
-            onClick={props.onClose}
-            className={chipCls}
-          >
-            <X size={15} aria-hidden />
-          </button>
-        </div>
-      </div>
-
-      <div className={props.overlap ? `min-h-0 flex-1 overflow-y-auto pt-20 ${bodyPad}` : `overflow-y-auto pt-20 ${bodyPad} ${panel.height === "tall" ? "max-h-[38rem]" : "max-h-[26rem]"}`}>
-        <SupervisorMetaStrip panel={panel} />
-        <PanelBody key={`refresh-${refreshNonce}`} panel={panel} data={data} customizing={customizing} onOpenRecord={props.onOpenRecord} onToggleTask={props.onToggleTask} onPanelChange={props.onPanelChange} onOpenRelatedPanel={props.onOpenRelatedPanel} onOpenAsPanel={props.onOpenAsPanel} />
-      </div>
-
-      {props.overlap && (
-        <div
-          aria-hidden
-          onPointerDown={startPanelResize}
-          className="absolute right-0 bottom-0 z-20 h-6 w-6 cursor-nwse-resize touch-none"
-          style={{ background: "linear-gradient(135deg, transparent 50%, var(--border) 50%)" }}
-          title="Drag to resize this panel"
-        />
-      )}
-
-      {customizing && (
-        <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--border)] px-3 py-2.5">
-          <span className="mr-1 inline-flex items-center gap-1 font-mono text-[11px] text-[var(--dim)]">
-            <GripVertical size={13} aria-hidden /> drag to dock
-          </span>
-          <ToolBtn label={`Move ${panel.title} earlier`} onClick={() => props.onMove(-1)}>
-            <ArrowUp size={15} aria-hidden />
-          </ToolBtn>
-          <ToolBtn label={`Move ${panel.title} later`} onClick={() => props.onMove(1)}>
-            <ArrowDown size={15} aria-hidden />
-          </ToolBtn>
-          <ToolBtn label={`${panel.span === 2 ? "Make narrow" : "Make wide"}: ${panel.title}`} onClick={props.onToggleWidth}>
-            {panel.span === 2 ? <Minimize2 size={15} aria-hidden /> : <Maximize2 size={15} aria-hidden />}
-          </ToolBtn>
-          <ToolBtn label={`Toggle height: ${panel.title}`} onClick={props.onToggleHeight}>
-            <span className="font-mono text-[11px]">{panel.height === "tall" ? "TALL" : "STD"}</span>
-          </ToolBtn>
-          <ToolBtn label={`Edit ${panel.title}`} onClick={props.onEdit}>
-            <Pencil size={15} aria-hidden />
-          </ToolBtn>
-          <ToolBtn label={`Duplicate ${panel.title}`} onClick={props.onDuplicate}>
-            <Copy size={15} aria-hidden />
-          </ToolBtn>
-          <ToolBtn label={`Delete ${panel.title}`} onClick={props.onDelete}>
-            <Trash2 size={15} aria-hidden />
-          </ToolBtn>
-        </div>
-      )}
-    </article>
   );
 }
 
@@ -3752,15 +3748,6 @@ function SqlViewSelect({ kind, value, onChange, id, purpose = "lookup" }: { kind
   );
 }
 
-// Whether a panel carries the mode contract (it is bound to an
-// entity): the mode — view / lookup / graph / search — decides what
-// the panel shows. Mirrors the resolution PanelBody uses.
-const PANEL_MODE_NATURAL: Partial<Record<PanelType, RecordKind>> = { master: "master", transactions: "transaction", activity: "activity" };
-const panelModeEntity = (panel: Panel): RecordKind | undefined => {
-  if (panel.type === "query") return undefined;
-  if (panel.entity !== "none") return panel.entity === "transactions" ? "transaction" : panel.entity;
-  return PANEL_MODE_NATURAL[panel.type];
-};
 const panelModeLabel = (panel: Panel): string => PANEL_MODES.find((m) => m.mode === panel.mode)?.label ?? panel.mode;
 
 function PanelModeBar({
@@ -4300,6 +4287,15 @@ function PanelViewContent({
   // A record-list panel bound (in Settings) to a different entity than its
   // own lists that entity's records instead, in the same generic list.
   if (panel.type === "query") {
+    return <QueryResultPanel panel={panel} data={data} onOpenRecord={onOpenRecord} onPanelChange={onPanelChange} />;
+  }
+
+  // A row panel (list / master / transactions / activity / stat) that
+  // carries a query built in its query builder shows that query's
+  // results — the builder is reachable from every such panel's
+  // header, and what it saves is what the panel shows. The panel's
+  // Back link returns it to the list it showed before.
+  if (panel.querySpec != null && (panel.type === "master" || panel.type === "transactions" || panel.type === "activity" || panel.type === "list" || panel.type === "stat")) {
     return <QueryResultPanel panel={panel} data={data} onOpenRecord={onOpenRecord} onPanelChange={onPanelChange} />;
   }
 
@@ -5552,6 +5548,7 @@ function SettingsSheet({
   onToggleVisible,
   onServiceBase,
   onReset,
+  formWindows,
   onWindowToggle,
   onCloseAllWindows,
   onEntityGroups,
@@ -5588,6 +5585,9 @@ function SettingsSheet({
   onServiceBase: (base: string) => void;
   onReset: () => void;
   onWindowToggle: (id: string, open: boolean) => void;
+  /** The form panels open in the Dockview engine right now —
+   * the Windows section lists them (title + detail per form). */
+  formWindows?: { id: string; title: string; detail: string }[];
   onCloseAllWindows: () => void;
   onEntityGroups: (groups: EntityGroups) => void;
   onEntityFormUrls: (urls: Record<string, EntityFormUrlConfig>) => void;
@@ -5642,6 +5642,12 @@ function SettingsSheet({
   const [relVia, setRelVia] = useState("masterId");
   const [relDesc, setRelDesc] = useState("");
   const [relNote, setRelNote] = useState("");
+  // Settings opens SHORT: the everyday settings an end user changes
+  // (panels, layout, background, color, density, windows, templates)
+  // are on the surface; everything technical or configuration-only
+  // lives behind the one "Advanced & configuration" disclosure at
+  // the end — still one Settings surface, one place, but no overload.
+  const [showAdvanced, setShowAdvanced] = useState(false);
 
   const saveAs = useMutation({
     mutationFn: async () =>
@@ -5786,36 +5792,6 @@ function SettingsSheet({
             )}
           </div>
         </section>
-
-        <section>
-          <h3 className={sectionTitle}>Density</h3>
-          <div className="mt-2 flex gap-2" role="group" aria-label="Density">
-            {(["comfortable", "compact"] as const).map((d) => (
-              <button
-                key={d}
-                type="button"
-                aria-pressed={data.density === d}
-                onClick={() => onDensity(d)}
-                className={`rounded-lg px-3.5 py-2 text-sm capitalize ${data.density === d ? "bg-[var(--accent)] text-[var(--on-accent)]" : "border border-[var(--border)] bg-[var(--surface)]"}`}
-              >
-                {d}
-              </button>
-            ))}
-          </div>
-        </section>
-
-        <section>
-          <h3 className={sectionTitle}>Keyboard shortcuts</h3>
-          <ul className="mt-1 space-y-1 text-sm text-[var(--dim)]">
-            <li><span className="font-mono text-[13px] text-[var(--text)]">?</span> — open or close the Ask panel</li>
-            <li><span className="font-mono text-[13px] text-[var(--text)]">Alt+1 … Alt+4</span> — switch the layout: Docked, Stacked, Desktop, Overlap</li>
-            <li><span className="font-mono text-[13px] text-[var(--text)]">Alt+T</span> — show or hide the Data Tree dock</li>
-            <li><span className="font-mono text-[13px] text-[var(--text)]">Alt+Q</span> — show or hide the Query View panel</li>
-            <li><span className="font-mono text-[13px] text-[var(--text)]">Esc</span> — close the Ask panel</li>
-          </ul>
-          <p className="mt-1.5 text-xs text-[var(--dim)]">Shortcuts never fire while you are typing in a field, and Tab moves through the controls in the order they appear on the page.</p>
-        </section>
-
         <section>
           <h3 className={sectionTitle}>Layout — Docked / Stacked / Desktop / Overlap</h3>
           <p className="mt-1 text-sm text-[var(--dim)]">
@@ -5827,6 +5803,9 @@ function SettingsSheet({
             drag its corner to resize it; Maximize fills the screen and Restore returns it to exactly the place and size it had. Panels are shown and hidden from the{" "}
             <span className="font-medium text-[var(--text)]">View menu</span> and from here in Settings — the Data Tree and the Query View each have their own
             toggle in the View menu. Every choice saves as you make it and is restored when the app reopens.
+          </p>
+          <p className="mt-2 text-sm text-[var(--dim)]">
+            The panels run on the <span className="font-medium text-[var(--text)]">Dockview panel engine</span> (pinned v{PANEL_ENGINE.version}, behind the library's own panel controls): drag a panel by its tab to dock it somewhere else, drag a tab out to float it, and use the header buttons to dock, undock, maximize, or close it. Hidden panels stay loaded, so a form you were filling in is exactly as you left it when you come back.
           </p>
           <div className="mt-3 flex flex-col gap-3 sm:flex-row">
             <div aria-hidden className="flex h-44 flex-1 overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface-alt)]/40">
@@ -5863,7 +5842,6 @@ function SettingsSheet({
             </div>
           </div>
         </section>
-
         <section>
           <h3 className={sectionTitle}>Clicking an entity opens</h3>
           <p className="mt-1 text-sm text-[var(--dim)]">
@@ -5891,32 +5869,6 @@ function SettingsSheet({
             </button>
           </div>
         </section>
-
-        <section>
-          <h3 className={sectionTitle}>Open views in panels</h3>
-          <p className="mt-1 text-sm text-[var(--dim)]">
-            On: views open in panels. Off: views open full-page, like a browser window, and the panel layout stays as you left it.
-          </p>
-          <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label="Open views in panels on or off">
-            <button
-              type="button"
-              aria-pressed={data.openViewsInPanels}
-              onClick={() => onOpenViewsInPanels(true)}
-              className={`rounded-lg px-3.5 py-2 text-sm ${data.openViewsInPanels ? "bg-[var(--accent)] font-medium text-[var(--on-accent)]" : "border border-[var(--border)] bg-[var(--surface)]"}`}
-            >
-              In panels
-            </button>
-            <button
-              type="button"
-              aria-pressed={!data.openViewsInPanels}
-              onClick={() => onOpenViewsInPanels(false)}
-              className={`rounded-lg px-3.5 py-2 text-sm ${!data.openViewsInPanels ? "bg-[var(--accent)] font-medium text-[var(--on-accent)]" : "border border-[var(--border)] bg-[var(--surface)]"}`}
-            >
-              Like a browser window (full page)
-            </button>
-          </div>
-        </section>
-
         <section>
           <h3 className={sectionTitle}>Background</h3>
           <p className="mt-1 text-sm text-[var(--dim)]">
@@ -5940,7 +5892,6 @@ function SettingsSheet({
             ))}
           </div>
         </section>
-
         <section>
           <h3 className={sectionTitle}>Color scheme</h3>
           <p className="mt-1 text-sm text-[var(--dim)]">
@@ -5961,387 +5912,37 @@ function SettingsSheet({
             ))}
           </div>
         </section>
-
         <section>
-          <h3 className={sectionTitle}>Window panels & appearance</h3>
-          <p className="mt-1 text-sm text-[var(--dim)]">
-            Settings itself, the Query window, and every Screens window are window panels: a solid background of their own, a title bar tinted
-            with the active scheme's color, a strong border and shadow, over a dimmed, blurred dashboard — so a window never looks like the page
-            showing through it. This preview is live: it uses the same background scheme as the window you're reading.
-          </p>
-          <div className="window-panel mt-3 overflow-hidden" aria-hidden>
-            <div className="window-titlebar ui-titlebar-sm">
-              <span className="flex items-center gap-1.5">
-                <span className="ui-dot bg-[#e0655a]" />
-                <span className="ui-dot bg-[#e8b64c]" />
-                <span className="ui-dot bg-[#5cb85c]" />
-              </span>
-              <span className="ui-title-sm">Window preview — {COLOR_SCHEMES.find((s) => s.key === data.colorScheme)?.label ?? "Indigo"} scheme</span>
-            </div>
-            <div className="flex flex-wrap gap-x-4 gap-y-1.5 px-3 py-2.5 font-mono text-[11px] text-[var(--dim)]">
-              <span className="inline-flex items-center gap-1.5"><span className="h-3 w-3 rounded border border-[var(--window-border)] bg-[var(--window-bg)]" /> window background</span>
-              <span className="inline-flex items-center gap-1.5"><span className="h-3 w-3 rounded border border-[var(--window-border)] bg-[var(--window-header-bg)]" /> title bar</span>
-              <span className="inline-flex items-center gap-1.5"><span className="h-3 w-3 rounded border border-[var(--border)] bg-[var(--bg)]" /> page behind</span>
-              <span className="inline-flex items-center gap-1.5"><span className="h-3 w-3 rounded-full" style={{ background: COLOR_SCHEMES.find((s) => s.key === data.colorScheme)?.accent ?? "#5B5BD6" }} /> accent</span>
-            </div>
-          </div>
-          <p className="mt-2 text-xs text-[var(--dim)]">Pick a different background or color scheme above and the window background, title bars, accents, and this preview all follow it — the 3D window look (tinted title bar, strong border, deep shadow) stays in both backgrounds.</p>
-        </section>
-
-        <section>
-          <h3 className={sectionTitle}>Interface standards</h3>
-          <p className="mt-1 text-sm text-[var(--dim)]">
-            One standard for every similar surface, so the same kind of element looks and behaves the same everywhere it appears: the one accent action and the one bordered action below are the
-            same buttons on every panel, window, sheet, and form; every text field is the same box; every toggle is the same pill (accent when on); every micro-label is the same mono uppercase
-            label; and every window carries the same title bar — the three dots (red closes, yellow collapses, green maximizes), the same title size, and the same square icon controls for
-            Maximize / Restore and Close, in the same order.
-          </p>
-          <div className="ui-section-card mt-3 space-y-3 p-3.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="ui-btn-primary">Primary action</span>
-              <span className="ui-btn-secondary">Secondary action</span>
-              <span className="ui-btn-ghost">Ghost</span>
-              <span className="ui-btn-danger">Delete</span>
-              <span className="ui-btn-icon" aria-hidden>
-                <X size={15} aria-hidden />
-              </span>
-              <span className="ui-btn-primary ui-btn-sm">Small primary</span>
-              <span className="ui-btn-secondary ui-btn-sm">Small secondary</span>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button type="button" aria-pressed="true" className="ui-chip">
-                Toggle on
-              </button>
-              <button type="button" aria-pressed="false" className="ui-chip">
-                Toggle off
-              </button>
-              <input aria-label="Standard text field" placeholder="The standard text field" className="ui-input min-w-0 flex-1" />
-            </div>
-            <div className="window-panel overflow-hidden" aria-hidden>
-              <div className="window-titlebar ui-titlebar-sm">
-                <span className="flex items-center gap-1.5">
-                  <span className="ui-dot bg-[#e0655a]" />
-                  <span className="ui-dot bg-[#e8b64c]" />
-                  <span className="ui-dot bg-[#5cb85c]" />
-                </span>
-                <span className="ui-title-sm">The standard title bar</span>
-                <span className="ui-subtitle">subtitle in mono</span>
-                <span className="ui-btn-icon ui-btn-icon-sm ml-auto">
-                  <Expand size={14} aria-hidden />
-                </span>
-                <span className="ui-btn-icon ui-btn-icon-sm">
-                  <X size={14} aria-hidden />
-                </span>
-              </div>
-              <p className="px-3 py-2 text-xs text-[var(--dim)]">Sheets, the Query window, the query builder, workspace windows, views, and the Ask panel all use this bar — only the title changes.</p>
-            </div>
-            <p className="ui-label">The standard micro-label — field labels and section titles</p>
-          </div>
-        </section>
-
-        <AskPromptConfigSection data={data} />
-
-        <section>
-          <h3 className={sectionTitle}>Entity form URLs</h3>
-          <p className="mt-1 text-sm text-[var(--dim)]">
-            Each entity declares the URL that opens its form from the MVC action. The template's <span className="font-mono text-xs">{"{id}"}</span> placeholder is
-            replaced with the selected record's key — the key from the master data Lookup — and the path is appended to the .NET service base above.
-            Choose where the form opens: <span className="font-medium text-[var(--text)]">Panel</span> opens the MVC panel here (and Ask can work through it by voice,
-            field by field); <span className="font-medium text-[var(--text)]">New window</span> opens the URL itself in a new browser window.
-            An optional <span className="font-medium text-[var(--text)]">Print URL template</span> adds a Print button beside Open on the record's page, opening that print URL.
-          </p>
-          <div className="mt-3 space-y-2">
-            {SERVICE_MODEL.map((sv) => {
-              const current: EntityFormUrlConfig = data.entityFormUrls[sv.kind] ?? { url: sv.formUrl, open: "panel" };
-              return (
-                <form
-                  key={`${sv.kind}-${current.url}-${current.open}-${current.printUrl ?? ""}`}
-                  className="flex flex-wrap items-end gap-2 ui-section-card px-3 py-2.5"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const fd = new FormData(e.currentTarget);
-                    const url = String(fd.get("url") ?? "").trim();
-                    const open = String(fd.get("open") ?? "panel") === "window" ? "window" : "panel";
-                    const printUrl = String(fd.get("printUrl") ?? "").trim();
-                    if (url) onEntityFormUrls({ ...data.entityFormUrls, [sv.kind]: { url, open, ...(printUrl ? { printUrl } : {}) } });
-                  }}
-                >
-                  <span className="min-w-32 flex-1">
-                    <label htmlFor={`form-url-${sv.kind}`} className="mb-1 block ui-label">{sv.label} — form URL template</label>
-                    <input id={`form-url-${sv.kind}`} name="url" defaultValue={current.url} placeholder="/Controller/Edit/{id}" className="w-full ui-input font-mono" />
-                  </span>
-                  <span className="min-w-40 flex-1">
-                    <label htmlFor={`print-url-${sv.kind}`} className="mb-1 block ui-label">{sv.label} — print URL template (optional)</label>
-                    <input id={`print-url-${sv.kind}`} name="printUrl" defaultValue={current.printUrl ?? ""} placeholder="/Controller/Print/{id}" className="w-full ui-input font-mono" />
-                  </span>
-                  <span>
-                    <label htmlFor={`form-open-${sv.kind}`} className="mb-1 block ui-label">Opens in</label>
-                    <select id={`form-open-${sv.kind}`} name="open" defaultValue={current.open} aria-label={`Where the ${sv.label} form opens`} className="ui-input">
-                      <option value="panel">Panel</option>
-                      <option value="window">New window</option>
-                    </select>
-                  </span>
-                  <button type="submit" aria-label={`Save the ${sv.label} form URL`} className="ui-btn-primary">Save</button>
-                </form>
-              );
-            })}
-          </div>
-        </section>
-
-        <section>
-          <h3 className={sectionTitle}>Relationships &amp; filters</h3>
-          <p className="mt-1 text-sm text-[var(--dim)]">
-            The query configuration the supervisor&apos;s queries and the metadata views are built from — stored with the dashboard&apos;s configuration data, not in any panel.{" "}
-            <span className="font-medium text-[var(--text)]">Relationship mappings</span> say how the entities join (the field on the second entity that points back at the first); a supervisor writes
-            queries through these mappings and saves them as views in the Query window. <span className="font-medium text-[var(--text)]">Filters</span> are per entity: for a non-supervisor caller,
-            query results default to their own ownership — the records whose ownership field names them — and the field (usually Created by) is adjustable per entity, or the filter can be removed
-            entirely. Supervisors are never filtered. The host MVC app passes the logged-in user, the role, and the supervisor flag to the library methods; nothing here decides them.
-          </p>
-          <div className="mt-3 space-y-2">
-            {relationshipsOf(data).map((r) => (
-              <div key={r.id} className="ui-toolbar">
-                <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-medium">
-                    {SERVICE_MODEL.find((s) => s.kind === r.from)?.label ?? r.from} → {SERVICE_MODEL.find((s) => s.kind === r.to)?.label ?? r.to}
-                    <span className="ml-2 font-mono text-[11px] text-[var(--dim)]">via {r.via}</span>
-                  </span>
-                  {r.description && <span className="block truncate text-xs text-[var(--dim)]">{r.description}</span>}
-                </span>
-                <button
-                  type="button"
-                  aria-label={`Remove relationship ${r.from} to ${r.to}`}
-                  onClick={() => {
-                    onRelationships(relationshipsOf(data).filter((x) => x.id !== r.id));
-                    setRelNote(`Removed the ${r.from} → ${r.to} mapping. Panels and supervisor queries that used it fall back to the remaining mappings.`);
-                  }}
-                  className="ui-btn-secondary ui-btn-sm"
-                >
-                  Remove
-                </button>
-              </div>
-            ))}
-            {relationshipsOf(data).length === 0 && <p className="text-sm text-[var(--dim)]">No relationship mappings — add the first one below.</p>}
-          </div>
-          <form
-            className="mt-3 flex flex-wrap items-end gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (relFrom === relTo) {
-                setRelNote("A relationship maps two different entities — pick a different From or To.");
-                return;
-              }
-              if (!relVia.trim()) {
-                setRelNote("Name the via field — the field on the second entity that points back at the first (for example masterId).");
-                return;
-              }
-              const next: RelationshipMapping = {
-                id: `rel-${Date.now().toString(36)}`,
-                from: relFrom,
-                to: relTo,
-                via: relVia.trim(),
-                description: relDesc.trim(),
-              };
-              onRelationships([...relationshipsOf(data), next]);
-              setRelDesc("");
-              setRelNote(`Added the ${relFrom} → ${relTo} mapping (via ${next.via}). Supervisor queries and related-entity panels can use it right away.`);
-            }}
-          >
-            <span>
-              <label htmlFor="rel-from" className="mb-1 block ui-label">From entity</label>
-              <select id="rel-from" value={relFrom} onChange={(e) => setRelFrom(e.target.value as RecordKind)} className="ui-input">
-                {SERVICE_MODEL.map((s) => (
-                  <option key={s.kind} value={s.kind}>{s.label}</option>
-                ))}
-              </select>
-            </span>
-            <span>
-              <label htmlFor="rel-to" className="mb-1 block ui-label">To entity</label>
-              <select
-                id="rel-to"
-                value={relTo}
-                onChange={(e) => {
-                  const to = e.target.value as RecordKind;
-                  setRelTo(to);
-                  const firstField = SERVICE_MODEL.find((s) => s.kind === to)?.fields[0]?.name ?? "";
-                  if (firstField) setRelVia(firstField);
-                }}
-                className="ui-input"
+          <h3 className={sectionTitle}>Density</h3>
+          <div className="mt-2 flex gap-2" role="group" aria-label="Density">
+            {(["comfortable", "compact"] as const).map((d) => (
+              <button
+                key={d}
+                type="button"
+                aria-pressed={data.density === d}
+                onClick={() => onDensity(d)}
+                className={`rounded-lg px-3.5 py-2 text-sm capitalize ${data.density === d ? "bg-[var(--accent)] text-[var(--on-accent)]" : "border border-[var(--border)] bg-[var(--surface)]"}`}
               >
-                {SERVICE_MODEL.map((s) => (
-                  <option key={s.kind} value={s.kind}>{s.label}</option>
-                ))}
-              </select>
-            </span>
-            <span>
-              <label htmlFor="rel-via" className="mb-1 block ui-label">Via field (on the To entity)</label>
-              <select id="rel-via" value={relVia} onChange={(e) => setRelVia(e.target.value)} className="ui-input">
-                {(SERVICE_MODEL.find((s) => s.kind === relTo)?.fields ?? []).map((f) => (
-                  <option key={f.name} value={f.name}>{f.label} ({f.name})</option>
-                ))}
-              </select>
-            </span>
-            <span className="min-w-44 flex-1">
-              <label htmlFor="rel-desc" className="mb-1 block ui-label">Description</label>
-              <input id="rel-desc" value={relDesc} onChange={(e) => setRelDesc(e.target.value)} placeholder="What this relationship means" className="w-full ui-input" />
-            </span>
-            <button type="submit" className="ui-btn-primary">
-              Add mapping
-            </button>
-          </form>
-
-          <h4 className={`${sectionTitle} mt-5`}>Filters — ownership (created by), per entity</h4>
-          <p className="mt-1 text-sm text-[var(--dim)]">
-            For each entity, the field a non-supervisor&apos;s query results are filtered by: only records whose field names the logged-in user come back (records with no creator recorded still
-            show). Pick “No ownership filter” to remove an entity&apos;s filter. You are {me} ({myRole}){callerContextOf(data).supervisor ? " — a supervisor caller, so your own results are never filtered" : ""}.
-          </p>
-          <div className="mt-3 space-y-2">
-            {SERVICE_MODEL.map((sv) => {
-              const resolved = ownershipFieldFor(sv.kind, data.ownershipConfig);
-              const savedField = data.ownershipConfig[sv.kind]?.field;
-              return (
-                <div key={sv.kind} className="ui-toolbar">
-                  <span className="min-w-0 flex-1">
-                    <span className="block font-display text-sm font-semibold">{sv.label}</span>
-                    <span className="block font-mono text-[11px] text-[var(--dim)]">
-                      {resolved ? `filtering on ${fieldLabelFor(sv.kind, resolved)} (${resolved})${savedField === undefined ? " — the default" : ""}` : "no ownership filter"}
-                    </span>
-                  </span>
-                  <label className="sr-only" htmlFor={`own-field-${sv.kind}`}>Ownership filter field for {sv.label}</label>
-                  <select
-                    id={`own-field-${sv.kind}`}
-                    value={savedField ?? resolved ?? ""}
-                    onChange={(e) => {
-                      onOwnershipConfig({ ...data.ownershipConfig, [sv.kind]: { field: e.target.value } });
-                      setRelNote(e.target.value ? `${sv.label}: the ownership filter now uses the ${e.target.value} field.` : `${sv.label}: the ownership filter is removed — non-supervisor results for this entity are unfiltered.`);
-                    }}
-                    className="ui-input"
-                  >
-                    <option value="">No ownership filter</option>
-                    {sv.fields.map((f) => (
-                      <option key={f.name} value={f.name}>
-                        {f.label} ({f.name})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              );
-            })}
-          </div>
-
-          <h4 className={`${sectionTitle} mt-5`}>Export / import — mappings, filters, and saved views</h4>
-          <p className="mt-1 text-sm text-[var(--dim)]">
-            One JSON file carries the relationship mappings, the filter configuration, and the saved views ({data.savedViews.length} saved) — between environments and between users: export here, and
-            another user imports the file into their copy. On import, the file&apos;s mappings and filters replace the current ones; its saved views are added, skipping names you already have, and
-            each view keeps the name of the user who saved it.
-          </p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                const exp = buildViewsExport({ relationships: relationshipsOf(data), ownershipConfig: data.ownershipConfig, savedViews: data.savedViews, exportedBy: callerContextOf(data).user });
-                const blob = new Blob([JSON.stringify(exp, null, 2)], { type: "application/json" });
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement("a");
-                a.href = url;
-                a.download = "dashboard-views.json";
-                a.click();
-                URL.revokeObjectURL(url);
-                setRelNote(`Exported ${exp.relationships.length} relationship mapping(s), the filter configuration, and ${exp.savedViews.length} saved view(s) — another user can import the file into their copy.`);
-              }}
-              className="ui-btn-primary gap-1.5"
-            >
-              <Download size={15} aria-hidden /> Export mappings, filters &amp; views (JSON)
-            </button>
-            <label className="ui-btn-secondary cursor-pointer gap-1.5">
-              <Upload size={15} aria-hidden /> Import…
-              <input
-                type="file"
-                accept="application/json,.json"
-                className="sr-only"
-                aria-label="Import mappings, filters, and views JSON file"
-                onChange={async (e) => {
-                  const file = e.target.files?.[0];
-                  e.target.value = "";
-                  if (!file) return;
-                  const parsed = parseViewsExport(await file.text());
-                  if (!parsed.ok) {
-                    setRelNote(`Nothing was imported: ${parsed.error}`);
-                    return;
-                  }
-                  const merged = mergeViewsImport({ relationships: relationshipsOf(data), ownershipConfig: data.ownershipConfig, savedViews: data.savedViews }, parsed.value);
-                  onRelationships(merged.relationships);
-                  onOwnershipConfig(merged.ownershipConfig);
-                  onSavedViews(merged.savedViews);
-                  setRelNote(
-                    `Imported ${parsed.value.exportedBy ? `from ${parsed.value.exportedBy}: ` : ""}${merged.relationships.length} relationship mapping(s) and the filter configuration replaced yours; ${merged.addedViews} saved view(s) added${merged.skippedViews ? `, ${merged.skippedViews} skipped (names you already have)` : ""}.`,
-                  );
-                }}
-              />
-            </label>
-          </div>
-          {relNote && (
-            <p role="status" className="mt-2 text-sm text-[var(--dim)]">
-              {relNote}
-            </p>
-          )}
-        </section>
-
-        <section>
-          <h3 className={sectionTitle}>Panel data sources</h3>
-          <p className="mt-1 text-sm text-[var(--dim)]">
-            Choose which API entity each panel shows. Record panels list that entity's records; pie, bar, and stat panels compute from it. The choice saves with the layout — and into any template you save from it.
-          </p>
-          <p className="mt-1 text-sm text-[var(--dim)]">
-            Closing a panel (the × on its header) removes it from the dashboard view only — the layout change is saved, the underlying API data is untouched, and you can reopen the panel here.
-          </p>
-          <div className="mt-3 space-y-2">
-            {data.panels.map((pn) => (
-              <div key={pn.id} className="ui-toolbar">
-                <span aria-hidden className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: ACCENT_HEX[pn.accent] }} />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate font-display text-sm font-semibold">{pn.title}</span>
-                  <span className="block font-mono text-[11px] text-[var(--dim)]">{TYPE_LABEL[pn.type]} · {pn.visible ? "open" : "closed"}</span>
-                </span>
-                <select
-                  aria-label={`Entity for panel ${pn.title}`}
-                  value={pn.entity}
-                  onChange={(e) => onPanelEntity(pn.id, e.target.value as EntityKind)}
-                  className="ui-input"
-                >
-                  {ENTITY_OPTIONS.map((o) => (
-                    <option key={o.value} value={o.value}>{o.label}</option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  aria-label={`${pn.visible ? "Close" : "Reopen"} panel ${pn.title}`}
-                  onClick={() => onToggleVisible(pn.id, !pn.visible)}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm ${pn.visible ? "border border-[var(--border)]" : "bg-[var(--accent)] font-medium text-[var(--on-accent)]"}`}
-                >
-                  {pn.visible ? <EyeOff size={14} aria-hidden /> : <Eye size={14} aria-hidden />}
-                  {pn.visible ? "Close" : "Reopen"}
-                </button>
-              </div>
+                {d}
+              </button>
             ))}
-            {data.panels.length === 0 && <p className="text-sm text-[var(--dim)]">This layout has no panels yet.</p>}
           </div>
         </section>
-
         <section>
           <h3 className={sectionTitle}>Windows</h3>
           <p className="mt-1 text-sm text-[var(--dim)]">
-            Windows are the panels on the desktop — records and forms you open. They get the same management as panels: close a window here or from its own Close button and it stays saved with its views; reopen it here any time. Closing a master record's window also closes the panels opened from its linked records. Minimized windows wait on the taskbar at the bottom of the layout.
+            The open forms on the desktop — each one is a panel in the same Dockview engine as the dashboard panels, with one title bar and one set of header controls. “Switch to” brings that form's panel forward (opening a form that is already open never opens a second copy). Closing a master record's form also closes the forms opened from its linked records.
           </p>
           <div className="mt-2 flex flex-wrap gap-2">
             <button type="button" onClick={onNewWindow} className="ui-btn-primary gap-1.5">
-              <Plus size={14} aria-hidden /> New window
+              <Plus size={14} aria-hidden /> Open the example form
             </button>
-            {data.workspaceState.windows.some((w) => w.open) && (
+            {(formWindows?.length ?? 0) > 0 && (
               <button type="button" onClick={onCloseAllWindows} className="ui-btn-secondary gap-1.5" aria-label="Close all open windows">
                 Close all windows
               </button>
             )}
-            {(layoutModeOf(data.layoutMode) === "desktop" || layoutModeOf(data.layoutMode) === "overlap") && data.workspaceState.windows.filter((w) => w.open).length > 1 && (
+            {(layoutModeOf(data.layoutMode) === "desktop" || layoutModeOf(data.layoutMode) === "overlap") && (formWindows?.length ?? 0) > 1 && (
               <>
                 <button type="button" onClick={onCascadeWindows} className="ui-btn-secondary gap-1.5" aria-label="Cascade windows from Settings">
                   Cascade windows
@@ -6352,333 +5953,38 @@ function SettingsSheet({
               </>
             )}
           </div>
-          <p className="mt-2 text-xs text-[var(--dim)]">Switch between open windows by title: “Switch to” brings that window to the front. Forgotten windows are never closed for you — close them here, from their own title bar (red dot or Close), or with Close all windows.</p>
+          <p className="mt-2 text-xs text-[var(--dim)]">Switch between open forms by title: “Switch to” brings that form's panel to the front. Forgotten forms are never closed for you — close them here, from their own tab (Close), or with Close all windows.</p>
           <div className="mt-3 max-h-80 space-y-2 overflow-y-auto pr-1">
-            {data.workspaceState.windows.map((w) => (
+            {(formWindows ?? []).map((w) => (
               <div key={w.id} className="ui-toolbar">
                 <AppWindow size={15} aria-hidden className="shrink-0 text-[var(--accent)]" />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-display text-sm font-semibold">{w.title}</span>
-                  <span className="block font-mono text-[11px] text-[var(--dim)]">
-                    {w.screens.length} view{w.screens.length === 1 ? "" : "s"} · {w.arrangement}
-                    {w.minimized ? " · minimized" : ""} · {w.open ? "open" : "closed"}
-                    
-                    {data.workspaceState.maximizedWindowId === w.id ? " · maximized" : ""}
-                  </span>
+                  <span className="block font-mono text-[11px] text-[var(--dim)]">{w.detail}</span>
                 </span>
-                {w.open && (
-                  <button
-                    type="button"
-                    aria-label={`Switch to window ${w.title}`}
-                    onClick={() => onWindowToggle(w.id, true)}
-                    className="ui-btn-secondary gap-1.5"
-                  >
-                    Switch to
-                  </button>
-                )}
                 <button
                   type="button"
-                  aria-label={`${w.open ? "Close" : "Reopen"} window ${w.title}`}
-                  onClick={() => onWindowToggle(w.id, !w.open)}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm ${w.open ? "border border-[var(--border)]" : "bg-[var(--accent)] font-medium text-[var(--on-accent)]"}`}
+                  aria-label={`Switch to window ${w.title}`}
+                  onClick={() => onWindowToggle(w.id, true)}
+                  className="ui-btn-secondary gap-1.5"
                 >
-                  {w.open ? <EyeOff size={14} aria-hidden /> : <Eye size={14} aria-hidden />}
-                  {w.open ? "Close" : "Reopen"}
+                  Switch to
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Close window ${w.title}`}
+                  onClick={() => onWindowToggle(w.id, false)}
+                  className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm border border-[var(--border)]"
+                >
+                  <EyeOff size={14} aria-hidden /> Close
                 </button>
               </div>
             ))}
-            {data.workspaceState.windows.length === 0 && (
-              <p className="text-sm text-[var(--dim)]">No windows yet — open the Screens workspace from the dashboard's Screens button to create one.</p>
+            {(formWindows ?? []).length === 0 && (
+              <p className="text-sm text-[var(--dim)]">No forms open yet — click a record and its form opens as a panel on the desktop.</p>
             )}
           </div>
         </section>
-
-        <section>
-          <h3 className={sectionTitle}>Entity groups & roles</h3>
-          <p className="mt-1 text-sm text-[var(--dim)]">
-            Relate the entities into groups — the data tree and Lookup present records by these groups. Create and rename groups here, and assign
-            each record to a group. Groups can be limited to roles: you are signed in as{" "}
-            <span className="font-medium text-[var(--text)]">{me}</span> with role <span className="font-medium text-[var(--text)]">{myRole}</span>, so
-            the layout shows you {visibleGroupsOf(data).length} of {eg.groups.length} groups. Roles filter which groups appear in the layout only —
-            every record and function stays available either way.
-          </p>
-
-          <form
-            className="mt-3 flex gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              const name = newGroupName.trim();
-              if (!name) {
-                setGroupError("Give the group a name first.");
-                return;
-              }
-              setGroupError("");
-              saveGroups({ ...eg, groups: [...eg.groups, { id: `g-${Date.now().toString(36)}`, name, roles: [] }] });
-              setNewGroupName("");
-            }}
-          >
-            <input
-              aria-label="New group name"
-              value={newGroupName}
-              onChange={(e) => setNewGroupName(e.target.value)}
-              placeholder="New group name (e.g. Sales, Operations)"
-              className="min-w-0 flex-1 ui-input"
-            />
-            <button type="submit" className="ui-btn-primary shrink-0 gap-1.5">
-              <Plus size={14} aria-hidden /> Create group
-            </button>
-          </form>
-          {groupError && <p role="alert" className="mt-1 text-xs text-red-600">{groupError}</p>}
-
-          <div className="mt-3 space-y-2">
-            {eg.groups.map((g) => {
-              const members = Object.values(eg.assignments).filter((gid) => gid === g.id).length;
-              return (
-                <div key={g.id} className="ui-section-card px-3 py-2.5">
-                  {renamingGroupId === g.id ? (
-                    <form
-                      className="flex gap-2"
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        if (!groupRenameName.trim()) return;
-                        saveGroups({ ...eg, groups: eg.groups.map((x) => (x.id === g.id ? { ...x, name: groupRenameName.trim() } : x)) });
-                        setRenamingGroupId(null);
-                      }}
-                    >
-                      <input aria-label="Group name" value={groupRenameName} onChange={(e) => setGroupRenameName(e.target.value)} className="min-w-0 flex-1 ui-input" />
-                      <button type="submit" className="ui-btn-primary">Save name</button>
-                      <button type="button" className="ui-btn-secondary" onClick={() => setRenamingGroupId(null)}>Cancel</button>
-                    </form>
-                  ) : (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate font-display text-sm font-semibold">{g.name}</span>
-                        <span className="block font-mono text-[11px] text-[var(--dim)]">{members} record{members === 1 ? "" : "s"} · {g.roles.length === 0 ? "all roles" : `roles: ${g.roles.join(", ")}`}</span>
-                      </span>
-                      <button type="button" className="ui-btn-secondary" onClick={() => { setRenamingGroupId(g.id); setGroupRenameName(g.name); }}>
-                        Rename
-                      </button>
-                      <button
-                        type="button"
-                        className="ui-btn-danger-ghost"
-                        onClick={() =>
-                          saveGroups({
-                            ...eg,
-                            groups: eg.groups.filter((x) => x.id !== g.id),
-                            assignments: Object.fromEntries(Object.entries(eg.assignments).filter(([, gid]) => gid !== g.id)),
-                          })
-                        }
-                      >
-                        Delete
-                      </button>
-                    </div>
-                  )}
-                  <label className="mt-2 block">
-                    <span className="mb-1 block ui-label">Visible to roles (comma-separated, blank = all roles)</span>
-                    <input
-                      aria-label={`Roles that see group ${g.name}`}
-                      defaultValue={g.roles.join(", ")}
-                      key={`${g.id}-${g.roles.join(",")}`}
-                      onBlur={(e) => {
-                        const roles = e.target.value.split(",").map((r) => r.trim()).filter(Boolean).slice(0, 12);
-                        if (roles.join(",") !== g.roles.join(",")) saveGroups({ ...eg, groups: eg.groups.map((x) => (x.id === g.id ? { ...x, roles } : x)) });
-                      }}
-                      placeholder="e.g. Admin, Manager"
-                      className="w-full ui-input"
-                    />
-                  </label>
-                </div>
-              );
-            })}
-            {eg.groups.length === 0 && <p className="text-sm text-[var(--dim)]">No groups yet — create the first one above.</p>}
-          </div>
-
-          {eg.groups.length > 0 && (
-            <>
-              <h4 className="mt-4 ui-label">Assign records to groups</h4>
-              <div className="mt-2 max-h-72 space-y-1 overflow-y-auto pr-1">
-                {allRecords.map((r) => (
-                  <div key={r.key} className="flex items-center gap-2 rounded-lg px-1 py-1">
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm">{r.label}</span>
-                      <span className="block font-mono text-[10px] text-[var(--dim)]">{r.sub}</span>
-                    </span>
-                    <select
-                      aria-label={`Group for ${r.label}`}
-                      value={eg.assignments[r.key] ?? ""}
-                      onChange={(e) => {
-                        const next = { ...eg.assignments };
-                        if (e.target.value) next[r.key] = e.target.value;
-                        else delete next[r.key];
-                        saveGroups({ ...eg, assignments: next });
-                      }}
-                      className="shrink-0 ui-input"
-                    >
-                      <option value="">Ungrouped</option>
-                      {eg.groups.map((g) => (
-                        <option key={g.id} value={g.id}>{g.name}</option>
-                      ))}
-                    </select>
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
-
-          <h4 className="mt-5 ui-label">Users & roles</h4>
-          <p className="mt-1 text-sm text-[var(--dim)]">One user is added by default. Each user has a role; the signed-in user's role decides which groups the layout shows.</p>
-          <div className="mt-2 space-y-1.5">
-            {effectiveUsers.map((u, i) => (
-              <div key={`${u.username}-${i}`} className="flex items-center gap-2">
-                <span className="min-w-0 flex-1 truncate text-sm">
-                  {u.username}
-                  {u.username === me && <span className="ml-1.5 font-mono text-[11px] text-[var(--accent)]">(you)</span>}
-                </span>
-                <input
-                  aria-label={`Role for ${u.username}`}
-                  defaultValue={u.role}
-                  key={`${u.username}-${u.role}`}
-                  onBlur={(e) => {
-                    const role = e.target.value.trim();
-                    if (role && role !== u.role) saveGroups({ ...eg, users: effectiveUsers.map((x, xi) => (xi === i ? { ...x, role } : x)) });
-                  }}
-                  className="w-32 ui-input"
-                />
-                <button
-                  type="button"
-                  aria-label={`Remove user ${u.username}`}
-                  disabled={effectiveUsers.length <= 1}
-                  onClick={() => saveGroups({ ...eg, users: effectiveUsers.filter((_, xi) => xi !== i) })}
-                  className="ui-btn-danger-ghost ui-btn-sm disabled:opacity-40"
-                >
-                  Remove
-                </button>
-              </div>
-            ))}
-          </div>
-          <form
-            className="mt-2 flex flex-wrap gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              const username = newUserName.trim();
-              const role = newUserRole.trim();
-              if (!username || !role) {
-                setUserError("Add both a username and a role.");
-                return;
-              }
-              if (effectiveUsers.some((u) => u.username === username)) {
-                setUserError("That user is already in the table.");
-                return;
-              }
-              setUserError("");
-              saveGroups({ ...eg, users: [...effectiveUsers, { username, role }] });
-              setNewUserName("");
-              setNewUserRole("");
-            }}
-          >
-            <input aria-label="New user username" value={newUserName} onChange={(e) => setNewUserName(e.target.value)} placeholder="Username" className="min-w-0 flex-1 ui-input" />
-            <input aria-label="New user role" value={newUserRole} onChange={(e) => setNewUserRole(e.target.value)} placeholder="Role (e.g. Manager)" className="w-36 ui-input" />
-            <button type="submit" className="ui-btn-primary gap-1.5">
-              <Plus size={14} aria-hidden /> Add user
-            </button>
-          </form>
-          {userError && <p role="alert" className="mt-1 text-xs text-red-600">{userError}</p>}
-        </section>
-
-        <section>
-          <h3 className={sectionTitle}>Role templates — predefined by role</h3>
-          <p className="mt-1 text-sm text-[var(--dim)]">
-            Roles are defined per user (see Groups & roles below for the user → role table). Each role maps to the tables and forms its users
-            most commonly use — the mapping <span className="font-medium text-[var(--text)]">prioritizes, it never restricts</span>: by default every
-            table, form, and view is accessible and customizable in the panel and in this Settings layout. Applying a role template loads its
-            starting layout and creates the role's sample entities, so the role's common tables and forms can be tried right away. When the
-            library is deployed into a project, the integrator adds these role mappings and the view/controller relationships in the library's
-            declared structure (see Settings → Library) — the dashboard reads them from there.
-          </p>
-          <div className="mt-3 space-y-2">
-            {data.roleTemplates.map((rt) => {
-              const active = data.activeTemplateKey === `role-${rt.role.toLowerCase()}`;
-              return (
-                <div key={rt.role} className="bs-card p-3.5">
-                  <div className="flex items-baseline justify-between gap-2">
-                    <p className="font-display text-sm font-semibold">{rt.name}</p>
-                    <span className="font-mono text-[11px] text-[var(--dim)]">role · {rt.role}</span>
-                  </div>
-                  <p className="mt-1 text-sm text-[var(--dim)]">{rt.description}</p>
-                  <p className="mt-1 font-mono text-[11px] text-[var(--dim)]">
-                    Common first: {rt.commonEntities.join(", ")} · creates: {rt.sampleNames.join(", ")}
-                  </p>
-                  <button
-                    type="button"
-                    disabled={active}
-                    onClick={() => onApplyRoleTemplate(rt.role)}
-                    className="mt-2 ui-btn-primary disabled:opacity-50"
-                  >
-                    {active ? "Active" : `Apply ${rt.role} template`}
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-
-        <section>
-          <h3 className={sectionTitle}>Layout profiles — export / import (JSON)</h3>
-          <p className="mt-1 text-sm text-[var(--dim)]">
-            The settings file is this whole layout as one JSON file — panels with their modes and overlap positions, density, color scheme,
-            background, layout mode, click target, the panels on/off choice, data-tree and workspace state, and entity groups. On a desktop
-            host there is no database for these settings: the library loads this JSON file from the client computer at startup (creating it
-            once, the first time), and writes it back whenever a setting changes. The same file is shared with other users — they load it and
-            their dashboard takes the same settings. Export yours, send the file, and the other user imports it here; importing replaces
-            their current layout (it is validated server-side first).
-          </p>
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                const profile = buildLayoutProfile(data, data.activeTemplateName.replace(/ · Customized$/, ""));
-                const blob = new Blob([serializeSettingsFile(profile)], { type: "application/json" });
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement("a");
-                a.href = url;
-                a.download = "dashboard-settings.json";
-                a.click();
-                URL.revokeObjectURL(url);
-                setProfileNote(`Exported the settings file for “${profile.name}” — ${profile.panels.length} panels, layout mode ${profile.layoutMode ?? "docked"}.`);
-              }}
-              className="ui-btn-primary gap-1.5"
-            >
-              <Download size={15} aria-hidden /> Export settings file (JSON)
-            </button>
-            <label className="ui-btn-secondary cursor-pointer gap-1.5">
-              <Upload size={15} aria-hidden /> Import settings file…
-              <input
-                type="file"
-                accept="application/json,.json"
-                className="sr-only"
-                aria-label="Import settings JSON file"
-                onChange={async (e) => {
-                  const file = e.target.files?.[0];
-                  e.target.value = "";
-                  if (!file) return;
-                  try {
-                    const profile = parseSettingsFile(JSON.parse(await file.text()));
-                    if (!profile) {
-                      setProfileNote("That file is not a settings file or layout profile — it needs a version and a panels list. Nothing was imported.");
-                      return;
-                    }
-                    onImportProfile(profile);
-                    setProfileNote(`Imported “${profile.name}” — the layout now matches the profile.`);
-                  } catch {
-                    setProfileNote("That file could not be read as JSON. Nothing was imported.");
-                  }
-                }}
-              />
-            </label>
-          </div>
-          {profileNote && <p role="status" className="mt-2 text-sm text-[var(--dim)]">{profileNote}</p>}
-        </section>
-
         <section>
           <h3 className={sectionTitle}>Templates</h3>
           <p className="mt-1 text-sm text-[var(--dim)]">Loading a template replaces the current layout. Your choice is saved automatically.</p>
@@ -6798,7 +6104,6 @@ function SettingsSheet({
             </>
           )}
         </section>
-
         <section>
           <h3 className={sectionTitle}>Save current layout as a template</h3>
           <form
@@ -6820,143 +6125,832 @@ function SettingsSheet({
             </button>
           </form>
         </section>
-
-        <section>
-          <h3 className={sectionTitle}>Forms & fields — extensible by declaration</h3>
-          <p className="mt-1 text-sm text-[var(--dim)]">
-            Every form in the portal is rendered from a declaration — its fields, their types, sections, options, and which controller parameter
-            each submits to — not from hand-built markup. Adding a feature or a field is adding a line to that declaration (in the service
-            contract, <span className="font-mono text-[13px]">SCREEN_FORMS</span>): the form, the Ask agent, and the Query window all pick it up
-            from the same place. Field types: text, textarea, email, phone, website, date, number, dropdown, radio pills, and toggles. Each form
-            also declares the CSS classes its MVC view carries (<span className="font-mono text-[13px]">formClass</span>) — the panel renders the form
-            with exactly those classes, so the host's stylesheet styles it in the panel as it does in the view. And every record form renders a{" "}
-            <span className="font-medium text-[var(--text)]">Search panel generated from its own declared fields</span> — one search box per field, no
-            per-form configuration — so search, add, modify, and delete can all be exercised from the one form.
-          </p>
-          <button
-            type="button"
-            onClick={onOpenExampleForm}
-            className="mt-3 ui-btn-primary gap-2"
-          >
-            <ClipboardList size={15} aria-hidden /> Open the example form — try the interface
-          </button>
-          <p className="mt-2 text-xs text-[var(--dim)]">
-            The example form shows every field type and feature, grouped in sections — and carries a small form builder, so you can add your own
-            fields to it and try them immediately. The record forms below are live: they save through their controllers.
-          </p>
-          <div className="mt-3 space-y-2">
-            {SCREEN_FORMS.filter((f) => f.screen !== "Query").map((f) => (
-              <div key={f.screen} className="ui-section-card px-3 py-2.5">
-                <p className="font-mono text-sm font-semibold">
-                  {f.screen} <span className="font-normal text-[var(--dim)]">· {f.action} · {f.fields.length} fields</span>
-                </p>
-                {(f.formClass || f.searchPanel) && (
-                  <p className="mt-0.5 font-mono text-[11px] text-[var(--accent)]">
-                    {f.formClass ? `CSS classes from the MVC view: ${f.formClass}` : ""}
-                    {f.formClass && f.searchPanel ? " · " : ""}
-                    {f.searchPanel ? "Search panel generated from these fields" : ""}
-                  </p>
-                )}
-                <p className="mt-0.5 font-mono text-[11px] text-[var(--dim)]">
-                  {f.fields.map((x) => `${x.label} (${x.type})`).join(" · ")}
-                </p>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        <section>
-          <h3 className={sectionTitle}>.NET service (MVC)</h3>
-          <p className="mt-1 text-sm text-[var(--dim)]">
-            The views never call the API directly — everything goes through the app's controller layer, designed against your own .NET Core MVC service (your GitHub repo, hosted on Azure). The chain is strict: the dashboard talks only to the MVC controllers, the controllers call the API, and nothing connects directly to the database — the MVC layer is the proxy in between. Form actions — open, submit/save, add, modify, delete — go through each entity's MVC controller actions:
-          </p>
-          <div className="mt-3 space-y-2">
-            {SERVICE_MODEL.map((m) => (
-              <div key={m.kind} className="ui-section-card px-3 py-2.5">
-                <p className="font-mono text-sm font-semibold">{m.controller}Controller <span className="font-normal text-[var(--dim)]">· {m.label}</span></p>
-                <ul className="mt-1 space-y-0.5 font-mono text-[11px] text-[var(--dim)]">
-                  <li>View: {m.routes.view}</li>
-                  <li>Open form: {m.routes.open}</li>
-                  <li>Add: {m.routes.add}</li>
-                  <li>Modify: {m.routes.modify}</li>
-                  <li>Delete: {m.routes.remove}</li>
-                </ul>
-              </div>
-            ))}
-          </div>
-          <ServiceBaseForm initial={data.serviceBase} onSave={onServiceBase} />
-          <p className="mt-2 text-xs text-[var(--dim)]">
-            In this template build, the same MVC contract is served by the built-in backend so the dashboard runs standalone. The stored base is the address your .NET service answers at when you deploy it.
-          </p>
-        </section>
-
-        <section>
-          <h3 className={sectionTitle}>Library</h3>
-          <p className="mt-1 text-sm text-[var(--dim)]">
-            This dashboard is packaged as a downloadable library, <span className="font-mono text-[13px] font-medium text-[var(--text)]">{LIBRARY_NAME}@{LIBRARY_VERSION}</span> —
-            the same distribution pattern as <span className="font-mono text-[13px]">@ojaskulkarni/portal-ui</span>: a versioned library published via
-            GitHub Packages, pinned per project, never a hosted runtime. It drops into an existing Vite-hosted MVC app (the standard Visual Studio{" "}
-            <span className="font-mono text-[13px]">Program.cs</span> shape with its React endpoint and fallback config) as the dashboard's main
-            endpoint — no new hosting app. The integration contract — the MVC endpoint map and controller actions from the section above, the data
-            contract, and the persistence rules — is documented so ChatGPT or GitHub Copilot Luna can integrate it into another project; the full package lives in this
-            repo's <span className="font-mono text-[13px]">library/</span> folder.
-          </p>
-          <button
-            type="button"
-            onClick={() => downloadBlob(`dashboard-ui-${LIBRARY_VERSION}-integration-pack.zip`, zipBlob(buildIntegrationPack(data)))}
-            className="mt-3 ui-btn-primary gap-2"
-          >
-            <Download size={15} aria-hidden /> Download integration pack (.zip)
-          </button>
-          <p className="mt-2 text-xs text-[var(--dim)]">
-            The pack (package.json, README, INTEGRATION.md, contract.json) is generated from this build's live MVC contract, so it always matches
-            the contract above.
-          </p>
-          <button
-            type="button"
-            onClick={() => librarySource.mutate()}
-            disabled={librarySource.isPending}
-            className="mt-4 ui-btn-primary gap-2 disabled:opacity-50"
-          >
-            <Download size={15} aria-hidden /> {librarySource.isPending ? "Reading the project source…" : "Download library source (ZIP)"}
-          </button>
-          <p className="mt-2 text-xs text-[var(--dim)]">
-            The complete project source — the React client and its controller layer, the server actions and migrations, and the whole{" "}
-            <span className="font-mono text-[11px]">library/</span> folder (library source, the .NET source in{" "}
-            <span className="font-mono text-[11px]">library/dotnet</span>, the sample host, INTEGRATION.md, and the tests) — read from the project
-            as it stands right now and zipped under one <span className="font-mono text-[11px]">{SOURCE_ROOT_FOLDER}/</span> folder. The ZIP is
-            self-contained: every dependency is a published npm version except the private <span className="font-mono text-[11px]">@hatch/space-sdk</span>,
-            which is vendored at <span className="font-mono text-[11px]">vendor/space-sdk.tgz</span> and referenced from the root{" "}
-            <span className="font-mono text-[11px]">package.json</span> with a relative path, so a root{" "}
-            <span className="font-mono text-[11px]">bun install</span> works with no Hatch runtime paths. Unzip it
-            into <span className="font-mono text-[11px]">~/Projects</span> on your MacBook Pro to run and test it locally:{" "}
-            <span className="font-mono text-[11px]">cd library && bun install && bun test</span>, and{" "}
-            <span className="font-mono text-[11px]">dotnet run</span> in <span className="font-mono text-[11px]">library/sample-host</span>. The
-            README.md inside the ZIP walks through it.
-          </p>
-          {sourceNote && <p className="mt-2 text-xs text-[var(--dim)]">{sourceNote}</p>}
-          {sourceError && (
-            <p role="alert" className="mt-2 text-sm text-red-600">
-              {sourceError}
-            </p>
-          )}
-        </section>
-
-        <section>
-          <h3 className={sectionTitle}>Deployment</h3>
-          <p className="mt-1 text-sm text-[var(--dim)]">
-            The same codebase ships as two copies. The <span className="font-medium text-[var(--text)]">login copy</span> requires the sign-in below and its controllers call the live API, connecting to all tables. The{" "}
-            <span className="font-medium text-[var(--text)]">demo copy</span> has no login — it opens straight in, works through the API the same way, but its API access is restricted to the demo tables only.
-          </p>
-          <DeploymentForm data={data} />
-        </section>
-
         <section className="border-t border-[var(--border)] pt-4">
           <button type="button" onClick={onReset} className="ui-btn-secondary gap-2">
             <RotateCcw size={15} aria-hidden /> Reset to a fresh copy of “{data.activeTemplateName.replace(/ · Customized$/, "")}”
           </button>
           <p className="mt-2 font-mono text-[11px] text-[var(--dim)]">Layout last saved {new Date(data.updatedAt).toLocaleString()}</p>
         </section>
+        <div className="border-t border-[var(--border)] pt-4">
+          <button
+            type="button"
+            aria-expanded={showAdvanced}
+            aria-label="Advanced and configuration settings"
+            onClick={() => setShowAdvanced((v) => !v)}
+            className="flex w-full items-center gap-2 text-left"
+          >
+            {showAdvanced ? <ChevronDown size={16} aria-hidden /> : <ChevronRight size={16} aria-hidden />}
+            <span className="font-display text-sm font-semibold">Advanced &amp; configuration</span>
+            <span className="text-xs text-[var(--dim)]">relationships &amp; filters, form URLs, groups &amp; roles, Ask prompt configuration, library, deployment — the technical settings, kept out of the everyday list</span>
+          </button>
+          {showAdvanced && (
+            <div className="mt-7 space-y-7">
+            <section>
+              <h3 className={sectionTitle}>Keyboard shortcuts</h3>
+              <ul className="mt-1 space-y-1 text-sm text-[var(--dim)]">
+                <li><span className="font-mono text-[13px] text-[var(--text)]">?</span> — open or close the Ask panel</li>
+                <li><span className="font-mono text-[13px] text-[var(--text)]">Alt+1 … Alt+4</span> — switch the layout: Docked, Stacked, Desktop, Overlap</li>
+                <li><span className="font-mono text-[13px] text-[var(--text)]">Alt+T</span> — show or hide the Data Tree dock</li>
+                <li><span className="font-mono text-[13px] text-[var(--text)]">Alt+Q</span> — show or hide the Query View panel</li>
+                <li><span className="font-mono text-[13px] text-[var(--text)]">Esc</span> — close the Ask panel, or (with Ask closed) the active panel</li>
+              </ul>
+              <p className="mt-1.5 text-xs text-[var(--dim)]">Shortcuts never fire while you are typing in a field, and Tab moves through the controls in the order they appear on the page.</p>
+            </section>
+            <section>
+              <h3 className={sectionTitle}>Open views in panels</h3>
+              <p className="mt-1 text-sm text-[var(--dim)]">
+                On: views open in panels. Off: views open full-page, like a browser window, and the panel layout stays as you left it.
+              </p>
+              <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label="Open views in panels on or off">
+                <button
+                  type="button"
+                  aria-pressed={data.openViewsInPanels}
+                  onClick={() => onOpenViewsInPanels(true)}
+                  className={`rounded-lg px-3.5 py-2 text-sm ${data.openViewsInPanels ? "bg-[var(--accent)] font-medium text-[var(--on-accent)]" : "border border-[var(--border)] bg-[var(--surface)]"}`}
+                >
+                  In panels
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={!data.openViewsInPanels}
+                  onClick={() => onOpenViewsInPanels(false)}
+                  className={`rounded-lg px-3.5 py-2 text-sm ${!data.openViewsInPanels ? "bg-[var(--accent)] font-medium text-[var(--on-accent)]" : "border border-[var(--border)] bg-[var(--surface)]"}`}
+                >
+                  Like a browser window (full page)
+                </button>
+              </div>
+            </section>
+            <section>
+              <h3 className={sectionTitle}>Window panels & appearance</h3>
+              <p className="mt-1 text-sm text-[var(--dim)]">
+                Settings itself, the Query window, and every Screens window are window panels: a solid background of their own, a title bar tinted
+                with the active scheme's color, a strong border and shadow, over a dimmed, blurred dashboard — so a window never looks like the page
+                showing through it. This preview is live: it uses the same background scheme as the window you're reading.
+              </p>
+              <div className="window-panel mt-3 overflow-hidden" aria-hidden>
+                <div className="window-titlebar ui-titlebar-sm">
+                  <span className="flex items-center gap-1.5">
+                    <span className="ui-dot bg-[#e0655a]" />
+                    <span className="ui-dot bg-[#e8b64c]" />
+                    <span className="ui-dot bg-[#5cb85c]" />
+                  </span>
+                  <span className="ui-title-sm">Window preview — {COLOR_SCHEMES.find((s) => s.key === data.colorScheme)?.label ?? "Indigo"} scheme</span>
+                </div>
+                <div className="flex flex-wrap gap-x-4 gap-y-1.5 px-3 py-2.5 font-mono text-[11px] text-[var(--dim)]">
+                  <span className="inline-flex items-center gap-1.5"><span className="h-3 w-3 rounded border border-[var(--window-border)] bg-[var(--window-bg)]" /> window background</span>
+                  <span className="inline-flex items-center gap-1.5"><span className="h-3 w-3 rounded border border-[var(--window-border)] bg-[var(--window-header-bg)]" /> title bar</span>
+                  <span className="inline-flex items-center gap-1.5"><span className="h-3 w-3 rounded border border-[var(--border)] bg-[var(--bg)]" /> page behind</span>
+                  <span className="inline-flex items-center gap-1.5"><span className="h-3 w-3 rounded-full" style={{ background: COLOR_SCHEMES.find((s) => s.key === data.colorScheme)?.accent ?? "#5B5BD6" }} /> accent</span>
+                </div>
+              </div>
+              <p className="mt-2 text-xs text-[var(--dim)]">Pick a different background or color scheme above and the window background, title bars, accents, and this preview all follow it — the 3D window look (tinted title bar, strong border, deep shadow) stays in both backgrounds.</p>
+            </section>
+            <section>
+              <h3 className={sectionTitle}>Interface standards</h3>
+              <p className="mt-1 text-sm text-[var(--dim)]">
+                One standard for every similar surface, so the same kind of element looks and behaves the same everywhere it appears: the one accent action and the one bordered action below are the
+                same buttons on every panel, window, sheet, and form; every text field is the same box; every toggle is the same pill (accent when on); every micro-label is the same mono uppercase
+                label; and every window carries the same title bar — the three dots (red closes, yellow collapses, green maximizes), the same title size, and the same square icon controls for
+                Maximize / Restore and Close, in the same order.
+              </p>
+              <div className="ui-section-card mt-3 space-y-3 p-3.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="ui-btn-primary">Primary action</span>
+                  <span className="ui-btn-secondary">Secondary action</span>
+                  <span className="ui-btn-ghost">Ghost</span>
+                  <span className="ui-btn-danger">Delete</span>
+                  <span className="ui-btn-icon" aria-hidden>
+                    <X size={15} aria-hidden />
+                  </span>
+                  <span className="ui-btn-primary ui-btn-sm">Small primary</span>
+                  <span className="ui-btn-secondary ui-btn-sm">Small secondary</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button type="button" aria-pressed="true" className="ui-chip">
+                    Toggle on
+                  </button>
+                  <button type="button" aria-pressed="false" className="ui-chip">
+                    Toggle off
+                  </button>
+                  <input aria-label="Standard text field" placeholder="The standard text field" className="ui-input min-w-0 flex-1" />
+                </div>
+                <div className="window-panel overflow-hidden" aria-hidden>
+                  <div className="window-titlebar ui-titlebar-sm">
+                    <span className="flex items-center gap-1.5">
+                      <span className="ui-dot bg-[#e0655a]" />
+                      <span className="ui-dot bg-[#e8b64c]" />
+                      <span className="ui-dot bg-[#5cb85c]" />
+                    </span>
+                    <span className="ui-title-sm">The standard title bar</span>
+                    <span className="ui-subtitle">subtitle in mono</span>
+                    <span className="ui-btn-icon ui-btn-icon-sm ml-auto">
+                      <Expand size={14} aria-hidden />
+                    </span>
+                    <span className="ui-btn-icon ui-btn-icon-sm">
+                      <X size={14} aria-hidden />
+                    </span>
+                  </div>
+                  <p className="px-3 py-2 text-xs text-[var(--dim)]">Sheets, the Query window, the query builder, workspace windows, views, and the Ask panel all use this bar — only the title changes.</p>
+                </div>
+                <p className="ui-label">The standard micro-label — field labels and section titles</p>
+              </div>
+            </section>
+            <AskPromptConfigSection data={data} />
+            <section>
+              <h3 className={sectionTitle}>Entity form URLs</h3>
+              <p className="mt-1 text-sm text-[var(--dim)]">
+                Each entity declares the URL that opens its form from the MVC action. The template's <span className="font-mono text-xs">{"{id}"}</span> placeholder is
+                replaced with the selected record's key — the key from the master data Lookup — and the path is appended to the .NET service base above.
+                Choose where the form opens: <span className="font-medium text-[var(--text)]">Panel</span> opens the MVC panel here (and Ask can work through it by voice,
+                field by field); <span className="font-medium text-[var(--text)]">New window</span> opens the URL itself in a new browser window.
+                An optional <span className="font-medium text-[var(--text)]">Print URL template</span> adds a Print button beside Open on the record's page, opening that print URL.
+              </p>
+              <div className="mt-3 space-y-2">
+                {SERVICE_MODEL.map((sv) => {
+                  const current: EntityFormUrlConfig = data.entityFormUrls[sv.kind] ?? { url: sv.formUrl, open: "panel" };
+                  return (
+                    <form
+                      key={`${sv.kind}-${current.url}-${current.open}-${current.printUrl ?? ""}`}
+                      className="flex flex-wrap items-end gap-2 ui-section-card px-3 py-2.5"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const fd = new FormData(e.currentTarget);
+                        const url = String(fd.get("url") ?? "").trim();
+                        const open = String(fd.get("open") ?? "panel") === "window" ? "window" : "panel";
+                        const printUrl = String(fd.get("printUrl") ?? "").trim();
+                        if (url) onEntityFormUrls({ ...data.entityFormUrls, [sv.kind]: { url, open, ...(printUrl ? { printUrl } : {}) } });
+                      }}
+                    >
+                      <span className="min-w-32 flex-1">
+                        <label htmlFor={`form-url-${sv.kind}`} className="mb-1 block ui-label">{sv.label} — form URL template</label>
+                        <input id={`form-url-${sv.kind}`} name="url" defaultValue={current.url} placeholder="/Controller/Edit/{id}" className="w-full ui-input font-mono" />
+                      </span>
+                      <span className="min-w-40 flex-1">
+                        <label htmlFor={`print-url-${sv.kind}`} className="mb-1 block ui-label">{sv.label} — print URL template (optional)</label>
+                        <input id={`print-url-${sv.kind}`} name="printUrl" defaultValue={current.printUrl ?? ""} placeholder="/Controller/Print/{id}" className="w-full ui-input font-mono" />
+                      </span>
+                      <span>
+                        <label htmlFor={`form-open-${sv.kind}`} className="mb-1 block ui-label">Opens in</label>
+                        <select id={`form-open-${sv.kind}`} name="open" defaultValue={current.open} aria-label={`Where the ${sv.label} form opens`} className="ui-input">
+                          <option value="panel">Panel</option>
+                          <option value="window">New window</option>
+                        </select>
+                      </span>
+                      <button type="submit" aria-label={`Save the ${sv.label} form URL`} className="ui-btn-primary">Save</button>
+                    </form>
+                  );
+                })}
+              </div>
+            </section>
+            <section>
+              <h3 className={sectionTitle}>Relationships &amp; filters</h3>
+              <p className="mt-1 text-sm text-[var(--dim)]">
+                The query configuration the supervisor&apos;s queries and the metadata views are built from — stored with the dashboard&apos;s configuration data, not in any panel.{" "}
+                <span className="font-medium text-[var(--text)]">Relationship mappings</span> say how the entities join (the field on the second entity that points back at the first); a supervisor writes
+                queries through these mappings and saves them as views in the Query window. <span className="font-medium text-[var(--text)]">Filters</span> are per entity: for a non-supervisor caller,
+                query results default to their own ownership — the records whose ownership field names them — and the field (usually Created by) is adjustable per entity, or the filter can be removed
+                entirely. Supervisors are never filtered. The host MVC app passes the logged-in user, the role, and the supervisor flag to the library methods; nothing here decides them.
+              </p>
+              <div className="mt-3 space-y-2">
+                {relationshipsOf(data).map((r) => (
+                  <div key={r.id} className="ui-toolbar">
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-medium">
+                        {SERVICE_MODEL.find((s) => s.kind === r.from)?.label ?? r.from} → {SERVICE_MODEL.find((s) => s.kind === r.to)?.label ?? r.to}
+                        <span className="ml-2 font-mono text-[11px] text-[var(--dim)]">via {r.via}</span>
+                      </span>
+                      {r.description && <span className="block truncate text-xs text-[var(--dim)]">{r.description}</span>}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={`Remove relationship ${r.from} to ${r.to}`}
+                      onClick={() => {
+                        onRelationships(relationshipsOf(data).filter((x) => x.id !== r.id));
+                        setRelNote(`Removed the ${r.from} → ${r.to} mapping. Panels and supervisor queries that used it fall back to the remaining mappings.`);
+                      }}
+                      className="ui-btn-secondary ui-btn-sm"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ))}
+                {relationshipsOf(data).length === 0 && <p className="text-sm text-[var(--dim)]">No relationship mappings — add the first one below.</p>}
+              </div>
+              <form
+                className="mt-3 flex flex-wrap items-end gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (relFrom === relTo) {
+                    setRelNote("A relationship maps two different entities — pick a different From or To.");
+                    return;
+                  }
+                  if (!relVia.trim()) {
+                    setRelNote("Name the via field — the field on the second entity that points back at the first (for example masterId).");
+                    return;
+                  }
+                  const next: RelationshipMapping = {
+                    id: `rel-${Date.now().toString(36)}`,
+                    from: relFrom,
+                    to: relTo,
+                    via: relVia.trim(),
+                    description: relDesc.trim(),
+                  };
+                  onRelationships([...relationshipsOf(data), next]);
+                  setRelDesc("");
+                  setRelNote(`Added the ${relFrom} → ${relTo} mapping (via ${next.via}). Supervisor queries and related-entity panels can use it right away.`);
+                }}
+              >
+                <span>
+                  <label htmlFor="rel-from" className="mb-1 block ui-label">From entity</label>
+                  <select id="rel-from" value={relFrom} onChange={(e) => setRelFrom(e.target.value as RecordKind)} className="ui-input">
+                    {SERVICE_MODEL.map((s) => (
+                      <option key={s.kind} value={s.kind}>{s.label}</option>
+                    ))}
+                  </select>
+                </span>
+                <span>
+                  <label htmlFor="rel-to" className="mb-1 block ui-label">To entity</label>
+                  <select
+                    id="rel-to"
+                    value={relTo}
+                    onChange={(e) => {
+                      const to = e.target.value as RecordKind;
+                      setRelTo(to);
+                      const firstField = SERVICE_MODEL.find((s) => s.kind === to)?.fields[0]?.name ?? "";
+                      if (firstField) setRelVia(firstField);
+                    }}
+                    className="ui-input"
+                  >
+                    {SERVICE_MODEL.map((s) => (
+                      <option key={s.kind} value={s.kind}>{s.label}</option>
+                    ))}
+                  </select>
+                </span>
+                <span>
+                  <label htmlFor="rel-via" className="mb-1 block ui-label">Via field (on the To entity)</label>
+                  <select id="rel-via" value={relVia} onChange={(e) => setRelVia(e.target.value)} className="ui-input">
+                    {(SERVICE_MODEL.find((s) => s.kind === relTo)?.fields ?? []).map((f) => (
+                      <option key={f.name} value={f.name}>{f.label} ({f.name})</option>
+                    ))}
+                  </select>
+                </span>
+                <span className="min-w-44 flex-1">
+                  <label htmlFor="rel-desc" className="mb-1 block ui-label">Description</label>
+                  <input id="rel-desc" value={relDesc} onChange={(e) => setRelDesc(e.target.value)} placeholder="What this relationship means" className="w-full ui-input" />
+                </span>
+                <button type="submit" className="ui-btn-primary">
+                  Add mapping
+                </button>
+              </form>
+
+              <h4 className={`${sectionTitle} mt-5`}>Filters — ownership (created by), per entity</h4>
+              <p className="mt-1 text-sm text-[var(--dim)]">
+                For each entity, the field a non-supervisor&apos;s query results are filtered by: only records whose field names the logged-in user come back (records with no creator recorded still
+                show). Pick “No ownership filter” to remove an entity&apos;s filter. You are {me} ({myRole}){callerContextOf(data).supervisor ? " — a supervisor caller, so your own results are never filtered" : ""}.
+              </p>
+              <div className="mt-3 space-y-2">
+                {SERVICE_MODEL.map((sv) => {
+                  const resolved = ownershipFieldFor(sv.kind, data.ownershipConfig);
+                  const savedField = data.ownershipConfig[sv.kind]?.field;
+                  return (
+                    <div key={sv.kind} className="ui-toolbar">
+                      <span className="min-w-0 flex-1">
+                        <span className="block font-display text-sm font-semibold">{sv.label}</span>
+                        <span className="block font-mono text-[11px] text-[var(--dim)]">
+                          {resolved ? `filtering on ${fieldLabelFor(sv.kind, resolved)} (${resolved})${savedField === undefined ? " — the default" : ""}` : "no ownership filter"}
+                        </span>
+                      </span>
+                      <label className="sr-only" htmlFor={`own-field-${sv.kind}`}>Ownership filter field for {sv.label}</label>
+                      <select
+                        id={`own-field-${sv.kind}`}
+                        value={savedField ?? resolved ?? ""}
+                        onChange={(e) => {
+                          onOwnershipConfig({ ...data.ownershipConfig, [sv.kind]: { field: e.target.value } });
+                          setRelNote(e.target.value ? `${sv.label}: the ownership filter now uses the ${e.target.value} field.` : `${sv.label}: the ownership filter is removed — non-supervisor results for this entity are unfiltered.`);
+                        }}
+                        className="ui-input"
+                      >
+                        <option value="">No ownership filter</option>
+                        {sv.fields.map((f) => (
+                          <option key={f.name} value={f.name}>
+                            {f.label} ({f.name})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <h4 className={`${sectionTitle} mt-5`}>Export / import — mappings, filters, and saved views</h4>
+              <p className="mt-1 text-sm text-[var(--dim)]">
+                One JSON file carries the relationship mappings, the filter configuration, and the saved views ({data.savedViews.length} saved) — between environments and between users: export here, and
+                another user imports the file into their copy. On import, the file&apos;s mappings and filters replace the current ones; its saved views are added, skipping names you already have, and
+                each view keeps the name of the user who saved it.
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const exp = buildViewsExport({ relationships: relationshipsOf(data), ownershipConfig: data.ownershipConfig, savedViews: data.savedViews, exportedBy: callerContextOf(data).user });
+                    const blob = new Blob([JSON.stringify(exp, null, 2)], { type: "application/json" });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement("a");
+                    a.href = url;
+                    a.download = "dashboard-views.json";
+                    a.click();
+                    URL.revokeObjectURL(url);
+                    setRelNote(`Exported ${exp.relationships.length} relationship mapping(s), the filter configuration, and ${exp.savedViews.length} saved view(s) — another user can import the file into their copy.`);
+                  }}
+                  className="ui-btn-primary gap-1.5"
+                >
+                  <Download size={15} aria-hidden /> Export mappings, filters &amp; views (JSON)
+                </button>
+                <label className="ui-btn-secondary cursor-pointer gap-1.5">
+                  <Upload size={15} aria-hidden /> Import…
+                  <input
+                    type="file"
+                    accept="application/json,.json"
+                    className="sr-only"
+                    aria-label="Import mappings, filters, and views JSON file"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = "";
+                      if (!file) return;
+                      const parsed = parseViewsExport(await file.text());
+                      if (!parsed.ok) {
+                        setRelNote(`Nothing was imported: ${parsed.error}`);
+                        return;
+                      }
+                      const merged = mergeViewsImport({ relationships: relationshipsOf(data), ownershipConfig: data.ownershipConfig, savedViews: data.savedViews }, parsed.value);
+                      onRelationships(merged.relationships);
+                      onOwnershipConfig(merged.ownershipConfig);
+                      onSavedViews(merged.savedViews);
+                      setRelNote(
+                        `Imported ${parsed.value.exportedBy ? `from ${parsed.value.exportedBy}: ` : ""}${merged.relationships.length} relationship mapping(s) and the filter configuration replaced yours; ${merged.addedViews} saved view(s) added${merged.skippedViews ? `, ${merged.skippedViews} skipped (names you already have)` : ""}.`,
+                      );
+                    }}
+                  />
+                </label>
+              </div>
+              {relNote && (
+                <p role="status" className="mt-2 text-sm text-[var(--dim)]">
+                  {relNote}
+                </p>
+              )}
+            </section>
+            <section>
+              <h3 className={sectionTitle}>Panel data sources</h3>
+              <p className="mt-1 text-sm text-[var(--dim)]">
+                Choose which API entity each panel shows. Record panels list that entity's records; pie, bar, and stat panels compute from it. The choice saves with the layout — and into any template you save from it.
+              </p>
+              <p className="mt-1 text-sm text-[var(--dim)]">
+                Closing a panel (the × on its header) removes it from the dashboard view only — the layout change is saved, the underlying API data is untouched, and you can reopen the panel here.
+              </p>
+              <div className="mt-3 space-y-2">
+                {data.panels.map((pn) => (
+                  <div key={pn.id} className="ui-toolbar">
+                    <span aria-hidden className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: ACCENT_HEX[pn.accent] }} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-display text-sm font-semibold">{pn.title}</span>
+                      <span className="block font-mono text-[11px] text-[var(--dim)]">{TYPE_LABEL[pn.type]} · {pn.visible ? "open" : "closed"}</span>
+                    </span>
+                    <select
+                      aria-label={`Entity for panel ${pn.title}`}
+                      value={pn.entity}
+                      onChange={(e) => onPanelEntity(pn.id, e.target.value as EntityKind)}
+                      className="ui-input"
+                    >
+                      {ENTITY_OPTIONS.map((o) => (
+                        <option key={o.value} value={o.value}>{o.label}</option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      aria-label={`${pn.visible ? "Close" : "Reopen"} panel ${pn.title}`}
+                      onClick={() => onToggleVisible(pn.id, !pn.visible)}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm ${pn.visible ? "border border-[var(--border)]" : "bg-[var(--accent)] font-medium text-[var(--on-accent)]"}`}
+                    >
+                      {pn.visible ? <EyeOff size={14} aria-hidden /> : <Eye size={14} aria-hidden />}
+                      {pn.visible ? "Close" : "Reopen"}
+                    </button>
+                  </div>
+                ))}
+                {data.panels.length === 0 && <p className="text-sm text-[var(--dim)]">This layout has no panels yet.</p>}
+              </div>
+            </section>
+            <section>
+              <h3 className={sectionTitle}>Entity groups & roles</h3>
+              <p className="mt-1 text-sm text-[var(--dim)]">
+                Relate the entities into groups — the data tree and Lookup present records by these groups. Create and rename groups here, and assign
+                each record to a group. Groups can be limited to roles: you are signed in as{" "}
+                <span className="font-medium text-[var(--text)]">{me}</span> with role <span className="font-medium text-[var(--text)]">{myRole}</span>, so
+                the layout shows you {visibleGroupsOf(data).length} of {eg.groups.length} groups. Roles filter which groups appear in the layout only —
+                every record and function stays available either way.
+              </p>
+
+              <form
+                className="mt-3 flex gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const name = newGroupName.trim();
+                  if (!name) {
+                    setGroupError("Give the group a name first.");
+                    return;
+                  }
+                  setGroupError("");
+                  saveGroups({ ...eg, groups: [...eg.groups, { id: `g-${Date.now().toString(36)}`, name, roles: [] }] });
+                  setNewGroupName("");
+                }}
+              >
+                <input
+                  aria-label="New group name"
+                  value={newGroupName}
+                  onChange={(e) => setNewGroupName(e.target.value)}
+                  placeholder="New group name (e.g. Sales, Operations)"
+                  className="min-w-0 flex-1 ui-input"
+                />
+                <button type="submit" className="ui-btn-primary shrink-0 gap-1.5">
+                  <Plus size={14} aria-hidden /> Create group
+                </button>
+              </form>
+              {groupError && <p role="alert" className="mt-1 text-xs text-red-600">{groupError}</p>}
+
+              <div className="mt-3 space-y-2">
+                {eg.groups.map((g) => {
+                  const members = Object.values(eg.assignments).filter((gid) => gid === g.id).length;
+                  return (
+                    <div key={g.id} className="ui-section-card px-3 py-2.5">
+                      {renamingGroupId === g.id ? (
+                        <form
+                          className="flex gap-2"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            if (!groupRenameName.trim()) return;
+                            saveGroups({ ...eg, groups: eg.groups.map((x) => (x.id === g.id ? { ...x, name: groupRenameName.trim() } : x)) });
+                            setRenamingGroupId(null);
+                          }}
+                        >
+                          <input aria-label="Group name" value={groupRenameName} onChange={(e) => setGroupRenameName(e.target.value)} className="min-w-0 flex-1 ui-input" />
+                          <button type="submit" className="ui-btn-primary">Save name</button>
+                          <button type="button" className="ui-btn-secondary" onClick={() => setRenamingGroupId(null)}>Cancel</button>
+                        </form>
+                      ) : (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate font-display text-sm font-semibold">{g.name}</span>
+                            <span className="block font-mono text-[11px] text-[var(--dim)]">{members} record{members === 1 ? "" : "s"} · {g.roles.length === 0 ? "all roles" : `roles: ${g.roles.join(", ")}`}</span>
+                          </span>
+                          <button type="button" className="ui-btn-secondary" onClick={() => { setRenamingGroupId(g.id); setGroupRenameName(g.name); }}>
+                            Rename
+                          </button>
+                          <button
+                            type="button"
+                            className="ui-btn-danger-ghost"
+                            onClick={() =>
+                              saveGroups({
+                                ...eg,
+                                groups: eg.groups.filter((x) => x.id !== g.id),
+                                assignments: Object.fromEntries(Object.entries(eg.assignments).filter(([, gid]) => gid !== g.id)),
+                              })
+                            }
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      )}
+                      <label className="mt-2 block">
+                        <span className="mb-1 block ui-label">Visible to roles (comma-separated, blank = all roles)</span>
+                        <input
+                          aria-label={`Roles that see group ${g.name}`}
+                          defaultValue={g.roles.join(", ")}
+                          key={`${g.id}-${g.roles.join(",")}`}
+                          onBlur={(e) => {
+                            const roles = e.target.value.split(",").map((r) => r.trim()).filter(Boolean).slice(0, 12);
+                            if (roles.join(",") !== g.roles.join(",")) saveGroups({ ...eg, groups: eg.groups.map((x) => (x.id === g.id ? { ...x, roles } : x)) });
+                          }}
+                          placeholder="e.g. Admin, Manager"
+                          className="w-full ui-input"
+                        />
+                      </label>
+                    </div>
+                  );
+                })}
+                {eg.groups.length === 0 && <p className="text-sm text-[var(--dim)]">No groups yet — create the first one above.</p>}
+              </div>
+
+              {eg.groups.length > 0 && (
+                <>
+                  <h4 className="mt-4 ui-label">Assign records to groups</h4>
+                  <div className="mt-2 max-h-72 space-y-1 overflow-y-auto pr-1">
+                    {allRecords.map((r) => (
+                      <div key={r.key} className="flex items-center gap-2 rounded-lg px-1 py-1">
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm">{r.label}</span>
+                          <span className="block font-mono text-[10px] text-[var(--dim)]">{r.sub}</span>
+                        </span>
+                        <select
+                          aria-label={`Group for ${r.label}`}
+                          value={eg.assignments[r.key] ?? ""}
+                          onChange={(e) => {
+                            const next = { ...eg.assignments };
+                            if (e.target.value) next[r.key] = e.target.value;
+                            else delete next[r.key];
+                            saveGroups({ ...eg, assignments: next });
+                          }}
+                          className="shrink-0 ui-input"
+                        >
+                          <option value="">Ungrouped</option>
+                          {eg.groups.map((g) => (
+                            <option key={g.id} value={g.id}>{g.name}</option>
+                          ))}
+                        </select>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+
+              <h4 className="mt-5 ui-label">Users & roles</h4>
+              <p className="mt-1 text-sm text-[var(--dim)]">One user is added by default. Each user has a role; the signed-in user's role decides which groups the layout shows.</p>
+              <div className="mt-2 space-y-1.5">
+                {effectiveUsers.map((u, i) => (
+                  <div key={`${u.username}-${i}`} className="flex items-center gap-2">
+                    <span className="min-w-0 flex-1 truncate text-sm">
+                      {u.username}
+                      {u.username === me && <span className="ml-1.5 font-mono text-[11px] text-[var(--accent)]">(you)</span>}
+                    </span>
+                    <input
+                      aria-label={`Role for ${u.username}`}
+                      defaultValue={u.role}
+                      key={`${u.username}-${u.role}`}
+                      onBlur={(e) => {
+                        const role = e.target.value.trim();
+                        if (role && role !== u.role) saveGroups({ ...eg, users: effectiveUsers.map((x, xi) => (xi === i ? { ...x, role } : x)) });
+                      }}
+                      className="w-32 ui-input"
+                    />
+                    <button
+                      type="button"
+                      aria-label={`Remove user ${u.username}`}
+                      disabled={effectiveUsers.length <= 1}
+                      onClick={() => saveGroups({ ...eg, users: effectiveUsers.filter((_, xi) => xi !== i) })}
+                      className="ui-btn-danger-ghost ui-btn-sm disabled:opacity-40"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <form
+                className="mt-2 flex flex-wrap gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const username = newUserName.trim();
+                  const role = newUserRole.trim();
+                  if (!username || !role) {
+                    setUserError("Add both a username and a role.");
+                    return;
+                  }
+                  if (effectiveUsers.some((u) => u.username === username)) {
+                    setUserError("That user is already in the table.");
+                    return;
+                  }
+                  setUserError("");
+                  saveGroups({ ...eg, users: [...effectiveUsers, { username, role }] });
+                  setNewUserName("");
+                  setNewUserRole("");
+                }}
+              >
+                <input aria-label="New user username" value={newUserName} onChange={(e) => setNewUserName(e.target.value)} placeholder="Username" className="min-w-0 flex-1 ui-input" />
+                <input aria-label="New user role" value={newUserRole} onChange={(e) => setNewUserRole(e.target.value)} placeholder="Role (e.g. Manager)" className="w-36 ui-input" />
+                <button type="submit" className="ui-btn-primary gap-1.5">
+                  <Plus size={14} aria-hidden /> Add user
+                </button>
+              </form>
+              {userError && <p role="alert" className="mt-1 text-xs text-red-600">{userError}</p>}
+            </section>
+            <section>
+              <h3 className={sectionTitle}>Role templates — predefined by role</h3>
+              <p className="mt-1 text-sm text-[var(--dim)]">
+                Roles are defined per user (see Groups & roles below for the user → role table). Each role maps to the tables and forms its users
+                most commonly use — the mapping <span className="font-medium text-[var(--text)]">prioritizes, it never restricts</span>: by default every
+                table, form, and view is accessible and customizable in the panel and in this Settings layout. Applying a role template loads its
+                starting layout and creates the role's sample entities, so the role's common tables and forms can be tried right away. When the
+                library is deployed into a project, the integrator adds these role mappings and the view/controller relationships in the library's
+                declared structure (see Settings → Library) — the dashboard reads them from there.
+              </p>
+              <div className="mt-3 space-y-2">
+                {data.roleTemplates.map((rt) => {
+                  const active = data.activeTemplateKey === `role-${rt.role.toLowerCase()}`;
+                  return (
+                    <div key={rt.role} className="bs-card p-3.5">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <p className="font-display text-sm font-semibold">{rt.name}</p>
+                        <span className="font-mono text-[11px] text-[var(--dim)]">role · {rt.role}</span>
+                      </div>
+                      <p className="mt-1 text-sm text-[var(--dim)]">{rt.description}</p>
+                      <p className="mt-1 font-mono text-[11px] text-[var(--dim)]">
+                        Common first: {rt.commonEntities.join(", ")} · creates: {rt.sampleNames.join(", ")}
+                      </p>
+                      <button
+                        type="button"
+                        disabled={active}
+                        onClick={() => onApplyRoleTemplate(rt.role)}
+                        className="mt-2 ui-btn-primary disabled:opacity-50"
+                      >
+                        {active ? "Active" : `Apply ${rt.role} template`}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+            <section>
+              <h3 className={sectionTitle}>Layout profiles — export / import (JSON)</h3>
+              <p className="mt-1 text-sm text-[var(--dim)]">
+                The settings file is this whole layout as one JSON file — panels with their modes and overlap positions, density, color scheme,
+                background, layout mode, click target, the panels on/off choice, data-tree and workspace state, and entity groups. On a desktop
+                host there is no database for these settings: the library loads this JSON file from the client computer at startup (creating it
+                once, the first time), and writes it back whenever a setting changes. The same file is shared with other users — they load it and
+                their dashboard takes the same settings. Export yours, send the file, and the other user imports it here; importing replaces
+                their current layout (it is validated server-side first).
+              </p>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const profile = buildLayoutProfile(data, data.activeTemplateName.replace(/ · Customized$/, ""));
+                    const blob = new Blob([serializeSettingsFile(profile)], { type: "application/json" });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement("a");
+                    a.href = url;
+                    a.download = "dashboard-settings.json";
+                    a.click();
+                    URL.revokeObjectURL(url);
+                    setProfileNote(`Exported the settings file for “${profile.name}” — ${profile.panels.length} panels, layout mode ${profile.layoutMode ?? "docked"}.`);
+                  }}
+                  className="ui-btn-primary gap-1.5"
+                >
+                  <Download size={15} aria-hidden /> Export settings file (JSON)
+                </button>
+                <label className="ui-btn-secondary cursor-pointer gap-1.5">
+                  <Upload size={15} aria-hidden /> Import settings file…
+                  <input
+                    type="file"
+                    accept="application/json,.json"
+                    className="sr-only"
+                    aria-label="Import settings JSON file"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = "";
+                      if (!file) return;
+                      try {
+                        const profile = parseSettingsFile(JSON.parse(await file.text()));
+                        if (!profile) {
+                          setProfileNote("That file is not a settings file or layout profile — it needs a version and a panels list. Nothing was imported.");
+                          return;
+                        }
+                        onImportProfile(profile);
+                        setProfileNote(`Imported “${profile.name}” — the layout now matches the profile.`);
+                      } catch {
+                        setProfileNote("That file could not be read as JSON. Nothing was imported.");
+                      }
+                    }}
+                  />
+                </label>
+              </div>
+              {profileNote && <p role="status" className="mt-2 text-sm text-[var(--dim)]">{profileNote}</p>}
+            </section>
+            <section>
+              <h3 className={sectionTitle}>Forms & fields — extensible by declaration</h3>
+              <p className="mt-1 text-sm text-[var(--dim)]">
+                Every form in the portal is rendered from a declaration — its fields, their types, sections, options, and which controller parameter
+                each submits to — not from hand-built markup. Adding a feature or a field is adding a line to that declaration (in the service
+                contract, <span className="font-mono text-[13px]">SCREEN_FORMS</span>): the form, the Ask agent, and the Query window all pick it up
+                from the same place. Field types: text, textarea, email, phone, website, date, number, dropdown, radio pills, and toggles. Each form
+                also declares the CSS classes its MVC view carries (<span className="font-mono text-[13px]">formClass</span>) — the panel renders the form
+                with exactly those classes, so the host's stylesheet styles it in the panel as it does in the view. And every record form renders a{" "}
+                <span className="font-medium text-[var(--text)]">Search panel generated from its own declared fields</span> — one search box per field, no
+                per-form configuration — so search, add, modify, and delete can all be exercised from the one form.
+              </p>
+              <button
+                type="button"
+                onClick={onOpenExampleForm}
+                className="mt-3 ui-btn-primary gap-2"
+              >
+                <ClipboardList size={15} aria-hidden /> Open the example form — try the interface
+              </button>
+              <p className="mt-2 text-xs text-[var(--dim)]">
+                The example form shows every field type and feature, grouped in sections — and carries a small form builder, so you can add your own
+                fields to it and try them immediately. The record forms below are live: they save through their controllers.
+              </p>
+              <div className="mt-3 space-y-2">
+                {SCREEN_FORMS.filter((f) => f.screen !== "Query").map((f) => (
+                  <div key={f.screen} className="ui-section-card px-3 py-2.5">
+                    <p className="font-mono text-sm font-semibold">
+                      {f.screen} <span className="font-normal text-[var(--dim)]">· {f.action} · {f.fields.length} fields</span>
+                    </p>
+                    {(f.formClass || f.searchPanel) && (
+                      <p className="mt-0.5 font-mono text-[11px] text-[var(--accent)]">
+                        {f.formClass ? `CSS classes from the MVC view: ${f.formClass}` : ""}
+                        {f.formClass && f.searchPanel ? " · " : ""}
+                        {f.searchPanel ? "Search panel generated from these fields" : ""}
+                      </p>
+                    )}
+                    <p className="mt-0.5 font-mono text-[11px] text-[var(--dim)]">
+                      {f.fields.map((x) => `${x.label} (${x.type})`).join(" · ")}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </section>
+            <section>
+              <h3 className={sectionTitle}>.NET service (MVC)</h3>
+              <p className="mt-1 text-sm text-[var(--dim)]">
+                The views never call the API directly — everything goes through the app's controller layer, designed against your own .NET Core MVC service (your GitHub repo, hosted on Azure). The chain is strict: the dashboard talks only to the MVC controllers, the controllers call the API, and nothing connects directly to the database — the MVC layer is the proxy in between. Form actions — open, submit/save, add, modify, delete — go through each entity's MVC controller actions:
+              </p>
+              <div className="mt-3 space-y-2">
+                {SERVICE_MODEL.map((m) => (
+                  <div key={m.kind} className="ui-section-card px-3 py-2.5">
+                    <p className="font-mono text-sm font-semibold">{m.controller}Controller <span className="font-normal text-[var(--dim)]">· {m.label}</span></p>
+                    <ul className="mt-1 space-y-0.5 font-mono text-[11px] text-[var(--dim)]">
+                      <li>View: {m.routes.view}</li>
+                      <li>Open form: {m.routes.open}</li>
+                      <li>Add: {m.routes.add}</li>
+                      <li>Modify: {m.routes.modify}</li>
+                      <li>Delete: {m.routes.remove}</li>
+                    </ul>
+                  </div>
+                ))}
+              </div>
+              <ServiceBaseForm initial={data.serviceBase} onSave={onServiceBase} />
+              <p className="mt-2 text-xs text-[var(--dim)]">
+                In this template build, the same MVC contract is served by the built-in backend so the dashboard runs standalone. The stored base is the address your .NET service answers at when you deploy it.
+              </p>
+            </section>
+            <section>
+              <h3 className={sectionTitle}>Library</h3>
+              <p className="mt-1 text-sm text-[var(--dim)]">
+                This dashboard is packaged as a downloadable library, <span className="font-mono text-[13px] font-medium text-[var(--text)]">{LIBRARY_NAME}@{LIBRARY_VERSION}</span> —
+                the same distribution pattern as <span className="font-mono text-[13px]">@ojaskulkarni/portal-ui</span>: a versioned library published via
+                GitHub Packages, pinned per project, never a hosted runtime. It drops into an existing Vite-hosted MVC app (the standard Visual Studio{" "}
+                <span className="font-mono text-[13px]">Program.cs</span> shape with its React endpoint and fallback config) as the dashboard's main
+                endpoint — no new hosting app. The integration contract — the MVC endpoint map and controller actions from the section above, the data
+                contract, and the persistence rules — is documented so ChatGPT or GitHub Copilot Luna can integrate it into another project; the full package lives in this
+                repo's <span className="font-mono text-[13px]">library/</span> folder.
+              </p>
+              <button
+                type="button"
+                onClick={() => downloadBlob(`dashboard-ui-${LIBRARY_VERSION}-integration-pack.zip`, zipBlob(buildIntegrationPack(data)))}
+                className="mt-3 ui-btn-primary gap-2"
+              >
+                <Download size={15} aria-hidden /> Download integration pack (.zip)
+              </button>
+              <p className="mt-2 text-xs text-[var(--dim)]">
+                The pack (package.json, README, INTEGRATION.md, contract.json) is generated from this build's live MVC contract, so it always matches
+                the contract above.
+              </p>
+              <button
+                type="button"
+                onClick={() => librarySource.mutate()}
+                disabled={librarySource.isPending}
+                className="mt-4 ui-btn-primary gap-2 disabled:opacity-50"
+              >
+                <Download size={15} aria-hidden /> {librarySource.isPending ? "Reading the project source…" : "Download library source (ZIP)"}
+              </button>
+              <p className="mt-2 text-xs text-[var(--dim)]">
+                The complete project source — the React client and its controller layer, the server actions and migrations, and the whole{" "}
+                <span className="font-mono text-[11px]">library/</span> folder (library source, the .NET source in{" "}
+                <span className="font-mono text-[11px]">library/dotnet</span>, the sample host, INTEGRATION.md, and the tests) — read from the project
+                as it stands right now and zipped under one <span className="font-mono text-[11px]">{SOURCE_ROOT_FOLDER}/</span> folder. The ZIP is
+                self-contained: every dependency is a published npm version except the private <span className="font-mono text-[11px]">@hatch/space-sdk</span>,
+                which is vendored at <span className="font-mono text-[11px]">vendor/space-sdk.tgz</span> and referenced from the root{" "}
+                <span className="font-mono text-[11px]">package.json</span> with a relative path, so a root{" "}
+                <span className="font-mono text-[11px]">bun install</span> works with no Hatch runtime paths. Unzip it
+                into <span className="font-mono text-[11px]">~/Projects</span> on your MacBook Pro to run and test it locally:{" "}
+                <span className="font-mono text-[11px]">cd library && bun install && bun test</span>, and{" "}
+                <span className="font-mono text-[11px]">dotnet run</span> in <span className="font-mono text-[11px]">library/sample-host</span>. The
+                README.md inside the ZIP walks through it.
+              </p>
+              {sourceNote && <p className="mt-2 text-xs text-[var(--dim)]">{sourceNote}</p>}
+              {sourceError && (
+                <p role="alert" className="mt-2 text-sm text-red-600">
+                  {sourceError}
+                </p>
+              )}
+            </section>
+            <section>
+              <h3 className={sectionTitle}>Deployment</h3>
+              <p className="mt-1 text-sm text-[var(--dim)]">
+                The same codebase ships as two copies. The <span className="font-medium text-[var(--text)]">login copy</span> requires the sign-in below and its controllers call the live API, connecting to all tables. The{" "}
+                <span className="font-medium text-[var(--text)]">demo copy</span> has no login — it opens straight in, works through the API the same way, but its API access is restricted to the demo tables only.
+              </p>
+              <DeploymentForm data={data} />
+            </section>
+            </div>
+          )}
+        </div>
       </div>
   );
 
@@ -7076,7 +7070,7 @@ function EditPanelSheet({ panel, onClose, onSave }: { panel: Panel; onClose: () 
           <div>
             <span className={labelCls}>Width</span>
             <div className="flex gap-2" role="group" aria-label="Panel width">
-              {[1, 2].map((s) => (
+              {([1, 2] as const).map((s) => (
                 <button key={s} type="button" aria-pressed={span === s} onClick={() => setSpan(s)} className={`flex-1 rounded-lg px-3 py-2 text-sm ${span === s ? "bg-[var(--accent)] text-[var(--on-accent)]" : "border border-[var(--border)] bg-[var(--surface)]"}`}>
                   {s === 1 ? "Standard" : "Wide"}
                 </button>
@@ -7165,6 +7159,8 @@ function DashboardTree({
   onClose,
   onStateChange,
   onAskSubmit,
+  openForms,
+  onFocusForm,
 }: {
   data: Data;
   onOpen: (kind: RecordKind, id: number) => void;
@@ -7175,6 +7171,13 @@ function DashboardTree({
    * feed at its foot (the main dashboard passes it; hosted copies of
    * the tree inside a window do not). */
   onAskSubmit?: (text: string) => void;
+  /** The form panels currently open in the Dockview engine
+   * (derived from the engine's form-panel list by the caller): the
+   * tree lists them in an "Open forms" section so what is going on
+   * is visible at a glance, and clicking one brings that form's
+   * panel forward — the same panel, never a duplicate. */
+  openForms?: { panelId: string; title: string; detail: string; active: boolean }[];
+  onFocusForm?: (entry: { panelId: string; title: string; detail: string; active: boolean }) => void;
 }) {
   // The tree's view state comes from the saved layout, and every change
   // is saved straight back — so when the tree is closed and reopened, or
@@ -7248,6 +7251,30 @@ function DashboardTree({
   const tree = (
     <nav aria-label="Data tree" className="text-sm">
       <ul>
+        {openForms && openForms.length > 0 && (
+          <li className="mb-2">
+            <p className="px-2 py-1 ui-label">Open forms · {openForms.length}</p>
+            <ul className="space-y-0.5">
+              {openForms.map((f) => (
+                <li key={f.panelId}>
+                  <button
+                    type="button"
+                    aria-label={`Bring form ${f.title} forward`}
+                    title="Bring this form forward"
+                    onClick={() => onFocusForm?.(f)}
+                    className={`flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm hover:bg-[var(--surface-alt)] ${f.active ? "bg-[var(--surface-alt)] ring-1 ring-[var(--accent)]" : ""}`}
+                  >
+                    <AppWindow size={12} aria-hidden className="shrink-0 text-[var(--accent)]" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate">{f.title}</span>
+                      {f.detail && <span className="block truncate font-mono text-[11px] text-[var(--dim)]">{f.detail}</span>}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </li>
+        )}
         {visibleGroups.length > 0 && (
           <li className="mb-2">
             <p className="px-2 py-1 ui-label">Groups · role {currentRoleOf(data)}</p>
@@ -7436,6 +7463,7 @@ function DashboardTree({
             </button>
           </span>
         </div>
+        <p className="border-b border-[var(--border)] px-3 py-1.5 text-xs text-[var(--dim)]">Pick a record and its form opens on the right, beside this tree — it stays open here while you work.</p>
         {supervisorOn && <p className="border-b border-[var(--border)] px-3 py-1.5 font-mono text-[11px] text-[var(--dim)]">Supervisor mode — all entities &amp; relations shown</p>}
         {stacked ? (
           <>
@@ -7461,7 +7489,6 @@ function DashboardTree({
               <div className="pointer-events-auto flex items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 shadow-md">
                 <ListTree size={18} aria-hidden className="text-[var(--accent)]" />
                 <h2 className="font-display text-lg font-semibold">Data Tree</h2>
-                <span className="ui-label">maximized</span>
               </div>
               <div className="ml-auto flex shrink-0 gap-1.5">
                 <button type="button" aria-label="Export Data Tree" onClick={exportTree} className="pointer-events-auto ui-btn-icon shadow-md">
@@ -8275,432 +8302,6 @@ function DemoFormScreen({
   );
 }
 
-// ------------------------------------------------------------- workspace
-// MDI-style windows inside the layout. Each window is its own layout of
-// screens; a screen is an MVC controller view (a panel view, a record's
-// Details/Edit view, the Query view, the Data Tree view) rendered live
-// in the page as a component — never an iframe — so it behaves exactly
-// as it does full-screen: typing, filters, add-record forms, and saves
-// all work, and a save refreshes every related view through the shared
-// dashboard data. Windows get the panels' window management: they can
-// be moved (drag the grip or use the arrows), closed and reopened from
-// Settings, minimized to the taskbar, and maximized; each window also
-// has a Summary presentation and its own zoom, so more content fits a
-// smaller window, and every view scrolls on its own.
-
-
-function ViewFrame({
-  title,
-  onClose,
-  onMaximize,
-  maximized,
-  heightCls,
-  zoom,
-  children,
-}: {
-  title: string;
-  onClose: () => void;
-  onMaximize: () => void;
-  maximized: boolean;
-  heightCls: string;
-  zoom: number;
-  children: React.ReactNode;
-}) {
-  const zoomStyle: React.CSSProperties & { zoom?: number } = { zoom };
-  return (
-    <div className="window-panel flex flex-col overflow-hidden">
-      {/* Every view carries its own small bar — title, Maximize /
-          Restore, and Close — always visible, so a view can be
-          maximized from wherever it sits and restored again from
-          the same place. */}
-      <div
-        className="window-titlebar ui-titlebar-sm"
-        onDoubleClick={(e) => {
-          if ((e.target as HTMLElement).closest("button")) return;
-          onMaximize();
-        }}
-        title="Double-click to maximize or restore this view"
-      >
-        <span className="ui-title-sm min-w-0 flex-1 truncate">{title}</span>
-        <button
-          type="button"
-          aria-label={maximized ? `Restore view ${title}` : `Maximize view ${title}`}
-          title={maximized ? "Restore this view" : "Maximize this view"}
-          onClick={onMaximize}
-          className="ui-btn-icon ui-btn-icon-sm"
-        >
-          {maximized ? <Minimize size={14} aria-hidden /> : <Expand size={14} aria-hidden />}
-        </button>
-        <button type="button" aria-label={`Close view ${title}`} title="Close this view — back to the dashboard" onClick={onClose} className="ui-btn-icon ui-btn-icon-sm">
-          <X size={14} aria-hidden />
-        </button>
-      </div>
-      <div className={`overflow-auto ${heightCls}`}>
-        <div style={zoomStyle}>{children}</div>
-      </div>
-    </div>
-  );
-}
-
-function WindowSummary({ win, data }: { win: WorkspaceWindowState; data: Data }) {
-  const [q, setQ] = useState("");
-  const segments = apiPieSegments(data, "master");
-  const total = segments.reduce((s, x) => s + x.value, 0) || 1;
-  const linkedTotal = data.masterRecords.reduce((s, m) => s + m.linked.length, 0);
-  const hits = q.trim()
-    ? (["master", "linked", "transaction", "activity"] as RecordKind[]).flatMap((k) => entityController.lookup(data, k, q, callerContextOf(data))).slice(0, 12)
-    : [];
-  return (
-    <div className="p-4">
-      <p className="text-sm text-[var(--dim)]">
-        Read-only summary of the data this window's {win.screens.length} view{win.screens.length === 1 ? "" : "s"} work with
-        {win.screens.length > 0 && <>: {win.screens.map((s) => s.title).join(" · ")}</>}.
-      </p>
-      <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Summary totals">
-        {[
-          ["Master records", data.masterRecords.length],
-          ["Linked records", linkedTotal],
-          ["Transactions", data.transactions.length],
-          ["Activity entries", data.activity.length],
-        ].map(([label, n]) => (
-          <span key={label} className="rounded-lg bg-[var(--surface-alt)] px-3 py-2 text-sm">
-            <span className="font-display font-semibold">{n}</span> <span className="text-[var(--dim)]">{label}</span>
-          </span>
-        ))}
-      </div>
-      {segments.length > 0 && (
-        <div className="mt-4 flex flex-wrap items-center gap-4">
-          <PieChart width={220} height={150}>
-            <Pie data={segments} dataKey="value" nameKey="label" innerRadius={36} outerRadius={58} paddingAngle={2} strokeWidth={0} isAnimationActive={false}>
-              {segments.map((s, i) => (
-                <Cell key={s.label} fill={PIE_COLORS[i % PIE_COLORS.length]} />
-              ))}
-            </Pie>
-          </PieChart>
-          <ul className="min-w-40 flex-1 space-y-1">
-            {segments.map((s, i) => (
-              <li key={s.label} className="flex items-center gap-2 text-sm">
-                <span aria-hidden className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: PIE_COLORS[i % PIE_COLORS.length] }} />
-                <span className="min-w-0 flex-1 truncate">{s.label}</span>
-                <span className="font-mono text-xs text-[var(--dim)]">{s.value} · {Math.round((s.value / total) * 100)}%</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-      <div className="mt-4">
-        <label htmlFor={`summary-search-${win.id}`} className="mb-1 block ui-label">Search this data</label>
-        <input
-          id={`summary-search-${win.id}`}
-          aria-label="Search the data in this summary"
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          placeholder="Type a name or label…"
-          className="w-full ui-input"
-        />
-        {q.trim() && (
-          <ul className="mt-2 divide-y divide-[var(--border)]">
-            {hits.map((h) => (
-              <li key={`${h.kind}-${h.id}`} className="flex items-baseline gap-2 py-2 text-sm">
-                <span className="ui-label">{h.kind}</span>
-                <span className="min-w-0 flex-1 truncate font-medium">{h.title}</span>
-                {h.subtitle && <span className="truncate font-mono text-[11px] text-[var(--dim)]">{h.subtitle}</span>}
-              </li>
-            ))}
-            {hits.length === 0 && <li className="py-2 text-sm text-[var(--dim)]">No matches in this data.</li>}
-          </ul>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function WorkspaceWindow({ win, data, actions, maximized = false, overlap = false }: { win: WorkspaceWindowState; data: Data; actions: WorkspaceActions; maximized?: boolean; overlap?: boolean }) {
-  const [focusKey, setFocusKey] = useState<string | null>(null);
-  const [localGeom, setLocalGeom] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
-  const active = win.screens.find((s) => s.key === win.activeKey) ?? win.screens[win.screens.length - 1];
-  const focused = focusKey ? win.screens.find((s) => s.key === focusKey) ?? null : null;
-  const geom = localGeom ?? { x: win.x ?? 24, y: win.y ?? 24, width: win.width ?? 640, height: win.height ?? 520 };
-
-  const startResize = (e: React.PointerEvent) => {
-    if (!overlap || maximized) return;
-    e.stopPropagation();
-    actions.bringToFront(win.id);
-    const startX = e.clientX;
-    const startY = e.clientY;
-    const orig = { ...geom };
-    let last = orig;
-    const move = (ev: PointerEvent) => {
-      last = { ...orig, width: Math.max(300, Math.min(1600, orig.width + ev.clientX - startX)), height: Math.max(240, Math.min(1400, orig.height + ev.clientY - startY)) };
-      setLocalGeom(last);
-    };
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      setLocalGeom(null);
-      actions.setWindowGeometry(win.id, { width: last.width, height: last.height });
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-  };
-
-  const startDrag = (e: React.PointerEvent) => {
-    if (!overlap || maximized) return;
-    if ((e.target as HTMLElement).closest("button")) return;
-    e.preventDefault();
-    actions.bringToFront(win.id);
-    const startX = e.clientX;
-    const startY = e.clientY;
-    const orig = { ...geom };
-    let last = orig;
-    const move = (ev: PointerEvent) => {
-      last = { ...orig, x: Math.max(0, orig.x + ev.clientX - startX), y: Math.max(0, orig.y + ev.clientY - startY) };
-      setLocalGeom(last);
-    };
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      setLocalGeom(null);
-      actions.setWindowGeometry(win.id, { x: Math.round(last.x), y: Math.round(last.y) });
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-  };
-
-  const screenContent = (screen: WorkspaceScreen) => {
-    if (screen.kind === "panel") {
-      const panel = screen.panelId ? data.panels.find((p) => p.id === screen.panelId) : undefined;
-      if (!panel) return <p className="p-4 text-sm text-[var(--dim)]">That panel is no longer in this layout. Close this view, or reopen the panel in Settings.</p>;
-      return (
-        <div className="p-4">
-          <PanelBody
-            panel={panel}
-            data={data}
-            customizing
-            onOpenRecord={(k, id) => actions.navigateScreen(win.id, screen.key, actions.makeRecordScreen(k, id))}
-            onToggleTask={(i) => actions.toggleTask(panel.id, i)}
-            onPanelChange={(pn) => actions.setPanel(pn)}
-            onOpenRelatedPanel={(k) => actions.openRelatedPanel(k)}
-            onOpenAsPanel={(k) => actions.openAsPanel(k)}
-          />
-        </div>
-      );
-    }
-    if (screen.kind === "record" && screen.recordKind && screen.recordId != null) {
-      return (
-        <div className="p-4">
-          <RecordPage
-            key={screen.key}
-            embedded
-            data={data}
-            selected={{ kind: screen.recordKind, id: screen.recordId }}
-            focusForm={actions.clickTargetForm}
-            onBack={() => actions.goBack(win.id)}
-            onClose={() => actions.closeWindow(win.id)}
-            onOpen={(k, id) => actions.openRecordWindow(k, id)}
-          />
-        </div>
-      );
-    }
-    if (screen.kind === "query") {
-      return (
-        <QueryWindow
-          key={screen.key}
-          embedded
-          data={data}
-          initialEntity={screen.query?.entity}
-          initialQuery={screen.query?.text}
-          initialField={screen.query?.field}
-          onClose={() => actions.closeScreen(win.id, screen.key)}
-          onOpen={(k, id) => actions.navigateScreen(win.id, screen.key, actions.makeRecordScreen(k, id))}
-          onSavedViewsChange={actions.saveSavedViews}
-          onPromoteView={actions.promoteSavedView}
-        />
-      );
-    }
-    if (screen.kind === "form" && screen.form) {
-      return (
-        <div className="p-4">
-          <DemoFormScreen key={screen.key} data={data} form={screen.form} />
-        </div>
-      );
-    }
-    if (screen.kind === "settings") {
-      // Settings as its own separate panel: the full Settings content
-      // lives in this window, scrollable, with no sheet chrome.
-      return (
-        <div className="max-h-full overflow-y-auto p-4">
-          {actions.renderSettingsPanel(() => actions.closeScreen(win.id, screen.key))}
-        </div>
-      );
-    }
-    return (
-      <div className="p-3">
-        <DashboardTree
-          data={data}
-          stacked
-          onOpen={(k, id) => actions.openScreen(win.id, actions.makeRecordScreen(k, id))}
-          onClose={() => actions.closeScreen(win.id, screen.key)}
-          onStateChange={actions.persistTreeState}
-        />
-      </div>
-    );
-  };
-
-  const renderView = (screen: WorkspaceScreen, heightCls: string) => (
-    <div key={screen.key} id={`view-${win.id}-${screen.key}`}>
-      <ViewFrame
-        title={screen.title}
-        heightCls={heightCls}
-        zoom={win.zoom}
-        maximized={focusKey === screen.key}
-        onMaximize={() => setFocusKey(focusKey === screen.key ? null : screen.key)}
-        onClose={() => {
-          if (focusKey === screen.key) setFocusKey(null);
-          actions.closeScreen(win.id, screen.key);
-        }}
-      >
-        {screenContent(screen)}
-      </ViewFrame>
-    </div>
-  );
-
-  const viewHeight = maximized ? "h-[calc(100dvh-15rem)]" : overlap ? "h-64" : "h-[58vh]";
-  const cellHeight = maximized ? "h-[calc(100dvh-15rem)]" : overlap ? "h-56" : "h-[42vh]";
-
-  return (
-    <section
-      id={`window-${win.id}`}
-      aria-label={`Window: ${win.title}`}
-      data-window-title={win.title}
-      data-z={win.z ?? 1}
-      className={`window-panel scroll-mt-32 overflow-hidden ${overlap && !maximized ? "absolute flex flex-col shadow-2xl" : ""}`}
-      style={overlap && !maximized ? { left: geom.x, top: geom.y, width: `min(${geom.width}px, calc(100% - 16px))`, height: geom.height, zIndex: win.z ?? 1 } : undefined}
-      onPointerDownCapture={() => {
-        if (overlap) actions.bringToFront(win.id);
-      }}
-      onMouseDown={() => {
-        if (overlap) actions.bringToFront(win.id);
-      }}
-      onDragOver={(e) => e.preventDefault()}
-      onDrop={(e) => {
-        e.preventDefault();
-        const draggedId = e.dataTransfer.getData("text/plain");
-        if (draggedId) actions.dockWindow(draggedId, win.id);
-      }}
-    >
-      <div
-        className={`window-titlebar ui-titlebar-sm flex-wrap ${overlap && !maximized ? "cursor-grab touch-none select-none" : ""}`}
-        onPointerDown={overlap && !maximized ? startDrag : undefined}
-        onDoubleClick={(e) => {
-          if ((e.target as HTMLElement).closest("button")) return;
-          actions.toggleMaximizeWindow(win.id);
-        }}
-        title={overlap && !maximized ? "Drag to move this window on the desktop · double-click to maximize" : "Double-click to restore"}
-      >
-        <span className="min-w-0">
-          <span className="ui-title-sm block truncate">{win.title}</span>
-          <span className="ui-subtitle">
-            {win.screens.length} view{win.screens.length === 1 ? "" : "s"} · on the desktop
-          </span>
-        </span>
-        <span className="ml-auto flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            aria-label={maximized ? `Restore ${win.title}` : `Maximize ${win.title}`}
-            title={maximized ? "Restore this panel to its place on the desktop" : "Maximize this panel to full screen"}
-            onClick={() => actions.toggleMaximizeWindow(win.id)}
-            className="ui-btn-icon ui-btn-icon-sm"
-          >
-            {maximized ? <Minimize size={14} aria-hidden /> : <Expand size={14} aria-hidden />}
-          </button>
-          <button
-            type="button"
-            aria-label={`Close ${win.title}`}
-            title="Close this panel — back to the dashboard (reopen it from Settings → Windows)"
-            onClick={() => actions.closeWindow(win.id)}
-            className="ui-btn-icon ui-btn-icon-sm"
-          >
-            <X size={14} aria-hidden />
-          </button>
-        </span>
-      </div>
-
-      <div className={overlap && !maximized ? "min-h-0 flex-1 overflow-y-auto" : undefined}>
-      {win.summary ? (
-        <WindowSummary win={win} data={data} />
-      ) : win.screens.length === 0 ? (
-        <p className="px-4 py-6 text-sm text-[var(--dim)]">
-          This window is empty. Open a record in the Data Tree dock on the left and it opens here, as its own panel on the desktop.
-        </p>
-      ) : (
-        <>
-          {win.screens.length > 1 && (
-          <div className="flex flex-wrap gap-1.5 px-3 pt-2.5" role="tablist" aria-label={`Views in ${win.title}`}>
-            {win.screens.map((s) => (
-              <span
-                key={s.key}
-                className={`inline-flex items-center gap-1 rounded-full border py-1 pr-1 pl-3 text-sm ${active?.key === s.key ? "border-[var(--accent)] bg-[var(--surface-alt)] font-medium" : "border-[var(--border)]"}`}
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={active?.key === s.key}
-                  aria-label={`Switch to view ${s.title}`}
-                  onClick={() => {
-                    actions.updateWindow(win.id, (w) => ({ ...w, activeKey: s.key }));
-                    if (win.arrangement !== "tabbed") document.getElementById(`view-${win.id}-${s.key}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-                  }}
-                  className="max-w-44 truncate"
-                >
-                  {s.title}
-                </button>
-                <button type="button" aria-label={`Close view ${s.title}`} onClick={() => actions.closeScreen(win.id, s.key)} className="rounded-full p-1 hover:bg-[var(--surface)]">
-                  <X size={12} aria-hidden />
-                </button>
-              </span>
-            ))}
-          </div>
-          )}
-          {win.arrangement === "tabbed" && active && active.key !== focusKey && <div className="p-3">{renderView(active, viewHeight)}</div>}
-          {win.arrangement === "docked" && (
-            <div className="grid gap-3 p-3 sm:grid-cols-2">
-              {win.screens.filter((s) => s.key !== focusKey).map((s) => renderView(s, cellHeight))}
-            </div>
-          )}
-          {win.arrangement === "stacked" && (
-            <div className="space-y-3 p-3">{win.screens.filter((s) => s.key !== focusKey).map((s) => renderView(s, cellHeight))}</div>
-          )}
-        </>
-      )}
-
-      </div>
-      {overlap && !maximized && (
-        <div
-          aria-hidden
-          onPointerDown={startResize}
-          className="absolute right-0 bottom-0 h-6 w-6 cursor-nwse-resize touch-none"
-          style={{ background: "linear-gradient(135deg, transparent 50%, var(--border) 50%)" }}
-          title="Drag to resize this window"
-        />
-      )}
-      {focused && !win.summary && !data.dataTreeOpen && (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-[var(--bg)] pt-safe" role="dialog" aria-modal="true" aria-label={`View ${focused.title} maximized`}>
-          <div className="mx-auto max-w-[1200px] px-4 py-4 sm:px-6">{renderView(focused, "h-[calc(100dvh-9rem)]")}</div>
-        </div>
-      )}
-      {focused && !win.summary && data.dataTreeOpen && (
-        // Tree visible: the maximized view docks inside its window
-        // on the right instead of covering the whole screen, so the
-        // Data Tree stays visible and hideable on the left.
-        <div className="p-3" role="dialog" aria-label={`View ${focused.title} maximized — docked on the right, beside the Data Tree`}>
-          {renderView(focused, "h-[calc(100dvh-15rem)]")}
-        </div>
-      )}
-    </section>
-  );
-}
-
 // ------------------------------------------------------------- query window
 
 // Chart data for the query results themselves: master results chart their
@@ -8961,21 +8562,34 @@ function QueryBuilderFields({
 }
 
 /** The per-panel query builder: opened from a panel's own controls
- * ("Edit query"), it edits THAT panel's query — entity, conditions,
- * created window, and whether the panel shows the results as a list
- * or a chart. Saving binds the query to the panel (persisted in the
- * user's own layout) and the panel updates from the edited query.
- * A brand-new panel gets its query exactly the same way. */
+ * ("Edit query" — offered on every entity-bound panel: query, chart,
+ * list, and the rest), it edits THAT panel's query — entity,
+ * conditions, created window, a relationship pull-in, and whether
+ * the panel shows the results as a list or a chart. Saving binds the
+ * query to the panel (persisted in the user's own layout) and the
+ * panel updates from the edited query. A brand-new panel gets its
+ * query exactly the same way.
+ *
+ * The builder is a LARGE editing surface, not a small dialog: the
+ * conditions and the relationship pull-in sit on the left and a live
+ * preview of the matching records on the right. Maximizing it (the
+ * green window dot) hides every other panel — the builder takes the
+ * whole workspace — and restoring brings them all back exactly as
+ * they were, because maximize/restore never writes layout state. */
 function PanelQueryDialog({
   panel,
   data,
   onClose,
   onSave,
+  onFullChange,
 }: {
   panel: Panel;
   data: Data;
   onClose: () => void;
   onSave: (spec: QuerySpec) => void;
+  /** Reports the builder's maximized state: while maximized, the
+   * caller hides every other panel (the solo rule). */
+  onFullChange?: (full: boolean) => void;
 }) {
   const spec0 = panel.querySpec;
   const initialEntity: RecordKind = spec0?.entity ?? (panel.entity === "transactions" ? "transaction" : panel.entity !== "none" ? panel.entity : "master");
@@ -8985,6 +8599,7 @@ function PanelQueryDialog({
   );
   const [createdDays, setCreatedDays] = useState(spec0?.createdDaysAgo != null ? String(spec0.createdDaysAgo) : "");
   const [view, setView] = useState<"list" | "chart">(spec0?.view ?? (panel.type === "chart" || panel.type === "pie" ? "chart" : "list"));
+  const [related, setRelated] = useState(spec0?.related ?? "");
   const draft: QuerySpec = {
     entity,
     text: "",
@@ -8993,16 +8608,23 @@ function PanelQueryDialog({
     view,
     group: "",
     sqlView: spec0?.sqlView ?? "",
-    related: spec0?.related ?? "",
+    related,
     savedView: spec0?.savedView ?? "",
     conditions: conditions.filter((c) => c.field),
   };
-  const previewCount = queryHitsFor(data, draft, scopedCaller(callerContextOf(data), panel.ownerScope ?? "")).length;
+  const previewHits = queryHitsFor(data, draft, scopedCaller(callerContextOf(data), panel.ownerScope ?? ""));
+  const previewCount = previewHits.length;
+  const relOptions = relationshipsOf(data).filter((r) => r.from === entity || r.to === entity);
+  const relChoice = relOptions.find((r) => (r.from === entity ? r.to : r.from) === related);
   const [collapsed, setCollapsed] = useState(false);
   const [full, setFull] = useState(false);
+  useEffect(() => {
+    onFullChange?.(full);
+  }, [full, onFullChange]);
+  useEffect(() => () => onFullChange?.(false), [onFullChange]);
   return (
     <div className={`window-backdrop fixed inset-0 z-50 flex items-end justify-center sm:items-center ${full ? "sm:p-0" : "sm:p-4"}`} role="dialog" aria-modal="true" aria-label={`Query builder for panel ${panel.title}`}>
-      <div className={`window-panel flex w-full flex-col overflow-hidden rounded-b-none sm:rounded-b-[0.875rem] ${full ? "h-full max-h-none max-w-none sm:rounded-none" : "max-h-[92dvh] max-w-2xl"}`}>
+      <div className={`window-panel flex w-full flex-col overflow-hidden rounded-b-none sm:rounded-b-[0.875rem] ${full ? "h-full max-h-none max-w-none sm:rounded-none" : "h-[92dvh] max-w-6xl"}`}>
         <div className="window-titlebar ui-titlebar">
           <WindowDots title={`Query builder — ${panel.title}`} onClose={onClose} collapsed={collapsed} onToggleCollapse={() => setCollapsed((v) => !v)} full={full} onToggleFull={() => setFull((v) => !v)} />
           <span className="min-w-0 flex-1">
@@ -9015,42 +8637,94 @@ function PanelQueryDialog({
         </div>
         {!collapsed && (
         <div className="min-h-0 flex-1 overflow-y-auto p-4 pb-safe sm:p-5">
-          <QueryBuilderFields
-            data={data}
-            entity={entity}
-            onEntityChange={setEntity}
-            conditions={conditions}
-            onConditionsChange={setConditions}
-            createdDays={createdDays}
-            onCreatedDaysChange={setCreatedDays}
-            idPrefix="panel-query"
-          />
-          <div className="mt-4 flex flex-wrap items-center gap-2">
-            <span className="ui-label">Show results as</span>
-            <div className="flex gap-1.5" role="group" aria-label="Panel result view">
-              <button type="button" aria-pressed={view === "list"} onClick={() => setView("list")} className="ui-chip">
-                List
-              </button>
-              <button type="button" aria-pressed={view === "chart"} onClick={() => setView("chart")} className="ui-chip">
-                Chart
-              </button>
+          <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,24rem)]">
+            <div>
+              <QueryBuilderFields
+                data={data}
+                entity={entity}
+                onEntityChange={(k) => {
+                  setEntity(k);
+                  setRelated("");
+                }}
+                conditions={conditions}
+                onConditionsChange={setConditions}
+                createdDays={createdDays}
+                onCreatedDaysChange={setCreatedDays}
+                idPrefix="panel-query"
+              />
+              <div className="mt-4 border-t border-[var(--border)] pt-3">
+                <label htmlFor="panel-query-related" className="mb-1 block ui-label">
+                  Pull in through a relationship
+                </label>
+                <select
+                  id="panel-query-related"
+                  aria-label="Pull in a related entity through a relationship"
+                  value={related}
+                  onChange={(e) => setRelated(e.target.value)}
+                  className="ui-input w-full"
+                >
+                  <option value="">No related entity — just this one</option>
+                  {relOptions.map((r) => {
+                    const other = r.from === entity ? r.to : r.from;
+                    return (
+                      <option key={`${r.from}-${r.to}-${r.via}`} value={other}>
+                        {SERVICE_MODEL.find((s) => s.kind === other)?.label ?? other} (through {r.via})
+                      </option>
+                    );
+                  })}
+                </select>
+                <p className="mt-1.5 text-xs leading-relaxed text-[var(--dim)]">
+                  {relChoice
+                    ? `Each matching record also pulls in its ${SERVICE_MODEL.find((s) => s.kind === related)?.label ?? related} — the two are joined through the ${relChoice.via} relationship${relChoice.description ? `: ${relChoice.description}` : ""}. The panel shows them together.`
+                    : relOptions.length > 0
+                      ? "A relationship joins this entity to another one, so the panel can show each record together with its related records — pick one here; there is nothing to configure anywhere else."
+                      : "No relationships are declared for this entity, so there is nothing to pull in. Relationships are declared in the contract (and can be adjusted in Settings → Advanced → Relationships & filters)."}
+                </p>
+              </div>
+              <div className="mt-4 flex flex-wrap items-center gap-2">
+                <span className="ui-label">Show results as</span>
+                <div className="flex gap-1.5" role="group" aria-label="Panel result view">
+                  <button type="button" aria-pressed={view === "list"} onClick={() => setView("list")} className="ui-chip">
+                    List
+                  </button>
+                  <button type="button" aria-pressed={view === "chart"} onClick={() => setView("chart")} className="ui-chip">
+                    Chart
+                  </button>
+                </div>
+                <span className="ml-auto flex gap-2">
+                  <button type="button" onClick={onClose} className="ui-btn-secondary">
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Save query for panel ${panel.title}`}
+                    onClick={() => onSave(draft)}
+                    className="ui-btn-primary"
+                  >
+                    Save query
+                  </button>
+                </span>
+              </div>
             </div>
-            <p className="text-sm text-[var(--dim)]" role="status">
-              {previewCount} record{previewCount === 1 ? "" : "s"} match
-            </p>
-            <span className="ml-auto flex gap-2">
-              <button type="button" onClick={onClose} className="ui-btn-secondary">
-                Cancel
-              </button>
-              <button
-                type="button"
-                aria-label={`Save query for panel ${panel.title}`}
-                onClick={() => onSave(draft)}
-                className="ui-btn-primary"
-              >
-                Save query
-              </button>
-            </span>
+            <div className="ui-section-card p-3.5" aria-label="Preview of matching records">
+              <p className="font-display text-sm font-semibold" role="status">
+                {previewCount} record{previewCount === 1 ? "" : "s"} match
+              </p>
+              <ul className="mt-2 divide-y divide-[var(--border)]">
+                {previewHits.slice(0, 10).map((h) => (
+                  <li key={`${h.kind}-${h.id}`} className="flex items-baseline gap-2 py-1.5 text-sm">
+                    <span className="font-mono text-[11px] text-[var(--dim)]">#{h.id}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-medium">{h.title}</span>
+                      {h.subtitle && <span className="block truncate font-mono text-[11px] text-[var(--dim)]">{h.subtitle}</span>}
+                    </span>
+                    {h.badge && <span className="font-mono text-[11px] text-[var(--accent)]">{h.badge}</span>}
+                  </li>
+                ))}
+                {previewHits.length === 0 && <li className="py-2 text-sm text-[var(--dim)]">No records match yet — loosen a condition to see results here.</li>}
+                {previewHits.length > 10 && <li className="py-1.5 text-xs text-[var(--dim)]">…and {previewHits.length - 10} more.</li>}
+              </ul>
+            </div>
           </div>
         </div>
         )}
@@ -9222,7 +8896,7 @@ function QueryWindow({
       aria-modal={embedded ? undefined : true}
       aria-label="Query window"
     >
-      <div className={embedded ? "flex min-h-0 w-full flex-1 flex-col" : `window-panel flex w-full flex-col overflow-hidden rounded-b-none sm:rounded-b-[0.875rem] ${qwFull ? "h-full max-h-none max-w-none sm:rounded-none" : "max-h-[92dvh] max-w-3xl"}`}>
+      <div className={embedded ? "flex min-h-0 w-full flex-1 flex-col" : `window-panel flex w-full flex-col overflow-hidden rounded-b-none sm:rounded-b-[0.875rem] ${qwFull ? "h-full max-h-none max-w-none sm:rounded-none" : "h-[92dvh] max-w-6xl"}`}>
         {!embedded && (
           <div className="window-titlebar ui-titlebar">
             <WindowDots title="Query window" onClose={onClose} collapsed={qwCollapsed} onToggleCollapse={() => setQwCollapsed((v) => !v)} full={qwFull} onToggleFull={() => setQwFull((v) => !v)} />
@@ -9270,6 +8944,32 @@ function QueryWindow({
             }}
             idPrefix="query"
           />
+          <div className="mt-3 flex flex-wrap items-end gap-2">
+            <span>
+              <label htmlFor="query-related" className="mb-1 block ui-label">
+                Pull in through a relationship
+              </label>
+              <select
+                id="query-related"
+                aria-label="Pull in a related entity through a relationship"
+                value={viewRelated}
+                onChange={(e) => setViewRelated(e.target.value)}
+                className="ui-input"
+              >
+                <option value="">No related entity — just this one</option>
+                {relatedOptions.map((k) => (
+                  <option key={k} value={k}>
+                    {SERVICE_MODEL.find((sv) => sv.kind === k)?.label ?? k}
+                  </option>
+                ))}
+              </select>
+            </span>
+            <p className="min-w-52 flex-1 text-xs leading-relaxed text-[var(--dim)]">
+              {viewRelated
+                ? `Each result also pulls in its ${SERVICE_MODEL.find((sv) => sv.kind === viewRelated)?.label ?? viewRelated} through the declared relationship — a view saved from this query keeps the pull-in, and so does a panel promoted from the view.`
+                : "A relationship joins this entity to another one, so results can show each record together with its related records. Pick one here — this is where a relationship is configured for a query; there is nothing else to set up."}
+            </p>
+          </div>
           <form
             className="mt-3 flex flex-wrap items-center gap-2"
             onSubmit={(e) => {
@@ -10034,10 +9734,18 @@ function AskDockPrompt({ data, onAskSubmit }: { data: Data; onAskSubmit: (text: 
   const [listening, setListening] = useState(false);
   const [voiceNote, setVoiceNote] = useState("");
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  // Patient dictation (ASK_DICTATION): the session restarts itself
+  // through pauses shorter than the silence tolerance, so a
+  // mid-thought pause never cuts a command off; tapping the mic
+  // again is still the stop control.
+  const dictationWantedRef = useRef(false);
+  const lastSpeechRef = useRef(0);
+  const consumedRef = useRef(0);
   useEffect(() => () => recognitionRef.current?.abort(), []);
 
   const toggleDictation = () => {
     if (listening) {
+      dictationWantedRef.current = false;
       recognitionRef.current?.stop();
       return;
     }
@@ -10050,25 +9758,47 @@ function AskDockPrompt({ data, onAskSubmit }: { data: Data; onAskSubmit: (text: 
       const rec = new Ctor();
       rec.lang = "en-US";
       rec.interimResults = true;
-      rec.continuous = false;
+      rec.continuous = ASK_DICTATION.continuous;
       rec.onresult = (e) => {
+        lastSpeechRef.current = Date.now();
         let finalText = "";
-        for (let i = 0; i < e.results.length; i++) {
+        for (let i = consumedRef.current; i < e.results.length; i++) {
           const r = e.results[i];
-          if (r && r.isFinal) finalText += r[0].transcript;
+          if (r?.isFinal) {
+            finalText += r[0].transcript;
+            consumedRef.current = i + 1;
+          }
         }
         if (finalText.trim()) setText((cur) => [cur.trim(), finalText.trim()].filter(Boolean).join(" "));
       };
-      rec.onend = () => setListening(false);
-      rec.onerror = () => {
+      rec.onend = () => {
+        if (dictationWantedRef.current && Date.now() - lastSpeechRef.current < ASK_DICTATION.silenceToleranceMs) {
+          consumedRef.current = 0;
+          try {
+            rec.start();
+            return;
+          } catch {
+            /* fall through to stopping */
+          }
+        }
+        dictationWantedRef.current = false;
+        setListening(false);
+      };
+      rec.onerror = (e) => {
+        if (e.error === "no-speech") return; // onend decides, patiently
+        dictationWantedRef.current = false;
         setListening(false);
         setVoiceNote("The microphone didn't start — typing works.");
       };
       recognitionRef.current = rec;
+      dictationWantedRef.current = true;
+      lastSpeechRef.current = Date.now();
+      consumedRef.current = 0;
       setVoiceNote("");
       rec.start();
       setListening(true);
     } catch {
+      dictationWantedRef.current = false;
       setVoiceNote("The microphone didn't start — typing works.");
     }
   };
@@ -10077,7 +9807,10 @@ function AskDockPrompt({ data, onAskSubmit }: { data: Data; onAskSubmit: (text: 
     e.preventDefault();
     const value = text.trim();
     if (!value) return;
-    if (listening) recognitionRef.current?.stop();
+    if (listening) {
+      dictationWantedRef.current = false;
+      recognitionRef.current?.stop();
+    }
     setText("");
     onAskSubmit(value);
   };
@@ -10193,6 +9926,14 @@ function AskPanel(props: AskPanelProps) {
   const autoSpeakRef = useRef(false);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const dictationBaseRef = useRef("");
+  // Patient dictation (ASK_DICTATION): continuous listening that
+  // restarts itself through pauses shorter than the silence
+  // tolerance, so a dictated command is not cut off when the
+  // speaker pauses mid-thought. The mic button stays the stop
+  // control — tapping it ends the session for real.
+  const dictationWantedRef = useRef(false);
+  const lastSpeechRef = useRef(0);
+  const sessionFinalsRef = useRef("");
   useEffect(() => () => recognitionRef.current?.abort(), []);
 
   const speakAnswer = (text: string) => {
@@ -10210,6 +9951,7 @@ function AskPanel(props: AskPanelProps) {
   };
   const toggleDictation = () => {
     if (listening) {
+      dictationWantedRef.current = false;
       recognitionRef.current?.stop();
       return;
     }
@@ -10222,10 +9964,14 @@ function AskPanel(props: AskPanelProps) {
     const rec = new Ctor();
     recognitionRef.current = rec;
     dictationBaseRef.current = input.trim() ? `${input.trim()} ` : "";
+    sessionFinalsRef.current = "";
+    dictationWantedRef.current = true;
+    lastSpeechRef.current = Date.now();
     rec.lang = navigator.language || "en-US";
     rec.interimResults = true;
-    rec.continuous = false;
+    rec.continuous = ASK_DICTATION.continuous;
     rec.onresult = (e) => {
+      lastSpeechRef.current = Date.now();
       let finals = "";
       let interim = "";
       for (let i = 0; i < e.results.length; i++) {
@@ -10234,20 +9980,41 @@ function AskPanel(props: AskPanelProps) {
         if (r?.isFinal) finals += t;
         else interim += t;
       }
+      sessionFinalsRef.current = finals;
       setInput(dictationBaseRef.current + finals + interim);
     };
-    rec.onend = () => setListening(false);
+    rec.onend = () => {
+      // The browser ended the session (its own pause limit). If the
+      // speaker only paused — silence shorter than the tolerance —
+      // fold this session's words into the base and keep listening;
+      // the command is cut off only after real silence, or when the
+      // mic button stops it.
+      if (dictationWantedRef.current && Date.now() - lastSpeechRef.current < ASK_DICTATION.silenceToleranceMs) {
+        dictationBaseRef.current += sessionFinalsRef.current;
+        sessionFinalsRef.current = "";
+        try {
+          rec.start();
+          return;
+        } catch {
+          /* fall through to stopping */
+        }
+      }
+      dictationWantedRef.current = false;
+      setListening(false);
+    };
     rec.onerror = (e) => {
+      if (e.error === "no-speech") return; // onend decides, patiently
+      dictationWantedRef.current = false;
       setListening(false);
       if (e.error === "not-allowed" || e.error === "service-not-allowed")
         setVoiceNote("The microphone was blocked — allow microphone access for this page, or type your question instead.");
-      else if (e.error === "no-speech") setVoiceNote("I didn't hear anything that time — tap the microphone icon and speak again.");
       else if (e.error !== "aborted") setVoiceNote(`Voice input stopped (${e.error}) — typing still works.`);
     };
     try {
       rec.start();
       setListening(true);
     } catch {
+      dictationWantedRef.current = false;
       setVoiceNote("Voice input couldn't start just now — typing still works.");
     }
   };
@@ -10304,6 +10071,23 @@ function AskPanel(props: AskPanelProps) {
   const setDraftBoth = (d: FormDraft | null) => {
     draftRef.current = d;
     setDraft(d);
+  };
+
+  // Ask confirmation gate (item 18, ASK_CONFIRMATION): a command
+  // that would save or update data never runs on the spot. The
+  // interpreter parks it here with a plain summary of what will
+  // change and on which record, and it runs only after the user
+  // confirms — by the Confirm button on the card, or by replying
+  // "yes" / "confirm". Read-only commands never come through here.
+  interface PendingAskUpdate {
+    summary: string;
+    run: () => Promise<string>;
+  }
+  const [pendingConfirm, setPendingConfirm] = useState<PendingAskUpdate | null>(null);
+  const pendingConfirmRef = useRef<PendingAskUpdate | null>(null);
+  const setPendingBoth = (p: PendingAskUpdate | null) => {
+    pendingConfirmRef.current = p;
+    setPendingConfirm(p);
   };
 
   // Voice walkthrough of an OPEN form: Ask steps through the form's
@@ -10402,6 +10186,37 @@ function AskPanel(props: AskPanelProps) {
       if (!targetsOpenForm) return askQueryOnlyRefusal(updateIntent);
     }
 
+    // ---- Confirmation gate (item 18): a parked save/update waits
+    // for its answer. "Yes" / "confirm" runs exactly the parked
+    // command; "no" / "cancel" drops it. Anything else is a new
+    // command and the parked one stays parked.
+    {
+      const pending = pendingConfirmRef.current;
+      if (pending) {
+        const verdict = parseAskConfirmationReply(q);
+        if (verdict === "confirm") {
+          setPendingBoth(null);
+          try {
+            return await pending.run();
+          } catch (e) {
+            return `Couldn't do it: ${e instanceof Error ? e.message : "unknown error"}`;
+          }
+        }
+        if (verdict === "cancel") {
+          setPendingBoth(null);
+          return ASK_CONFIRMATION.cancelled;
+        }
+      }
+    }
+    // Park a save/update behind the confirmation gate: the reply
+    // states what will change, and the mutation runs only on
+    // confirm. Every create / edit / delete / form-save branch
+    // below returns through this helper.
+    const deferUpdate = (summary: string, run: () => Promise<string>): string => {
+      setPendingBoth({ summary, run });
+      return ASK_CONFIRMATION.prompt(summary);
+    };
+
     // ---- Spoken field navigation on the open form ----
     {
       const nav = parseFieldNavigation(q);
@@ -10466,12 +10281,14 @@ function AskPanel(props: AskPanelProps) {
         }
         if (isWalkthroughSave(q)) {
           setWalkBoth(null);
-          try {
-            const msg = await of.save();
-            return `Saved — ${msg}`;
-          } catch (e) {
-            return `Couldn't save the form: ${e instanceof Error ? e.message : "unknown error"} — the values are still in the form; fix them there or walk through again.`;
-          }
+          return deferUpdate(`Save the form “${w.title}” with the values filled in during the walkthrough — the form's own save posts them.`, async () => {
+            try {
+              const msg = await of.save();
+              return `Saved — ${msg}`;
+            } catch (e) {
+              return `Couldn't save the form: ${e instanceof Error ? e.message : "unknown error"} — the values are still in the form; fix them there or walk through again.`;
+            }
+          });
         }
         const field = w.fields[w.index]!;
         if (!isWalkthroughSkip(q)) {
@@ -10518,7 +10335,19 @@ function AskPanel(props: AskPanelProps) {
           setFocusNonce((n) => n + 1);
           return `Set ${f.label} = “${value}” — it appears in the form above and focus moved to the next field; the other values are untouched, and nothing has posted. ${progress(values)}`;
         };
-        if (/^save( the form| it| now| form)?[.!]?$/i.test(q)) return await saveDraft();
+        if (/^save( the form| it| now| form)?[.!]?$/i.test(q)) {
+          const d = draftRef.current;
+          if (!d) return await saveDraft();
+          const dform = SCREEN_FORMS.find((f) => f.screen === d.screen);
+          const filled = (dform?.fields ?? [])
+            .filter((f) => d.values[f.name])
+            .map((f) => `${f.label}: ${d.values[f.name]}`)
+            .join(" · ");
+          return deferUpdate(
+            `Save the new ${d.kind} form — it creates a new ${d.kind} record${filled ? ` with ${filled}` : ""}.`,
+            () => saveDraft(),
+          );
+        }
         if (/^(discard|cancel)( the)? form[.!]?$/i.test(q) || /^discard[.!]?$/i.test(q)) {
           setDraftBoth(null);
           return "Discarded the form draft — nothing was submitted.";
@@ -10618,12 +10447,14 @@ function AskPanel(props: AskPanelProps) {
           return `Set ${f.label} = “${value}” in the open form (${of.title}) — the control itself shows it now. ${filled} of ${ofields.length} fields filled; nothing is saved until you say “save the form”.`;
         };
         if (/^save( the)?( open)? form[.!]?$/i.test(q) || /^save it[.!]?$/i.test(q)) {
-          try {
-            const msg = await of.save();
-            return `Saved the open form from Ask — ${msg}`;
-          } catch (e) {
-            return `Couldn't save the open form: ${e instanceof Error ? e.message : "unknown error"} — the form is still open with its values; fix the field and say “save the form” again.`;
-          }
+          return deferUpdate(`Save the open form “${of.title}” — its current values are posted through the form's own save.`, async () => {
+            try {
+              const msg = await of.save();
+              return `Saved the open form from Ask — ${msg}`;
+            } catch (e) {
+              return `Couldn't save the open form: ${e instanceof Error ? e.message : "unknown error"} — the form is still open with its values; fix the field and say “save the form” again.`;
+            }
+          });
         }
         if (/^(what form is open|show (the )?(open )?form|review (the )?(open )?form|open form)[.!]?$/i.test(q)) return describeOpenForm();
         let fm = q.match(/^make (.+?) selected[.!]?$/i);
@@ -10674,12 +10505,15 @@ function AskPanel(props: AskPanelProps) {
 
     let m = q.match(/^add\s+(?:a\s+)?master(?:\s+record)?[:\s]+(.+)$/i);
     if (m?.[1]) {
-      try {
-        await addMaster.mutateAsync(m[1].trim());
-        return `Done — added master record “${m[1].trim()}” through the controller layer. It now appears in the master panel and the data tree.`;
-      } catch (e) {
-        return `Couldn't add that master record: ${e instanceof Error ? e.message : "unknown error"}`;
-      }
+      const newName = m[1].trim();
+      return deferUpdate(`Create a new master record named “${newName}”.`, async () => {
+        try {
+          await addMaster.mutateAsync(newName);
+          return `Done — added master record “${newName}” through the controller layer. It now appears in the master panel and the data tree.`;
+        } catch (e) {
+          return `Couldn't add that master record: ${e instanceof Error ? e.message : "unknown error"}`;
+        }
+      });
     }
     m = q.match(/^add\s+linked\s+(.+?)\s+to\s+(.+)$/i);
     const linkedLabel = m?.[1]?.trim();
@@ -10687,30 +10521,38 @@ function AskPanel(props: AskPanelProps) {
     if (linkedLabel && linkedMasterName) {
       const master = data.masterRecords.find((x) => x.name.toLowerCase().includes(linkedMasterName.toLowerCase().replace(/^master:\s*/, "")));
       if (!master) return `I couldn't find a master record matching “${linkedMasterName}”. Master records are: ${data.masterRecords.map((x) => x.name).join(", ") || "none yet"}.`;
-      try {
-        await addLinked.mutateAsync({ masterId: master.id, label: linkedLabel });
-        return `Done — added linked record “${linkedLabel}” under ${master.name}.`;
-      } catch (e) {
-        return `Couldn't add that linked record: ${e instanceof Error ? e.message : "unknown error"}`;
-      }
+      return deferUpdate(`Add a linked record “${linkedLabel}” under the master record “${master.name}”.`, async () => {
+        try {
+          await addLinked.mutateAsync({ masterId: master.id, label: linkedLabel });
+          return `Done — added linked record “${linkedLabel}” under ${master.name}.`;
+        } catch (e) {
+          return `Couldn't add that linked record: ${e instanceof Error ? e.message : "unknown error"}`;
+        }
+      });
     }
     m = q.match(/^add\s+(?:a\s+)?transaction[:\s]+(.+)$/i);
     if (m?.[1]) {
-      try {
-        await addTxn.mutateAsync(m[1].trim());
-        return `Done — added transaction “${m[1].trim()}” through the controller layer.`;
-      } catch (e) {
-        return `Couldn't add that transaction: ${e instanceof Error ? e.message : "unknown error"}`;
-      }
+      const newLabel = m[1].trim();
+      return deferUpdate(`Create a new transaction “${newLabel}”.`, async () => {
+        try {
+          await addTxn.mutateAsync(newLabel);
+          return `Done — added transaction “${newLabel}” through the controller layer.`;
+        } catch (e) {
+          return `Couldn't add that transaction: ${e instanceof Error ? e.message : "unknown error"}`;
+        }
+      });
     }
     m = q.match(/^add\s+(?:an\s+)?activity(?:\s+entry)?[:\s]+(.+)$/i);
     if (m?.[1]) {
-      try {
-        await addAct.mutateAsync(m[1].trim());
-        return `Done — added activity entry “${m[1].trim()}” through the controller layer.`;
-      } catch (e) {
-        return `Couldn't add that activity entry: ${e instanceof Error ? e.message : "unknown error"}`;
-      }
+      const newText = m[1].trim();
+      return deferUpdate(`Add an activity entry “${newText}”.`, async () => {
+        try {
+          await addAct.mutateAsync(newText);
+          return `Done — added activity entry “${newText}” through the controller layer.`;
+        } catch (e) {
+          return `Couldn't add that activity entry: ${e instanceof Error ? e.message : "unknown error"}`;
+        }
+      });
     }
     if (/^unload(\s+the)?\s+template/.test(lower)) {
       if (data.activeTemplateKey === "none") return "No template is loaded right now — the dashboard is already on its default layout.";
@@ -10786,31 +10628,53 @@ function AskPanel(props: AskPanelProps) {
     const renameTo = m?.[2]?.trim();
     if (renameFrom && renameTo) {
       const key = renameFrom.toLowerCase();
-      try {
-        const master = data.masterRecords.find((x) => x.name.toLowerCase().includes(key));
-        if (master) {
-          await updMaster.mutateAsync({ id: master.id, name: renameTo, meta: master.meta, detail: master.detail });
-          return `Done — renamed ${master.name} to “${renameTo}” through the Edit method.`;
-        }
-        for (const x of data.masterRecords) {
-          const linked = x.linked.find((l) => l.label.toLowerCase().includes(key));
-          if (linked) {
-            await updLinked.mutateAsync({ id: linked.id, label: renameTo, detail: linked.detail });
-            return `Done — renamed linked record ${linked.label} to “${renameTo}” (under ${x.name}) through the Edit method.`;
+      // Find the target first (read-only), then park the rename
+      // behind the confirmation gate with the record named.
+      const master = data.masterRecords.find((x) => x.name.toLowerCase().includes(key));
+      if (master) {
+        return deferUpdate(`Rename the master record “${master.name}” to “${renameTo}”.`, async () => {
+          try {
+            await updMaster.mutateAsync({ id: master.id, name: renameTo, meta: master.meta, detail: master.detail });
+            return `Done — renamed ${master.name} to “${renameTo}” through the Edit method.`;
+          } catch (e) {
+            return `Couldn't rename it: ${e instanceof Error ? e.message : "unknown error"}`;
           }
+        });
+      }
+      for (const x of data.masterRecords) {
+        const linked = x.linked.find((l) => l.label.toLowerCase().includes(key));
+        if (linked) {
+          return deferUpdate(`Rename the linked record “${linked.label}” (under ${x.name}) to “${renameTo}”.`, async () => {
+            try {
+              await updLinked.mutateAsync({ id: linked.id, label: renameTo, detail: linked.detail });
+              return `Done — renamed linked record ${linked.label} to “${renameTo}” (under ${x.name}) through the Edit method.`;
+            } catch (e) {
+              return `Couldn't rename it: ${e instanceof Error ? e.message : "unknown error"}`;
+            }
+          });
         }
-        const txn = data.transactions.find((t) => t.label.toLowerCase().includes(key));
-        if (txn) {
-          await updTxn.mutateAsync({ id: txn.id, label: renameTo, dateLabel: txn.dateLabel, amount: txn.amount, status: txn.status, detail: txn.detail });
-          return `Done — renamed transaction “${txn.label}” to “${renameTo}” through the Edit method.`;
-        }
-        const act = data.activity.find((a) => a.text.toLowerCase().includes(key));
-        if (act) {
-          await updAct.mutateAsync({ id: act.id, text: renameTo, timeLabel: act.timeLabel, detail: act.detail });
-          return `Done — renamed the activity entry to “${renameTo}” through the Edit method.`;
-        }
-      } catch (e) {
-        return `Couldn't rename it: ${e instanceof Error ? e.message : "unknown error"}`;
+      }
+      const txn = data.transactions.find((t) => t.label.toLowerCase().includes(key));
+      if (txn) {
+        return deferUpdate(`Rename the transaction “${txn.label}” to “${renameTo}”.`, async () => {
+          try {
+            await updTxn.mutateAsync({ id: txn.id, label: renameTo, dateLabel: txn.dateLabel, amount: txn.amount, status: txn.status, detail: txn.detail });
+            return `Done — renamed transaction “${txn.label}” to “${renameTo}” through the Edit method.`;
+          } catch (e) {
+            return `Couldn't rename it: ${e instanceof Error ? e.message : "unknown error"}`;
+          }
+        });
+      }
+      const act = data.activity.find((a) => a.text.toLowerCase().includes(key));
+      if (act) {
+        return deferUpdate(`Rename the activity entry “${act.text}” to “${renameTo}”.`, async () => {
+          try {
+            await updAct.mutateAsync({ id: act.id, text: renameTo, timeLabel: act.timeLabel, detail: act.detail });
+            return `Done — renamed the activity entry to “${renameTo}” through the Edit method.`;
+          } catch (e) {
+            return `Couldn't rename it: ${e instanceof Error ? e.message : "unknown error"}`;
+          }
+        });
       }
       return `I couldn't find a record matching “${renameFrom}” to rename.`;
     }
@@ -10820,12 +10684,14 @@ function AskPanel(props: AskPanelProps) {
     if (statusTarget && statusValue) {
       const txn = data.transactions.find((t) => t.label.toLowerCase().includes(statusTarget.toLowerCase()));
       if (!txn) return `I couldn't find a transaction matching “${statusTarget}”.`;
-      try {
-        await updTxn.mutateAsync({ id: txn.id, label: txn.label, dateLabel: txn.dateLabel, amount: txn.amount, status: statusValue, detail: txn.detail });
-        return `Done — set the status of “${txn.label}” to “${statusValue}” through the Edit method.`;
-      } catch (e) {
-        return `Couldn't update it: ${e instanceof Error ? e.message : "unknown error"}`;
-      }
+      return deferUpdate(`Set the status of the transaction “${txn.label}” from “${txn.status}” to “${statusValue}”.`, async () => {
+        try {
+          await updTxn.mutateAsync({ id: txn.id, label: txn.label, dateLabel: txn.dateLabel, amount: txn.amount, status: statusValue, detail: txn.detail });
+          return `Done — set the status of “${txn.label}” to “${statusValue}” through the Edit method.`;
+        } catch (e) {
+          return `Couldn't update it: ${e instanceof Error ? e.message : "unknown error"}`;
+        }
+      });
     }
     m = q.match(/^set\s+amount\s+of\s+(.+?)\s+to\s+(.+)$/i);
     const amountTarget = m?.[1]?.trim();
@@ -10833,12 +10699,14 @@ function AskPanel(props: AskPanelProps) {
     if (amountTarget && amountValue) {
       const txn = data.transactions.find((t) => t.label.toLowerCase().includes(amountTarget.toLowerCase()));
       if (!txn) return `I couldn't find a transaction matching “${amountTarget}”.`;
-      try {
-        await updTxn.mutateAsync({ id: txn.id, label: txn.label, dateLabel: txn.dateLabel, amount: amountValue, status: txn.status, detail: txn.detail });
-        return `Done — set the amount of “${txn.label}” to ${amountValue} through the Edit method.`;
-      } catch (e) {
-        return `Couldn't update it: ${e instanceof Error ? e.message : "unknown error"}`;
-      }
+      return deferUpdate(`Set the amount of the transaction “${txn.label}” from ${txn.amount} to ${amountValue}.`, async () => {
+        try {
+          await updTxn.mutateAsync({ id: txn.id, label: txn.label, dateLabel: txn.dateLabel, amount: amountValue, status: txn.status, detail: txn.detail });
+          return `Done — set the amount of “${txn.label}” to ${amountValue} through the Edit method.`;
+        } catch (e) {
+          return `Couldn't update it: ${e instanceof Error ? e.message : "unknown error"}`;
+        }
+      });
     }
     if (/^export\s+(all\s+)?data$/i.test(q)) {
       const rows: (string | number)[][] = [["Entity", "Key", "Name / Label", "Detail"]];
@@ -11007,10 +10875,15 @@ function AskPanel(props: AskPanelProps) {
     // common tables/forms — it never restricts anything.
     m = q.match(/^(?:apply|load|use)(?: the)? (\w+) role template$/i) ?? q.match(/^role template (?:for (?:the )?)?(\w+)$/i);
     if (m?.[1]) {
-      const ok = props.agent.applyRoleTemplate(m[1]);
-      return ok
-        ? `Done — applied the ${m[1]} role template (Dashboard.ApplyRoleTemplate): its starting layout is loaded and its sample entities are created, so the role's common tables and forms can be tried right away. Every other table, form, and view stays available — the role mapping prioritizes, it never restricts.`
-        : `There is no predefined role template for “${m[1]}”. The predefined roles are ${data.roleTemplates.map((r) => r.role).join(", ")} — say “apply the admin role template”.`;
+      const roleName = m[1];
+      const known = data.roleTemplates.some((r) => r.role.toLowerCase() === roleName.toLowerCase());
+      if (!known) return `There is no predefined role template for “${roleName}”. The predefined roles are ${data.roleTemplates.map((r) => r.role).join(", ")} — say “apply the admin role template”.`;
+      return deferUpdate(`Apply the ${roleName} role template — it loads the role's starting layout and creates its sample entities.`, async () => {
+        const ok = props.agent.applyRoleTemplate(roleName);
+        return ok
+          ? `Done — applied the ${roleName} role template (Dashboard.ApplyRoleTemplate): its starting layout is loaded and its sample entities are created, so the role's common tables and forms can be tried right away. Every other table, form, and view stays available — the role mapping prioritizes, it never restricts.`
+          : `There is no predefined role template for “${roleName}”. The predefined roles are ${data.roleTemplates.map((r) => r.role).join(", ")} — say “apply the admin role template”.`;
+      });
     }
     // Layout mode by voice: switching redraws every window — panels,
     // the data tree panel, the Query panel — in the new arrangement.
@@ -11152,12 +11025,20 @@ function AskPanel(props: AskPanelProps) {
               ? data.transactions.find((x) => x.label.toLowerCase().includes(name))
               : data.activity.find((x) => x.text.toLowerCase().includes(name));
       if (!target) return `I couldn't find a ${kind} matching “${m[2].trim()}” to delete.`;
-      try {
-        await removeRecord.mutateAsync({ kind, id: target.id });
-        return `Done — deleted that ${kind} record through the controller layer.`;
-      } catch (e) {
-        return `Couldn't delete it: ${e instanceof Error ? e.message : "unknown error"}`;
-      }
+      const targetTitle =
+        kind === "master"
+          ? (target as { name: string }).name
+          : kind === "activity"
+            ? (target as { text: string }).text
+            : (target as { label: string }).label;
+      return deferUpdate(`Delete the ${kind} record “${targetTitle}”. This cannot be undone from Ask.`, async () => {
+        try {
+          await removeRecord.mutateAsync({ kind, id: target.id });
+          return `Done — deleted that ${kind} record through the controller layer.`;
+        } catch (e) {
+          return `Couldn't delete it: ${e instanceof Error ? e.message : "unknown error"}`;
+        }
+      });
     }
     if (/^(close|hide)\s+panel\s+/.test(lower)) {
       const panel = findPanel(lower);
@@ -11214,6 +11095,29 @@ function AskPanel(props: AskPanelProps) {
     }
     if (autoSpeakRef.current) speakAnswer(reply);
   };
+  // The confirmation card's buttons resolve the parked update
+  // through the same bookkeeping a typed reply gets: the outcome
+  // lands in the conversation, the result cache, and the activity
+  // feed.
+  const resolvePendingConfirm = async (go: boolean) => {
+    const pending = pendingConfirmRef.current;
+    if (!pending) return;
+    setPendingBoth(null);
+    if (!go) {
+      appendAskMessages({ role: "assistant", text: ASK_CONFIRMATION.cancelled });
+      return;
+    }
+    let reply: string;
+    try {
+      reply = await pending.run();
+    } catch (e) {
+      reply = `Couldn't do it: ${e instanceof Error ? e.message : "unknown error"}`;
+    }
+    appendAskMessages({ role: "assistant", text: reply });
+    pushActivity(reply.split("\n")[0]!.slice(0, 140));
+    if (autoSpeakRef.current) speakAnswer(reply);
+  };
+
   const runRef = useRef(runAndRecord);
   runRef.current = runAndRecord;
 
@@ -11271,16 +11175,26 @@ function AskPanel(props: AskPanelProps) {
     const text = input.trim();
     const image = attachedImage;
     if (!text && !image) return;
-    if (listening) recognitionRef.current?.stop();
+    if (listening) {
+      dictationWantedRef.current = false;
+      recognitionRef.current?.stop();
+    }
     setInput("");
     setHistoryIdx(-1);
     if (image) {
       setAttachedImage(null);
       setPasteNote("");
       await runImageTurn(text, image);
-      return;
+    } else {
+      await runAndRecord(text);
     }
-    await runAndRecord(text);
+    // Item 16: once a command has run, the box is empty and ready
+    // for the next one — the command lives on in the prompt history
+    // and the conversation, not sitting in the input. Dictation can
+    // rewrite the box while a command runs, so clear again here.
+    setInput("");
+    dictationBaseRef.current = "";
+    sessionFinalsRef.current = "";
   };
 
   // Paste into the prompt: text lands in the box (native) and is
@@ -11709,6 +11623,21 @@ function AskPanel(props: AskPanelProps) {
         </p>
       )}
 
+      {pendingConfirm ? (
+        <div className="border-t border-[var(--border)] bg-[var(--surface-alt)] px-3 py-2.5" role="group" aria-label="Confirm this change">
+          <p className="text-sm font-medium">Before I change anything — is this right?</p>
+          <p className="mt-0.5 text-sm text-[var(--dim)]">{pendingConfirm.summary}</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button type="button" className="ui-btn-primary ui-btn-sm" onClick={() => void resolvePendingConfirm(true)}>
+              Confirm — go ahead
+            </button>
+            <button type="button" className="ui-btn-secondary ui-btn-sm" onClick={() => void resolvePendingConfirm(false)}>
+              Cancel
+            </button>
+          </div>
+          <p className="mt-1.5 text-xs text-[var(--dim)]">Or just reply “yes” or “no”.</p>
+        </div>
+      ) : null}
       <form onSubmit={submit} className="flex items-center gap-2 border-t border-[var(--border)] p-3 pb-safe">
         <input
           {...FIELDS.askAboutImage.question}
@@ -11783,10 +11712,12 @@ interface MenuBarProps {
    * closed panels reopen here (there is no hidden-panels list). */
   onTogglePanelVisible: (id: string, visible: boolean) => void;
   onLookupOpen: (kind: RecordKind, id: number) => void;
-  // Window management lives in the menu (and in Settings), not on the
-  // overlap desktop: the desktop itself stays clear for the forms.
-  windows: WorkspaceWindowState[];
+  // Form panels (the forms/records open in the Dockview engine)
+  // are listed in the menu (and in Settings): focusing one brings
+  // its panel forward — the desktop itself stays clear for the forms.
+  windows: { id: string; title: string }[];
   onCascadeWindows: () => void;
+  onCascadePanels: () => void;
   onTileWindows: () => void;
   onFocusWindow: (id: string) => void;
   onOpenExampleForm: () => void;
@@ -11899,7 +11830,7 @@ function MenuBar(props: MenuBarProps) {
         </div>
 
         <div className="relative">
-          {menuBtn("lookup", "Lookup")}
+          {menuBtn("lookup", "Search")}
           {dropdown(
             "lookup",
             <div>
@@ -11996,6 +11927,17 @@ function MenuBar(props: MenuBarProps) {
           {menuBtn("view", "View")}
           {dropdown("view", (
             <>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => setOpenMenu("lookup")}
+                className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-[var(--surface-alt)]"
+              >
+                <span className="w-4 shrink-0" />
+                <span className="flex-1">Search</span>
+                <span className="font-mono text-[11px] text-[var(--dim)]">find a record</span>
+              </button>
+              {sep}
               <p className="px-3 pt-1.5 pb-1 ui-label">Panels — open or closed</p>
               {item("Data Tree", props.onToggleTree, { checked: props.treeOpen, hint: props.treeOpen ? "docked left · close" : "open" })}
               {item("Query View", props.onToggleQuery, { checked: props.queryOpen, hint: props.queryOpen ? "on the desktop · close" : "open" })}
@@ -12047,8 +11989,9 @@ function MenuBar(props: MenuBarProps) {
               {item("Settings as its own panel", props.onOpenSettingsPanel)}
               {item("Save current layout as template…", props.onOpenSettings)}
               {sep}
-              <p className="px-3 pt-1.5 pb-1 ui-label">Windows — new windows are added in Settings → Windows</p>
-              {(layoutModeOf(data.layoutMode) === "desktop" || layoutModeOf(data.layoutMode) === "overlap") && props.windows.filter((w) => w.open).length > 1 && (
+              <p className="px-3 pt-1.5 pb-1 ui-label">Open forms — each is a panel in the Dockview engine</p>
+              {layoutModeOf(data.layoutMode) === "overlap" && item("Cascade panels", props.onCascadePanels)}
+              {(layoutModeOf(data.layoutMode) === "desktop" || layoutModeOf(data.layoutMode) === "overlap") && props.windows.length > 1 && (
                 <>
                   {item("Cascade windows", props.onCascadeWindows)}
                   {item("Tile windows", props.onTileWindows)}
@@ -12056,11 +11999,11 @@ function MenuBar(props: MenuBarProps) {
               )}
               {props.windows.map((w) =>
                 item(w.title, () => props.onFocusWindow(w.id), {
-                  hint: !w.open ? "closed · reopen" : w.minimized ? "minimized" : `${w.screens.length} view${w.screens.length === 1 ? "" : "s"}`,
+                  hint: "form panel · bring forward",
                 }),
               )}
               {props.windows.length === 0 && (
-                <p className="px-3 py-2 text-sm text-[var(--dim)]">No windows yet — add one in Settings → Windows, or click a record and its form opens as a new panel on the desktop.</p>
+                <p className="px-3 py-2 text-sm text-[var(--dim)]">No forms open yet — click a record and its form opens as a panel on the desktop.</p>
               )}
             </>
           ), true)}

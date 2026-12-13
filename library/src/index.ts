@@ -24,10 +24,11 @@
 // host supplies the transport, the contract document, and the
 // caller context (user, role, supervisor flag; §6d).
 
-export const DASHBOARD_UI_VERSION = "0.5.0";
+export const DASHBOARD_UI_VERSION = "0.8.0";
 
 export * from "./types";
 export * from "./mvc";
 export * from "./controller";
 export * from "./helpers";
 export * from "./ask";
+export * from "./dockview";
