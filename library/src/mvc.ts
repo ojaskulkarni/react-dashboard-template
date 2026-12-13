@@ -1540,6 +1540,17 @@ export function mergeViewsImport(
   };
 }
 
+/** Delete one saved view from the configuration (0.8.6): the
+ * list without the view of the given id, in the original order.
+ * An id that is not in the list returns the list unchanged in
+ * content. The input is never mutated — the caller persists the
+ * returned list through the normal layout save, so the deletion
+ * lands in the persisted savedViews exactly like an import's
+ * additions do. Pure. */
+export function removeSavedView(savedViews: readonly SavedView[], viewId: string): SavedView[] {
+  return savedViews.filter((v) => v.id !== viewId);
+}
+
 /**
  * A predefined role template — the deployment-time structure for
  * roles. Roles are defined per user (the user → role table lives in

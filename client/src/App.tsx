@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
-import { AGENT_METHODS, appendPromptCandidate, applyQueryConditions, askQueryOnlyRefusal, ASK_CONFIRMATION, ASK_DICTATION, ASK_PROMPT_RULES, ASK_STANDARD_TASKS, ASK_WEB_SEARCH_OFFLINE, askTaskUnavailable, cascadeFloatingGroups, cascadeFloatingGroupsInArea, clampFloatingGeometry, clampFloatingGeometryToArea, desktopSpaceGeometry, DEFAULT_ASK_PROMPT_CONFIG, buildLayoutProfile, buildViewsExport, callerContextOf, canAuthorViews, DASHBOARD_BEHAVIOR, dashboardController, demoSupervisorToggleEnabled, effectiveOwnerScopeValue, dockPanelOrder, entityController, entityShowsInMasterView, escapeClosesPanel, fieldLabelFor, filterRowsByOwnership, dockedPanelPosition, findFieldChangeTarget, formOpenTargetFor, formUrlTemplateFor, gridEngineAvailable, isWalkthroughSave, isWalkthroughSkip, isWalkthroughStart, isWalkthroughStop, mergeViewsImport, maximizedFloatingGeometry, maximizedRequestGeometry, nextMaximizeCorrection, overlapPanelGeometry, ownerScopeLine, ownershipFieldFor, PANEL_ENGINE, PANEL_MODES, matchAskOnlyQuery, parseAskConfirmationReply, parseAskUpdateIntent, parseDockviewLayout, parseFieldChange, parseFieldNavigation, parseSettingsFile, parseViewsExport, parseWebSearchRequest, pageSpaceGeometry, panelIdsForCloseAll, panelIdsForCloseOthers, parseDetailFieldValues, popPanelSnapshot, pushPanelSnapshot, relationshipsOf, resolveFieldChangeValue, resolveFormUrl, restoredFloatingGeometry, restoredFloatingGeometryInArea, savedViewFromQuery, scopedCaller, SCREEN_FORMS, serializeDockviewLayout, serializeSettingsFile, SERVICE_MODEL, setDemoSupervisorOverride, standardTaskEnabled, supervisorModeEnabled, dedupeFormPanels, formPanelAction, formPanelForForm, formPanelForRecord, formPanelForSettings, migrateWorkspaceToFormPanels, openFormEntriesFromFormPanels, type AskPromptCandidate, type AskPromptConfig, type CallerContext, type DashboardData, type DesktopArea, type EntityFormUrlConfig, type FormEntity, type FormPanelDescriptor, type LayoutProfile, type LookupHit, type OwnershipConfig, type PanelBackStacks, type QueryCondition, type RelationshipMapping, type SavedView, type ScreenForm, type ScreenFormField } from "./controller";
+import { AGENT_METHODS, appendPromptCandidate, applyQueryConditions, askQueryOnlyRefusal, ASK_CONFIRMATION, ASK_DICTATION, ASK_PROMPT_RULES, ASK_STANDARD_TASKS, ASK_WEB_SEARCH_OFFLINE, askTaskUnavailable, cascadeFloatingGroups, cascadeFloatingGroupsInArea, clampFloatingGeometry, clampFloatingGeometryToArea, desktopSpaceGeometry, DEFAULT_ASK_PROMPT_CONFIG, buildLayoutProfile, buildViewsExport, callerContextOf, canAuthorViews, DASHBOARD_BEHAVIOR, dashboardController, demoSupervisorToggleEnabled, effectiveOwnerScopeValue, dockPanelOrder, entityController, entityShowsInMasterView, escapeClosesPanel, fieldLabelFor, filterRowsByOwnership, dockedPanelPosition, findFieldChangeTarget, floatingMaximizeSession, formOpenTargetFor, formUrlTemplateFor, gridEngineAvailable, isWalkthroughSave, isWalkthroughSkip, isWalkthroughStart, isWalkthroughStop, mergeViewsImport, maximizedFloatingGeometry, maximizedRequestGeometry, nextMaximizeCorrection, overlapPanelGeometry, ownerScopeLine, ownershipFieldFor, PANEL_ENGINE, PANEL_MODES, matchAskOnlyQuery, parseAskConfirmationReply, parseAskUpdateIntent, parseDockviewLayout, parseFieldChange, parseFieldNavigation, parseSettingsFile, parseViewsExport, parseWebSearchRequest, pageSpaceGeometry, panelIdsForCloseAll, panelIdsForCloseOthers, parseDetailFieldValues, popPanelSnapshot, pushPanelSnapshot, relationshipsOf, remaximizedRequest, removeSavedView, resolveFieldChangeValue, resolveFormUrl, restoredFloatingGeometry, savedViewFromQuery, scopedCaller, sessionRestoreGeometry, SCREEN_FORMS, serializeDockviewLayout, serializeSettingsFile, SERVICE_MODEL, setDemoSupervisorOverride, standardTaskEnabled, supervisorModeEnabled, dedupeFormPanels, formPanelAction, formPanelForForm, formPanelForRecord, formPanelForSettings, migrateWorkspaceToFormPanels, openFormEntriesFromFormPanels, type AskPromptCandidate, type AskPromptConfig, type CallerContext, type DashboardData, type DesktopArea, type EntityFormUrlConfig, type FloatingMaximizeSession, type FormEntity, type FormPanelDescriptor, type LayoutProfile, type LookupHit, type OwnershipConfig, type PanelBackStacks, type QueryCondition, type RelationshipMapping, type SavedView, type ScreenForm, type ScreenFormField } from "./controller";
 import {
 AppWindow,
 ArrowDown,
@@ -433,7 +433,7 @@ function xlsxBlob(rows: (string | number)[][], sheetName: string): Blob {
 // map and controller actions, the data contract, and the persistence
 // rules.
 const LIBRARY_NAME = "@ojaskulkarni/dashboard-ui";
-const LIBRARY_VERSION = "0.8.5";
+const LIBRARY_VERSION = "0.8.6";
 
 const CRC_TABLE = (() => {
   const t = new Int32Array(256);
@@ -1548,24 +1548,20 @@ export function App() {
     if (!(r.width > 0) || !(r.height > 0)) return null;
     return { left: r.left, top: r.top, width: r.width, height: r.height };
   };
-  // The VISIBLE desktop area's own box (0.8.5): the desktop
-  // element itself, not the engine shell inside it. Maximize
-  // targets THIS box — on the hosted demo the shell's box
-  // extends 24px above the visible desktop area (its height
-  // 24px over, bottom flush), so a fill targeted at the shell
-  // left the maximized panel's top exactly 24px too high while
-  // the other three edges landed within 1px, and the 0.8.4
-  // correction — comparing the live overlay against the shell —
-  // saw an exact match and never moved the top. The engine area
-  // above stays the coordinate space requests are converted
-  // through; this box is what the rendered panel must fill.
-  const measureDesktopAreaBox = (): DesktopArea | null => {
-    const el = desktopAreaRef.current;
-    if (!el) return null;
-    const r = el.getBoundingClientRect();
-    if (!(r.width > 0) || !(r.height > 0)) return null;
-    return { left: r.left, top: r.top, width: r.width, height: r.height };
-  };
+  // The maximize TARGET is the shell box itself (0.8.6): the
+  // layout now stretches the shell to fill its desktop-region
+  // container exactly (the flex height chain on the app root /
+  // main / row / section / engine wrapper — through 0.8.5 the
+  // wrapper carried a fixed pixel height, 640 or the
+  // content-derived overlap height, so the shell filled only
+  // the wrapper while the region ran on below it, and the
+  // maximized panel — measured against the wrapper element —
+  // stopped short of the visible card's bottom). With the shell
+  // filling the container, the shell box IS the visible desktop
+  // box, so the 0.8.5 split between a "visible area" target and
+  // an "engine area" conversion collapses back to the one
+  // measured box above: a maximized floating panel must equal
+  // the shell box on all four edges, bottom included.
   const dockSyncingRef = useRef(false);
   const dockSaveTimer = useRef<number | null>(null);
   const dockSigRef = useRef("");
@@ -1611,7 +1607,19 @@ export function App() {
   // the measured desktop area (0.8.3), together with the area's
   // size at capture: Restore hands it back EXACTLY, and only an
   // area that changed size while maximized re-clamps it.
-  const floatingMaxRef = useRef<{ panelId: string; restore: { x: number; y: number; width: number; height: number }; areaWidth: number; areaHeight: number } | null>(null);
+  const floatingMaxRef = useRef<FloatingMaximizeSession | null>(null);
+  // The shell size the maximized fill was last applied at
+  // (0.8.6): the container-resize observer re-applies the fill
+  // only when the shell's size actually changed since the last
+  // application, so a resize storm (or the observer's own
+  // initial fire) never churns the panel. Set at maximize time
+  // and on every re-application; cleared on restore.
+  const maxAppliedSizeRef = useRef<{ width: number; height: number } | null>(null);
+  // The resize re-application, refreshed on every render like
+  // the engine's event handlers (the observer registered once
+  // calls through this ref, so it always acts on the latest
+  // closures).
+  const reapplyFloatingMaxRef = useRef<() => void>(() => {});
   // Bulk-close suppression (0.8.2): while a close-all / close-others
   // runs its synchronous close loop, the engine fires active-panel
   // changes as panels leave; those must not write layout saves (a
@@ -1738,6 +1746,52 @@ export function App() {
       dockReconciledRef.current = true;
     }
   }, [dash.data, dockReadyTick, formPanels]);
+
+  // Container resize → re-apply the maximized fill (0.8.6):
+  // while a floating panel is maximized, a resize of the
+  // desktop-area element (the data tree opening / closing
+  // beside it, a window resize) re-applies the maximized
+  // geometry to the new shell box, through
+  // reapplyFloatingMaxRef (refreshed on every render, so this
+  // once-registered observer always runs the latest closure).
+  // Registered here, before the loading returns, like every
+  // hook in this component. The callback is rAF-throttled and
+  // the re-application itself no-ops unless the shell's size
+  // actually changed since the fill was last applied. The
+  // effect re-runs when the dashboard data lands (the desktop
+  // element only exists from that render on) and observes the
+  // element from then on. The callback waits for the size to
+  // SIT STILL for a full frame before re-applying: a resize in
+  // flight passes through intermediate sizes, and a size that
+  // keeps moving between two values (a layout oscillation) is
+  // never chased — the re-application fires only on the stable
+  // size, so it can never feed its own next resize event.
+  useEffect(() => {
+    const el = desktopAreaRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let raf = 0;
+    let pendingKey = "";
+    const settle = () => {
+      const r = desktopAreaRef.current?.getBoundingClientRect();
+      if (!r) return;
+      const key = `${r.width.toFixed(1)}x${r.height.toFixed(1)}`;
+      if (key !== pendingKey) {
+        pendingKey = key;
+        raf = requestAnimationFrame(settle);
+        return;
+      }
+      reapplyFloatingMaxRef.current();
+    };
+    const ro = new ResizeObserver(() => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(settle);
+    });
+    ro.observe(el);
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+    };
+  }, [dash.data, dockReadyTick]);
 
   if (dash.isPending) {
     return (
@@ -2521,19 +2575,21 @@ export function App() {
   // maximize covers grid groups only (for a floating group it
   // returns without doing anything), so a floating panel's
   // maximize / restore is the dashboard's own pair, built on the
-  // facade's geometry rules — against the MEASURED desktop area
-  // (0.8.3): maximize re-anchors the group to fill the desktop
-  // area element's own box (maximizedFloatingGeometryInArea) —
-  // header and close control at the AREA's top, below the app top
-  // bar, and the fill ends exactly at the area's bottom — and
-  // restore re-anchors it to the exact geometry captured at the
-  // moment of maximizing (restoredFloatingGeometryInArea). The
-  // pre-maximize geometry is measured from the panel's live
-  // overlay element against the area and held in floatingMaxRef;
-  // neither direction writes the panel's saved geometry, so
-  // restore is exact by construction. The serialized-arrangement
-  // read below survives only as a fallback for a panel whose
-  // overlay element cannot be measured.
+  // facade's geometry rules — against the MEASURED shell box
+  // (0.8.3, retargeted 0.8.6): maximize re-anchors the group to
+  // fill the shell box exactly — header and close control at the
+  // shell's top, below the app top bar, and the fill ends exactly
+  // at the shell's bottom — and restore re-anchors it to the
+  // exact geometry captured at the moment of maximizing (the
+  // session rule, sessionRestoreGeometry). While maximized, a
+  // container resize re-applies the fill to the new shell box
+  // (0.8.6, remaximizedRequest). The pre-maximize geometry is
+  // measured from the panel's live overlay element against the
+  // area and held in floatingMaxRef; neither direction writes
+  // the panel's saved geometry, so restore is exact by
+  // construction. The serialized-arrangement read below survives
+  // only as a fallback for a panel whose overlay element cannot
+  // be measured.
   const floatingGeometryOf = (api: DockviewApi, panelId: string): { x: number; y: number; width: number; height: number } | null => {
     try {
       const fg = (api.toJSON().floatingGroups ?? []).find((f) => f.data?.views?.includes(panelId));
@@ -2588,20 +2644,22 @@ export function App() {
     const cur = floatingMaxRef.current;
     if (!cur) return;
     floatingMaxRef.current = null;
+    maxAppliedSizeRef.current = null;
     const api = dockApiRef.current;
     const p = api?.getPanel(cur.panelId);
     if (api && p && p.api.location.type === "floating") {
       // Restore is EXACT (0.8.3): the geometry captured at the
-      // moment of maximizing goes back unchanged. Only when the
-      // desktop area has changed SIZE since capture is it
-      // re-clamped — in page space against the freshly measured
-      // area box — so the panel still lands fully inside the
-      // desktop it returns to.
-      let back = cur.restore;
+      // moment of maximizing goes back unchanged — the session
+      // rule (0.8.6, sessionRestoreGeometry) re-clamps it only
+      // when the desktop area has a different SIZE at restore
+      // time than at capture (however many resizes were
+      // re-applied to the fill in between), so the panel still
+      // lands fully inside the desktop it returns to.
+      let back: { x: number; y: number; width: number; height: number } = cur.restore;
       const area = measureDesktopArea();
-      if (area && (area.width !== cur.areaWidth || area.height !== cur.areaHeight)) {
-        back = desktopSpaceGeometry(restoredFloatingGeometryInArea(pageSpaceGeometry(cur.restore, area), area), area);
-      } else if (!area && (api.width !== cur.areaWidth || api.height !== cur.areaHeight)) {
+      if (area) {
+        back = sessionRestoreGeometry(cur, area);
+      } else if (api.width !== cur.areaWidth || api.height !== cur.areaHeight) {
         back = restoredFloatingGeometry({ id: cur.panelId, ...cur.restore }, { width: api.width, height: api.height });
       }
       try {
@@ -2629,62 +2687,101 @@ export function App() {
     const area = measureDesktopArea();
     const live = area ? liveFloatingGeometry(panelId) : null;
     const captured = live && area ? desktopSpaceGeometry(live, area) : (floatingGeometryOf(api, panelId) ?? fallbackFloatingGeometry(panelId));
-    floatingMaxRef.current = { panelId, restore: captured, areaWidth: area?.width ?? api.width, areaHeight: area?.height ?? api.height };
-    // The fill is the VISIBLE desktop area's own box (0.8.5),
-    // converted into the engine's coordinate space through the
-    // engine area's origin (maximizedRequestGeometry): the panel
-    // starts at the visible area's top — below the app top bar —
-    // and ends exactly at its bottom, even when the engine shell
-    // extends above the visible area. Unmeasured, the engine's
-    // reported size is the fallback.
-    const targetArea = measureDesktopAreaBox() ?? area;
-    const full = area && targetArea ? maximizedRequestGeometry(targetArea, area) : maximizedFloatingGeometry({ width: api.width, height: api.height });
+    floatingMaxRef.current = floatingMaximizeSession(panelId, captured, area ?? { width: api.width, height: api.height });
+    // The fill is the SHELL box exactly (0.8.6): the shell now
+    // fills its desktop-region container (the flex height
+    // chain), so the shell box is the visible desktop box, and
+    // the request — the shell box converted through the shell's
+    // own origin (maximizedRequestGeometry) — is the plain
+    // {0, 0, width, height} fill of the shell, bottom edge
+    // included. Unmeasured, the engine's reported size is the
+    // fallback.
+    const full = area ? maximizedRequestGeometry(area, area) : maximizedFloatingGeometry({ width: api.width, height: api.height });
     try {
       api.addFloatingGroup(p.group, { x: full.x, y: full.y, width: full.width, height: full.height });
     } catch {
       floatingMaxRef.current = null;
       return;
     }
+    maxAppliedSizeRef.current = area ? { width: area.width, height: area.height } : { width: api.width, height: api.height };
     notifyFloatingMax();
-    // Self-correction LOOP (0.8.5): measure the LIVE overlay
-    // against the VISIBLE desktop-area box on the next frame
-    // and, while any edge — the top included, checked exactly
-    // like the other three — is off by more than a pixel,
-    // re-anchor with the next corrected request
+    // Self-correction LOOP (0.8.5, retargeted at the shell box
+    // in 0.8.6): measure the LIVE overlay against the shell box
+    // on the next frame and, while any edge — the top included,
+    // checked exactly like the other three — is off by more
+    // than a pixel, re-anchor with the next corrected request
     // (nextMaximizeCorrection, from the LAST request) and
-    // measure again, bounded at four steps. The 0.8.4 single
-    // correction compared against the engine shell's box, which
-    // on the hosted demo sits 24px above the visible area, so
-    // it saw an exact match and left the top edge 24px too high
-    // while the other edges landed flush; targeting the visible
-    // box and looping closes the top edge the same way as the
-    // rest, and a non-linear engine response (a clamp, a
-    // title-bar height, a bottom anchor) converges over the
-    // following steps instead of leaving its residual behind.
-    if (area && targetArea) {
-      let requested = full;
-      let steps = 0;
-      const step = () => {
-        if (floatingMaxRef.current?.panelId !== panelId) return;
-        const targetNow = measureDesktopAreaBox();
-        const live = liveFloatingGeometry(panelId);
-        const pNow = dockApiRef.current?.getPanel(panelId);
-        if (!targetNow || !live || !pNow || pNow.api.location.type !== "floating") return;
-        const next = nextMaximizeCorrection(requested, live, targetNow);
-        if (!next) return;
-        requested = next;
-        try {
-          dockApiRef.current?.addFloatingGroup(pNow.group, { x: next.x, y: next.y, width: next.width, height: next.height });
-        } catch {
-          // best-effort: the current geometry stands
-          return;
-        }
-        steps += 1;
-        if (steps < 4) requestAnimationFrame(step);
-      };
-      requestAnimationFrame(step);
-    }
+    // measure again, bounded at four steps.
+    if (area) runMaximizeCorrection(panelId, full);
   };
+  // The maximize self-correction loop (0.8.6): shared by the
+  // initial maximize and by every resize re-application, so a
+  // re-applied fill converges on the new shell box exactly the
+  // way the first fill converged on the old one.
+  const runMaximizeCorrection = (panelId: string, initialRequest: { x: number; y: number; width: number; height: number }) => {
+    let requested = initialRequest;
+    let steps = 0;
+    const step = () => {
+      if (floatingMaxRef.current?.panelId !== panelId) return;
+      const targetNow = measureDesktopArea();
+      const liveNow = liveFloatingGeometry(panelId);
+      const pNow = dockApiRef.current?.getPanel(panelId);
+      if (!targetNow || !liveNow || !pNow || pNow.api.location.type !== "floating") return;
+      const next = nextMaximizeCorrection(requested, liveNow, targetNow);
+      if (!next) return;
+      requested = next;
+      try {
+        dockApiRef.current?.addFloatingGroup(pNow.group, { x: next.x, y: next.y, width: next.width, height: next.height });
+      } catch {
+        // best-effort: the current geometry stands
+        return;
+      }
+      steps += 1;
+      if (steps < 4) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  };
+  // Re-apply the maximized fill to the CURRENT shell box
+  // (0.8.6): while a floating panel is maximized, a container
+  // resize — the data tree opening / closing beside the desktop,
+  // a window resize — re-derives the fill from the fresh shell
+  // box (the session rule remaximizedRequest) instead of
+  // leaving the panel at the size it was maximized at. The
+  // session's captured restore geometry is NOT touched, so
+  // Restore still returns the pre-maximize geometry exactly.
+  // Driven by the ResizeObserver effect below through
+  // reapplyFloatingMaxRef.
+  const reapplyFloatingMaximize = () => {
+    const session = floatingMaxRef.current;
+    if (!session) return;
+    const api = dockApiRef.current;
+    const p = api?.getPanel(session.panelId);
+    if (!api || !p || p.api.location.type !== "floating") return;
+    const area = measureDesktopArea();
+    if (!area) return;
+    const applied = maxAppliedSizeRef.current;
+    // Within a pixel of the last application the fill already
+    // matches (the geometry rules' own tolerance): a sub-pixel
+    // layout wobble — a scrollbar toggling at the page-height
+    // boundary, a fractional flex height — must not re-anchor
+    // the panel, or the re-application's own layout effect can
+    // feed the next resize event and the two chase each other
+    // forever.
+    if (applied && Math.abs(applied.width - area.width) <= 1 && Math.abs(applied.height - area.height) <= 1) return;
+    maxAppliedSizeRef.current = { width: area.width, height: area.height };
+    const request = remaximizedRequest(session, area, area);
+    try {
+      api.addFloatingGroup(p.group, { x: request.x, y: request.y, width: request.width, height: request.height });
+    } catch {
+      // best-effort: the current geometry stands
+      return;
+    }
+    runMaximizeCorrection(session.panelId, request);
+  };
+  reapplyFloatingMaxRef.current = reapplyFloatingMaximize;
+  // (The ResizeObserver that drives the re-application is
+  // registered with the other effects, before the loading
+  // returns — it calls through reapplyFloatingMaxRef.)
 
   // ------------------------------------------------ close all / others
   // The bulk closes (0.8.2): the View menu's "Close all panels",
@@ -3195,7 +3292,7 @@ export function App() {
 
   return (
     <div
-      className="min-h-screen bg-[var(--bg)] text-[var(--text)]"
+      className="flex min-h-screen flex-col bg-[var(--bg)] text-[var(--text)]"
       data-background={backgroundOf(data.background) === "system" ? undefined : backgroundOf(data.background)}
       style={{ "--accent": scheme.accent, "--on-accent": scheme.onAccent } as React.CSSProperties}
     >
@@ -3326,7 +3423,7 @@ export function App() {
         </div>
       </header>
 
-      <main className="canvas-grid mx-auto max-w-[1560px] px-3 py-4 pb-safe sm:px-6 sm:py-5">
+      <main className="canvas-grid mx-auto flex min-h-0 w-full max-w-[1560px] flex-1 flex-col px-3 py-4 pb-safe sm:px-6 sm:py-5">
         {notice && (
           <p role="status" className="mb-4 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm">
             {notice}
@@ -3362,7 +3459,7 @@ export function App() {
               </button>
             </div>
           )}
-          <div className="lg:flex lg:items-start lg:gap-4">
+          <div className="flex min-h-0 flex-1 flex-col gap-4 lg:flex-row lg:items-stretch">
             {data.dataTreeOpen && (
               <DashboardTree
                 data={data}
@@ -3384,7 +3481,7 @@ export function App() {
               // no rail or leftover strip. The View menu's Data Tree
               // item toggles it back.
             )}
-            <section id="desktop" data-testid="desktop" aria-label="Desktop" className="min-w-0 flex-1 rounded-2xl border border-[var(--border)] bg-[var(--surface-alt)]/40 p-3 sm:p-4" style={{ minHeight: 380 }}>
+            <section id="desktop" data-testid="desktop" aria-label="Desktop" className="flex min-h-0 min-w-0 flex-1 flex-col rounded-2xl border border-[var(--border)] bg-[var(--surface-alt)]/40 p-3 sm:p-4" style={{ minHeight: 380 }}>
               {/* No header strip on the Desktop: no title, no panel /
                   window counts, no hidden-panel chips, no jump-to
                   row — the Desktop just shows the panels and windows
@@ -3404,11 +3501,19 @@ export function App() {
                   list stays the content source of truth and the
                   engine's arrangement persists as the versioned
                   dockviewLayout envelope. The renderer is "always" —
-                  hidden panels never unmount. */}
+                  hidden panels never unmount.
+                  The wrapper FILLS the desktop region (0.8.6): the
+                  height chain — root flex column, main flex-1, the
+                  row stretched, this section a flex column, the
+                  wrapper flex-1 — gives the engine shell the
+                  region's full box; the old fixed pixel height
+                  (640 / the content-derived overlap height) is now
+                  only a MINIMUM, kept for short viewports where
+                  the page grows and scrolls instead. */}
               <div
                 ref={desktopAreaRef}
-                className="dockview-desktop overflow-hidden rounded-xl border border-[var(--border)]"
-                style={{ height: isOverlap ? overlapHeight : 640 }}
+                className="dockview-desktop min-h-0 flex-1 overflow-hidden rounded-xl border border-[var(--border)]"
+                style={{ minHeight: isOverlap ? overlapHeight : 640 }}
                 data-engine="dockview"
                 data-desktop-area="true"
               >
@@ -6224,6 +6329,11 @@ function SettingsSheet({
   const [renameName, setRenameName] = useState("");
   const [renameError, setRenameError] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  // Saved-view delete (0.8.6): the two-step confirmation for the
+  // saved view whose Delete was clicked, by view id — the same
+  // pattern as the template delete above (Delete → Confirm
+  // delete / Keep).
+  const [confirmDeleteViewId, setConfirmDeleteViewId] = useState<string | null>(null);
   const [newGroupName, setNewGroupName] = useState("");
   const [groupError, setGroupError] = useState("");
   const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null);
@@ -7098,6 +7208,52 @@ function SettingsSheet({
                 <p role="status" className="mt-2 text-sm text-[var(--dim)]">
                   {relNote}
                 </p>
+              )}
+              <h4 className={`${sectionTitle} mt-5`}>Saved views</h4>
+              <p className="mt-1 text-sm text-[var(--dim)]">
+                The saved views in the configuration ({data.savedViews.length} saved). Deleting one removes it from the saved configuration — through the
+                same layout save as every other change here — and from the Query window&apos;s list; a panel promoted from the view keeps its own copy of the query.
+              </p>
+              {data.savedViews.length === 0 ? (
+                <p className="mt-2 text-sm text-[var(--dim)]">No saved views yet — save one from the Query window or the query builder.</p>
+              ) : (
+                <ul className="mt-3 space-y-2">
+                  {data.savedViews.map((v) => (
+                    <li key={v.id} className="ui-toolbar">
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-display text-sm font-semibold">{v.name}</span>
+                        <span className="block font-mono text-[11px] text-[var(--dim)]">
+                          {SERVICE_MODEL.find((s) => s.kind === v.entity)?.label ?? v.entity}
+                          {v.text.trim() ? ` · “${v.text.trim()}”` : ""}
+                          {v.owner ? ` · saved by ${v.owner}` : ""}
+                        </span>
+                      </span>
+                      {confirmDeleteViewId === v.id ? (
+                        <>
+                          <button
+                            type="button"
+                            className="ui-btn-danger"
+                            aria-label={`Confirm delete saved view ${v.name}`}
+                            onClick={() => {
+                              onSavedViews(removeSavedView(data.savedViews, v.id));
+                              setConfirmDeleteViewId(null);
+                              setRelNote(`Deleted the saved view “${v.name}”.`);
+                            }}
+                          >
+                            Confirm delete
+                          </button>
+                          <button type="button" className="ui-btn-secondary" onClick={() => setConfirmDeleteViewId(null)}>
+                            Keep
+                          </button>
+                        </>
+                      ) : (
+                        <button type="button" className="ui-btn-danger-ghost" aria-label={`Delete saved view ${v.name}`} onClick={() => setConfirmDeleteViewId(v.id)}>
+                          Delete
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
               )}
             </section>
             <section>

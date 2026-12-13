@@ -1,5 +1,69 @@
 # Changelog — @ojaskulkarni/dashboard-ui
 
+## 0.8.6 — 2026-12-13
+
+Patch release from the diagnosis pass on the live demo
+(0.8.5, 1648x1080, DOM-geometry diagnosis of the maximize-fill
+defect that had failed three live rounds). Everything verified
+working in 0.8.4 / 0.8.5 — settings persistence, close-all,
+sub-view restore, Esc, menus, panel-to-front, the docked
+suite, the startup default, the scope line, dialog layering,
+save-query refresh — is unchanged. Three maximize fixes and
+one Settings addition.
+
+- **The shell fills the desktop region**: the structural
+  cause of the maximize-fill failures was in the app layout,
+  not the geometry rules. The page was plain document flow —
+  the app root was `min-h-screen` only, `<main>` a centered
+  block, the tree/desktop row `items-start` — and the Dockview
+  wrapper carried a fixed pixel height (640, or the
+  content-derived overlap height). Nothing stretched the
+  engine shell to the desktop region's full box: on the demo
+  the region ran y 84–1080 while the shell occupied only
+  y ~118–820, with the page continuing beneath it. The layout
+  is now a flex height chain (root flex column → main flex-1 →
+  row stretched → desktop section flex column → engine wrapper
+  flex-1); the old fixed height survives only as a minimum for
+  short viewports. The shell box now equals its container box
+  on all four edges.
+- **Maximize = the shell box exactly**: with the shell
+  filling its container, the maximized floating panel targets
+  the shell box itself — the 0.8.5 split between a "visible
+  area" target and an "engine area" conversion is gone (the
+  fill is `maximizedRequestGeometry(shell, shell)`, the plain
+  {0, 0, width, height} fill of the shell), and the correction
+  loop compares the live overlay against the shell box, bottom
+  edge included (the panel previously stopped ~30px short of
+  the shell's bottom, measured against the wrapper element
+  while the visible card ran on below it). Restore-exact
+  behavior is unchanged.
+- **Maximize recomputes on container resize**: a floating
+  maximize is now a session (`FloatingMaximizeSession` /
+  `floatingMaximizeSession`, held exactly as before), and
+  while it is live every container resize re-derives the fill
+  from the current shell box (`remaximizedRequest`) — closing
+  the data tree beside a maximized panel widens the panel with
+  the shell (the demo measured it stuck at ~1250 against a
+  ~1563 shell). The host drives this from a ResizeObserver on
+  the desktop-area element. Restore still returns the exact
+  pre-maximize geometry (`sessionRestoreGeometry`): resizes
+  re-apply the fill only, never the held restore geometry,
+  which is clamped into the area only when the area's size at
+  restore differs from its size at capture.
+- **Saved-view delete in Settings**: the Relationships &
+  filters section now lists the saved views with a Delete
+  control per view, using the same two-step confirmation as
+  the template delete (Delete → Confirm delete / Keep). The
+  confirmed delete goes through the pure rule
+  `removeSavedView` and persists through the normal savedViews
+  layout save, so the view leaves the persisted configuration
+  and the Query window's list. (The Query window's own
+  supervisor-only delete is unchanged.)
+
+Tests: 268 passing (8 new — the resize-session suite against
+the diagnosis geometry, the shell-fill / resize / delete
+wiring pins, and the removeSavedView persistence test).
+
 ## 0.8.5 — 2026-12-13
 
 Patch release from the live demo e2e retest (0.8.4 on

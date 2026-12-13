@@ -14,6 +14,50 @@ The two markers always match. Check this file for the notes on your
 version jump before rebuilding; contract changes are called out
 explicitly, and anything not mentioned here is additive or internal.
 
+## 0.8.6 — Shell fill, maximize = shell box, resize recompute, saved-view delete
+
+The library ships as source, as before; copy the new source over
+the old and rebuild. What changes for a host:
+
+- **Stretch the engine shell to its container**: the app
+  layout must give the Dockview wrapper the desktop region's
+  full box — a flex height chain (page root `flex min-h-screen
+  flex-col`, main `flex-1 min-h-0`, the tree/desktop row
+  stretched, the desktop section a flex column, the engine
+  wrapper `flex-1 min-h-0`). A fixed pixel height on the
+  wrapper (the pre-0.8.6 layout) leaves the shell occupying
+  only part of the region, and no maximize geometry can fill a
+  box the shell itself does not fill. Keep the old height as a
+  `minHeight` if short viewports should grow-and-scroll
+  instead of shrinking the desktop.
+- **Maximize targets the shell box; the 0.8.5 two-box
+  measurement retires**: with the shell filling its container,
+  measure ONE box (the shell) and build the request with
+  `maximizedRequestGeometry(shell, shell)`; run the correction
+  loop (`nextMaximizeCorrection`) against that same box. A
+  host still carrying the 0.8.5 visible-area target should
+  drop it — against a filling shell the two boxes are the
+  same, and targeting anything else reopens the bottom-edge
+  shortfall.
+- **Hold the maximize as a session and re-apply on resize**:
+  capture with `floatingMaximizeSession(panelId, restore,
+  area)`; observe the desktop-area element with a
+  ResizeObserver and, while a session is live, re-anchor with
+  `remaximizedRequest(session, shell, shell)` whenever the
+  shell's size changes (track the last-applied size so the
+  observer's initial fire is a no-op), then run the correction
+  loop as usual. Restore with `sessionRestoreGeometry(session,
+  area)` — exact at the capture size, clamped only when the
+  area's size changed. Hosts that skip the observer keep the
+  pre-0.8.6 defect: a maximized panel frozen at its
+  maximize-time size when the container resizes.
+- **Saved-view delete**: `removeSavedView(savedViews, id)` is
+  the pure rule behind Settings' new per-view Delete (two-step
+  confirmation, persisted through the normal savedViews
+  layout save). Hosts rendering their own Settings should
+  offer the same control; the Query window's supervisor-only
+  delete is unchanged.
+
 ## 0.8.5 — Maximize top edge, scope line, dialog layer, save-query refresh
 
 The library ships as source, as before; copy the new source over

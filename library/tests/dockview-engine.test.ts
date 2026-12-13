@@ -25,6 +25,7 @@ import {
   correctedFloatingGeometry,
   desktopSpaceGeometry,
   escapeClosesPanel,
+  floatingMaximizeSession,
   frontPanelId,
   floatingGeometryMatchesArea,
   formHierarchy,
@@ -40,8 +41,11 @@ import {
   parsePanelListPayload,
   recordPanelAction,
   recordPanelId,
+  remaximizedRequest,
   restoredFloatingGeometry,
   restoredFloatingGeometryInArea,
+  sessionAreaResized,
+  sessionRestoreGeometry,
   dedupeFormPanels,
   formPanelAction,
   formPanelForForm,
@@ -1383,5 +1387,153 @@ describe("dialog layer + save-query wiring (0.8.5) — demo wiring pins", () => 
     expect(app).toContain("notifyPanelContentChanged()");
     expect(app).toContain("}, [data]);");
     expect(app.split("usePanelContentTick();").length - 1).toBe(2);
+  });
+});
+
+// ------------------------------------------------------------ 0.8.6
+// The patch round from the diagnosis pass on the live demo
+// (0.8.5, 1648x1080): the Dockview shell occupied only part of
+// its desktop region (the app layout gave the engine wrapper a
+// fixed pixel height — no flex/height chain stretched it), the
+// maximized floating panel stopped ~30px short of the shell's
+// bottom, closing the data tree while maximized did not resize
+// the panel (width ~1250 against a shell widened to ~1563), and
+// Settings had no delete for saved views.
+
+describe("maximize session — recompute on container resize (0.8.6)", () => {
+  // The diagnosis geometry: desktop region below the two bars;
+  // with the data tree open the shell is 1250 wide, and closing
+  // the tree widens it to 1563. The shell fills its container,
+  // so the target box and the engine area are the same box.
+  const treeOpen = { left: 377, top: 118, width: 1250, height: 702 };
+  const treeClosed = { left: 64, top: 118, width: 1563, height: 702 };
+  const taller = { left: 64, top: 118, width: 1563, height: 880 };
+  const render = (shell: typeof treeOpen, g: { x: number; y: number; width: number; height: number }) => ({
+    x: shell.left + g.x,
+    y: shell.top + g.y,
+    width: g.width,
+    height: g.height,
+  });
+  // The panel's pre-maximize geometry, in desktop-area space.
+  const before = { x: 24, y: 24, width: 560, height: 380 };
+
+  test("the maximized fill equals the shell box on all four edges", () => {
+    const session = floatingMaximizeSession("p1", before, treeOpen);
+    const fill = remaximizedRequest(session, treeOpen, treeOpen);
+    expect(fill).toEqual({ x: 0, y: 0, width: treeOpen.width, height: treeOpen.height });
+    const rendered = render(treeOpen, fill);
+    expect(rendered).toEqual({ x: treeOpen.left, y: treeOpen.top, width: treeOpen.width, height: treeOpen.height });
+    // The bottom edge included: the rendered bottom IS the
+    // shell's bottom (the ~30px shortfall is the defect).
+    expect(rendered.y + rendered.height).toBe(treeOpen.top + treeOpen.height);
+    expect(floatingGeometryMatchesArea(rendered, treeOpen)).toBe(true);
+  });
+
+  test("resizing the container with a panel maximized re-applies the fill to the NEW shell box", () => {
+    const session = floatingMaximizeSession("p1", before, treeOpen);
+    // Before the resize the area matches the capture size.
+    expect(sessionAreaResized(session, treeOpen)).toBe(false);
+    // The data tree closes: the shell widens 1250 → 1563 (the
+    // demo's exact numbers — the panel used to stay at 1250).
+    expect(sessionAreaResized(session, treeClosed)).toBe(true);
+    const widened = remaximizedRequest(session, treeClosed, treeClosed);
+    const renderedWide = render(treeClosed, widened);
+    expect(renderedWide).toEqual({ x: treeClosed.left, y: treeClosed.top, width: 1563, height: 702 });
+    expect(renderedWide.width).toBe(1563);
+    expect(floatingGeometryMatchesArea(renderedWide, treeClosed)).toBe(true);
+    // A window resize that grows the shell's height tracks too.
+    const grown = remaximizedRequest(session, taller, taller);
+    const renderedGrown = render(taller, grown);
+    expect(renderedGrown).toEqual({ x: taller.left, y: taller.top, width: 1563, height: 880 });
+    expect(renderedGrown.y + renderedGrown.height).toBe(taller.top + taller.height);
+    // Re-applying fills never touches the session's held
+    // restore geometry or its capture size.
+    expect(session.restore).toEqual(before);
+    expect(session.areaWidth).toBe(treeOpen.width);
+    expect(session.areaHeight).toBe(treeOpen.height);
+  });
+
+  test("restore after resizes still returns the pre-maximize geometry exactly", () => {
+    const session = floatingMaximizeSession("p1", before, treeOpen);
+    // Resizes happen and are re-applied while maximized…
+    remaximizedRequest(session, treeClosed, treeClosed);
+    remaximizedRequest(session, taller, taller);
+    // …and by restore time the tree is open again (the area is
+    // back at its capture size): Restore is the identity.
+    expect(sessionRestoreGeometry(session, treeOpen)).toEqual(before);
+    // Restoring while the area is WIDER than at capture keeps
+    // the captured geometry too — it still fits, so the clamp
+    // is a no-op and the size/position are exact.
+    expect(sessionRestoreGeometry(session, treeClosed)).toEqual(before);
+  });
+
+  test("restore into a NARROWER area clamps the position, never the size", () => {
+    const wide = { x: 600, y: 24, width: 560, height: 380 };
+    const session = floatingMaximizeSession("p2", wide, treeOpen);
+    const narrower = { left: 64, top: 118, width: 1000, height: 702 };
+    const back = sessionRestoreGeometry(session, narrower);
+    // 600 + 560 overflows a 1000-wide area: x pulls back to
+    // 1000 − 560 = 440; y and the size are untouched.
+    expect(back).toEqual({ x: 440, y: 24, width: 560, height: 380 });
+  });
+});
+
+describe("shell fill + Settings saved-view delete (0.8.6) — wiring pins", () => {
+  test("the app layout stretches the Dockview shell to fill its desktop-region container", () => {
+    const app = readFileSync(new URL("../../client/src/App.tsx", import.meta.url), "utf8");
+    // The height chain, root to shell: the root is a flex
+    // column at least a viewport tall, main takes the rest,
+    // the tree/desktop row stretches (it was items-start), the
+    // desktop section is a flex column, and the engine wrapper
+    // flexes to fill it.
+    expect(app).toContain('className="flex min-h-screen flex-col bg-[var(--bg)] text-[var(--text)]"');
+    expect(app).toContain("flex min-h-0 w-full max-w-[1560px] flex-1 flex-col");
+    expect(app).toContain('className="flex min-h-0 flex-1 flex-col gap-4 lg:flex-row lg:items-stretch"');
+    expect(app).not.toContain('className="lg:flex lg:items-start lg:gap-4"');
+    expect(app).toContain("flex min-h-0 min-w-0 flex-1 flex-col rounded-2xl");
+    expect(app).toContain("dockview-desktop min-h-0 flex-1 overflow-hidden");
+    // The fixed pixel height that capped the shell is gone —
+    // it survives only as a minimum for short viewports.
+    expect(app).toContain("minHeight: isOverlap ? overlapHeight : 640");
+    expect(app).not.toContain("style={{ height: isOverlap ? overlapHeight : 640 }}");
+  });
+
+  test("maximize targets the shell box and a ResizeObserver re-applies it while maximized", () => {
+    const app = readFileSync(new URL("../../client/src/App.tsx", import.meta.url), "utf8");
+    // One measured box: the 0.8.5 visible-area/engine-area
+    // split is gone — the fill targets the shell itself.
+    expect(app).not.toContain("measureDesktopAreaBox");
+    expect(app).toContain("maximizedRequestGeometry(area, area)");
+    // The session is captured through the facade rule, restore
+    // resolves through it, and resize re-applies through it.
+    expect(app).toContain("floatingMaximizeSession(panelId, captured,");
+    expect(app).toContain("sessionRestoreGeometry(cur, area)");
+    expect(app).toContain("remaximizedRequest(session, area, area)");
+    // The observer watches the desktop-area element and calls
+    // the re-application through its ref.
+    expect(app).toContain("new ResizeObserver(");
+    expect(app).toContain("reapplyFloatingMaxRef.current = reapplyFloatingMaximize;");
+    expect(app).toContain("ro.observe(el);");
+    // …and the re-application can never chase its own resize
+    // events: it waits for a stable size (the settle loop) and
+    // ignores sub-pixel / 1px wobble against the last-applied
+    // size (the tolerance guard).
+    expect(app).toContain("pendingKey");
+    expect(app).toContain("Math.abs(applied.width - area.width) <= 1");
+  });
+
+  test("Settings deletes a saved view with the two-step confirmation, through the normal save path", () => {
+    const app = readFileSync(new URL("../../client/src/App.tsx", import.meta.url), "utf8");
+    // A Delete control per saved view in Settings, with the
+    // same two-step pattern as the template delete (Delete →
+    // Confirm delete / Keep), keyed by the view's id.
+    expect(app).toContain("aria-label={`Delete saved view ${v.name}`}");
+    expect(app).toContain("aria-label={`Confirm delete saved view ${v.name}`}");
+    expect(app).toContain("setConfirmDeleteViewId(v.id)");
+    expect(app).toContain("confirmDeleteViewId === v.id");
+    // The confirmed delete goes through the facade rule and
+    // the normal savedViews save path (onSavedViews →
+    // saveLayout), so it persists like every Settings change.
+    expect(app).toContain("onSavedViews(removeSavedView(data.savedViews, v.id));");
   });
 });

@@ -25,6 +25,7 @@ import {
   gridEngineAvailable,
   gridRendererFor,
   mergeViewsImport,
+  removeSavedView,
   ownershipFieldFor,
   ownershipPasses,
   parseViewsExport,
@@ -227,6 +228,29 @@ describe("relationships and saved views (configuration data)", () => {
     expect(again.skippedViews).toBe(1);
     // The source data really did carry these, end to end.
     expect(data.masterRecords[0]!.detail).toContain("Created by: owner");
+  });
+
+  test("delete removes a saved view from the persisted list (0.8.6) — order kept, input untouched, unknown id a no-op", () => {
+    const views = [
+      { id: "v0", name: "Mine", owner: "clerk", entity: "master" as const, related: "", field: "", text: "", createdDaysAgo: null, sqlView: "" },
+      { id: "v1", name: "E2E Food", owner: "owner", entity: "master" as const, related: "", field: "", text: "Food", createdDaysAgo: null, sqlView: "" },
+      { id: "v2", name: "Retest view", owner: "owner", entity: "activity" as const, related: "", field: "", text: "", createdDaysAgo: 7, sqlView: "" },
+    ];
+    // The delete the Settings control performs: the returned
+    // list is what the caller persists as savedViews, so the
+    // view is gone from the persisted configuration.
+    const after = removeSavedView(views, "v1");
+    expect(after.map((v) => v.id)).toEqual(["v0", "v2"]);
+    expect(after.map((v) => v.name)).toEqual(["Mine", "Retest view"]);
+    // The input list is never mutated (the caller's current
+    // state stays intact until the save lands).
+    expect(views.map((v) => v.id)).toEqual(["v0", "v1", "v2"]);
+    expect(after).not.toBe(views);
+    // Deleting the remaining views empties the list; an id that
+    // is not saved changes nothing.
+    expect(removeSavedView(after, "v0").map((v) => v.id)).toEqual(["v2"]);
+    expect(removeSavedView(views, "nope").map((v) => v.id)).toEqual(["v0", "v1", "v2"]);
+    expect(removeSavedView([], "v1")).toEqual([]);
   });
 
   test("parseViewsExport rejects files that are not views exports", () => {
